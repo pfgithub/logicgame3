@@ -1,3 +1,4 @@
+import { arrangeLamps, orderedLamps, panelFor } from './panels.mjs'
 import { primitives } from './engine.mjs'
 export const point = (x, y) => ({ x, y })
 export const key = (p) => p.x + ',' + p.y
@@ -26,17 +27,7 @@ export function initial(s, starter = false) {
     s.outs.forEach(
       (k, i) => (d.ports[k] = point(3 + 8 * (i >> 4), (i % 8) - 4 + ((i >> 3) % 2 ? 5 : -5))),
     )
-  // Separate columns leave routing space next to every physical lamp pin.
-  if (s.name === 'SCREEN') {
-    s.outs.forEach(
-      (k, i) =>
-        (d.ports[k] = point(
-          6 + 9 * (i >= 30 ? 1 : 0),
-          (i % 15) - 7 + (Math.floor(i / 15) % 2 ? 9 : -9),
-        )),
-    )
-    s.ins.forEach((k, i) => (d.ports[k] = point(-8, i - 2)))
-  }
+  if (s.panel) return arrangeLamps(s, d)
   if (starter) {
     d.ports = { A: point(-5, -2), Y: point(5, -2), B: point(0, 2) }
     for (let x = -5; x <= 5; x++) d.tiles[x + ',-2'] = x === -5 ? 1 : x === 5 ? 4 : 5
@@ -101,17 +92,29 @@ export function layout(s, d, lib) {
   const cells = new Map(),
     frames = [],
     pins = []
+  const lamps = []
   function put(cell) {
+    if (cell.lamp) {
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          if (cells.get(key(point(cell.x + dx, cell.y + dy)))?.lamp)
+            throw Error('Leave at least one routing tile between lamps.')
+      lamps.push(cell)
+    }
     const k = key(cell)
     if (cells.has(k)) throw Error('That tile is occupied.')
     cells.set(k, cell)
   }
   for (const [name, p] of Object.entries(d.ports)) {
     const source = s.ins.includes(name)
-    put({ ...p, kind: 'port', name, source, pin: name, owner: name })
+    put({ ...p, kind: 'port', lamp: !!d.lampGrid && !source, name, source, pin: name, owner: name })
     pins.push([name, source])
   }
   for (const n of d.nodes) {
+    if (n.type === 'LAMP') {
+      put({ ...n, kind: 'lamp', lamp: true, owner: n.id })
+      continue
+    }
     const c = lib[n.type]
     if (!c) {
       const g = primitives[n.type]
@@ -139,9 +142,10 @@ export function layout(s, d, lib) {
         pin: null,
         dir: direction(v.dir || 0, n),
         internal: turn(v.internal || 0, n) | turn(v.mask, n),
+        inward: v.kind === 'port' ? turn(v.inside ? v.inward : v.mask, n) : 0,
         mask: 0,
       }
-      if (v.kind === 'port' && !v.inside) {
+      if ((v.kind === 'port' && !v.inside) || v.exportAs) {
         cell.faces = turn(
           (v.x === f.right ? 1 : 0) |
             (v.y === f.bottom ? 2 : 0) |
@@ -149,7 +153,8 @@ export function layout(s, d, lib) {
             (v.y === f.top ? 8 : 0),
           n,
         )
-        cell.pin = n.id + '.' + v.name
+        cell.pin = n.id + '.' + (v.exportAs || v.name)
+        delete cell.exportAs
         pins.push([cell.pin, !v.source])
       }
       if (v.kind === 'wire' && n.r % 2) [cell.h, cell.v] = [v.v, v.h]
@@ -220,7 +225,7 @@ export function layout(s, d, lib) {
     }
   for (const v of cells.values()) {
     if (v.inside) continue
-    if (v.kind === 'wire') {
+    if (v.kind === 'wire' || v.kind === 'lamp') {
       v.h = signals(channel(v, 0))
       v.v = signals(channel(v, 1))
     } else if (v.kind === 'gate') {
@@ -228,7 +233,23 @@ export function layout(s, d, lib) {
       v.v = signals(v.input)
     } else v.h = v.source ? [v.name] : signals(v.name)
   }
-  return { cells, frames, wires, shape: bounds(cells.values()) }
+  let lampError
+  if (d.lampGrid === 'nested') {
+    try {
+      const names = panelFor(s, ...s.panel).cells
+      const pixels = orderedLamps(
+        s,
+        lamps.filter((v) => v.inside && v.pin && v.kind === 'port' && !v.source),
+      )
+      pixels.forEach((v, i) => {
+        v.exportAs = names[i]
+        wires[names[i]] = v.pin
+      })
+    } catch (e) {
+      lampError = e.message
+    }
+  }
+  return { cells, frames, lamps, lampError, wires, shape: bounds(cells.values()) }
 }
 export const footprint = (s, d, lib) => layout(s, d, lib).shape
 export function segment(a, b) {
@@ -288,6 +309,8 @@ export function paint(d, board, paths) {
       if (!mask) continue
       const existing = tiles[k] || 0
       if ((cell && cell.kind !== 'wire') || cell?.inside) {
+        if (cell.lamp && ((existing === 5 && mask === 10) || (existing === 10 && mask === 5)))
+          throw Error('Cross beside the lamp or end the wire on it to join.')
         checkTrack(cell, existing | mask)
         if (j && j < path.length - 1 && mask !== 5 && mask !== 10)
           throw Error('Only straight wires can run through components.')
@@ -327,6 +350,7 @@ export function patch(d, board, keys, ports = true) {
   }
   const chosen = new Set()
   for (const [k, v] of board.cells) if (v.owner ? owners.has(v.owner) : keys.has(k)) chosen.add(k)
+  if (ports && d.lampGrid === true) part.lampGrid = true
   if (ports) for (const name of owners) if (d.ports[name]) part.ports[name] = d.ports[name]
   part.nodes = d.nodes.filter((n) => owners.has(n.id))
   // Moving a component leaves its track in place. A region containing
@@ -348,6 +372,7 @@ export function patch(d, board, keys, ports = true) {
 }
 export function place(base, part, t) {
   const d = { ...base, nodes: [...base.nodes], ports: { ...base.ports }, tiles: { ...base.tiles } }
+  if (part.lampGrid) d.lampGrid = part.lampGrid
   for (const [name, p] of Object.entries(part.ports)) d.ports[name] = transform(p, t)
   const ids = new Set(d.nodes.map((n) => n.id))
   let serial = 1

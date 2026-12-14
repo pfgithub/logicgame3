@@ -29,7 +29,7 @@
     <main>
       <aside>
         <section id="mission"></section>
-        <section id="panels"></section>
+
         <section class="tips">
           <h2>
             <svg class="icon"><use href="icons.svg#workflow" /></svg> Wiring
@@ -93,6 +93,10 @@
         <div id="stage">
           <canvas id="canvas" aria-label="Tile workbench"></canvas>
 
+          <div id="fault" hidden>
+            Feedback loop · Add a delay or break the red path.
+            <button id="findLoop">Zoom to loop</button>
+          </div>
           <div id="toast" hidden></div>
           <div class="bottom">
             <div class="cluster">
@@ -100,6 +104,9 @@
               ><button id="zoom" title="Reset zoom">100%</button
               ><button id="plus" data-icon="plus" title="Zoom in"></button><b></b
               ><button id="fit" data-icon="scan" title="Fit circuit"></button>
+            </div>
+            <div class="cluster" id="viewTools" hidden>
+              <button id="display" aria-pressed="false">Display view</button>
             </div>
             <div class="cluster">
               <span id="time"></span><b></b

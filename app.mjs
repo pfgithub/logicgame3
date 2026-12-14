@@ -22,7 +22,8 @@ import {
 } from './grid.mjs'
 import { route, migrate, exposeSlice } from './routing.mjs'
 import { render, value } from './render.mjs'
-import { panelFor, panelsFor } from './panels.mjs'
+import { arrangeLamps, physicalPanel, lampLabel } from './panels.mjs'
+import { traceFeedback } from './diagnostics.mjs'
 import { timeline } from './timeline.mjs'
 import { mountConsole } from './machine.mjs'
 import { compile, verify, analyze, bitAt } from './engine.mjs'
@@ -68,7 +69,11 @@ dialog.onclick = (e) => {
 db.extra ??= {}
 const available = () =>
   Object.fromEntries(Object.entries({ ...db.extra, ...db.wins }).filter(([, id]) => lib[id]))
-let consoleUI, playing
+let consoleUI,
+  playing,
+  display = false,
+  loop = [],
+  animation
 const spacing = () => Math.min(128, Math.max(1, Math.floor(+$('spacing').value) || 1))
 $('spacing').onchange = () => {
   $('spacing').value = spacing()
@@ -114,10 +119,15 @@ function load(i) {
   stopClock()
   consoleUI?.stop?.()
   consoleUI = null
-  panelIndex = 0
+  display = false
+  loop = []
   db.level = i
   s = levels[i]
   d = db.drafts[i] || initial(s, !i)
+  if (s.panel && !d.lampGrid && !d.nodes.length && !Object.keys(d.tiles).length && !d.panel) {
+    const defaults = initial({ ...s, panel: null })
+    if (JSON.stringify(d.ports) === JSON.stringify(defaults.ports)) d = initial(s)
+  }
   bits = i ? 0 : 1
   undo = []
   redo = []
@@ -145,6 +155,7 @@ function sidebar() {
   truth()
   on('timeline', () => showTrace(report()))
   if (s.program) return
+  setupLamps()
   if ($('align'))
     on('align', () => {
       try {
@@ -164,7 +175,7 @@ function sidebar() {
         if (!type) throw Error('Complete ' + s.slice + ' first.')
         const stack = stackSlices(s, type, lib)
         resetTool('paint')
-        commit({ ...stack, panel: d.panel })
+        commit(stack)
         fit()
       } catch (e) {
         notice(e.message)
@@ -178,15 +189,15 @@ function sidebar() {
       }, 260)
       $('playClock').textContent = 'Pause'
     })
-  const types = ['NOT', 'DELAY', '0', '1', ...Object.values(available())]
+  const types = ['NOT', 'DELAY', '0', '1', 'LAMP', ...Object.values(available())]
   $('parts').innerHTML =
     '<span class="label">Build</span>' +
     types
       .map((type, i) => {
         const c = lib[type],
-          name = c?.name || { DELAY: 'Delay', 0: 'Low', 1: 'High' }[type] || type
+          name = c?.name || { DELAY: 'Delay', LAMP: 'Lamp', 0: 'Low', 1: 'High' }[type] || type
         return (
-          (i === 4 ? '<b></b>' : '') +
+          (i === 5 ? '<b></b>' : '') +
           `<button data-type="${type}" draggable="true" title="${name} · ${c ? c.shape.w + ' × ' + c.shape.h : '1 × 1'}"><canvas></canvas>${name}</button>`
         )
       })
@@ -209,86 +220,49 @@ function sidebar() {
     })
   }
 }
-let livePanels = [],
-  panelIndex = 0
-function lightGrid(panel, cls = '') {
-  const { w, h, cells } = panel
-  return `<div class="lights ${cls}" style="--cols:${w};--rows:${h}">${cells.map((name, i) => `<i data-pixel="${i}" title="${name || 'Unassigned'}"></i>`).join('')}</div>`
-}
-function setupPanels() {
-  livePanels = panelsFor(s, d, lib)
-  if (panelIndex >= livePanels.length) panelIndex = 0
-  const item = livePanels[panelIndex]
-  $('panels').innerHTML =
-    `<div class="panelHeading"><strong>Light panel</strong><button id="editPanel">${d.panel ? 'Edit' : '+ Build'}</button></div>
- ${livePanels.length > 1 || item?.path ? `<select id="panelChoice" aria-label="Panel instance">${livePanels.map(({ name, path }, i) => `<option value="${i}" ${i === panelIndex ? 'selected' : ''}>${name} · ${path.slice(0, -1) || 'Workbench'}</option>`).join('')}</select>` : ''}
- ${item ? lightGrid(item.panel, 'liveLights') : s.panel ? '<p>Build your lamp layout here. Tests check the light pattern you produce.</p>' : ''}`
-  on('editPanel', editPanel)
-  if ($('panelChoice'))
-    $('panelChoice').onchange = (e) => {
-      panelIndex = +e.target.value
-      setupPanels()
-      drawPanels()
+function setupLamps() {
+  if (!s.panel) return
+  const old = !d.lampGrid
+  const nested = d.lampGrid === 'nested'
+  let message = old
+    ? 'Legacy layout kept. Arrange lamps to move the output terminals onto a spaced grid.'
+    : nested
+      ? 'Reading the lamps inside your chips.'
+      : 'Leave a routing tile between lamps. Arranging moves the lamps and leaves tracks in place.'
+  if (!old)
+    try {
+      physicalPanel(s, d)
+    } catch (e) {
+      message = e.message
     }
-}
-function drawPanels() {
-  const item = livePanels[panelIndex]
-  if (!item) return
-  const lights = $('panels').querySelectorAll('[data-pixel]')
-  item.panel.cells.forEach((name, i) => {
-    const high = !!(vm && name && vm.read(item.path + name))
-    lights[i].classList.toggle('on', high)
-    lights[i].title = name ? name + ' = ' + Number(high) : 'Unassigned'
-  })
-}
-function editPanel() {
-  const [w, h] = s.panel || [Math.min(8, s.outs.length), Math.ceil(s.outs.length / 8)]
-  let panel = structuredClone(d.panel || { w, h, cells: Array(w * h).fill(null) })
-  const range = Array.from({ length: 16 }, (_, i) => `<option>${i + 1}</option>`).join('')
-  modal(
-    'Build a light panel',
-    `<p>Each lamp follows one output pin. Choose a pin and click lamps to assign it, or connect all pins in order. Wire the pins on the workbench to light them.</p>
- <div class="panelTools"><label>Width <select id="pw">${range}</select></label><label>Height <select id="ph">${range}</select></label>
- <label>Pin <select id="lead">${s.outs.map((name) => `<option>${name}</option>`).join('')}<option value="">Off</option></select></label></div>
- <div id="editorLights"></div><div class="panelTools"><button id="fillPanel">Connect all</button><button id="clearPanel">Clear</button><span class="spacer"></span><button class="primary" id="savePanel">Save panel</button></div>`,
-  )
-  $('pw').value = panel.w
-  $('ph').value = panel.h
-  function refresh() {
-    $('editorLights').innerHTML = lightGrid(panel, 'editing')
-    for (const light of $('editorLights').querySelectorAll('i')) {
-      const i = +light.dataset.pixel
-      light.textContent = panel.cells[i] || '·'
-      light.onclick = () => {
-        panel.cells[i] = $('lead').value || null
-        refresh()
-      }
+  $('lampTools').innerHTML =
+    `<div></div><label>Pitch <input type="number" min="2" max="128" id="lampPitch" value="${d.lampPitch || 3}"></label>
+ <button id="arrange">Arrange lamps</button><button id="nested" ${nested ? 'disabled' : ''} title="Use the lamps inside display chips instead of the level terminals">Use chip lamps</button>`
+  $('lampTools').querySelector('div').textContent = message
+  function apply(next) {
+    try {
+      const view = layout(s, next, lib)
+      if (view.lampError) throw Error(view.lampError)
+      resetTool('paint')
+      commit(next)
+      fit()
+    } catch (e) {
+      notice(e.message)
     }
   }
-  $('pw').onchange = $('ph').onchange = () => {
-    const w = +$('pw').value,
-      h = +$('ph').value
-    panel = { w, h, cells: Array.from({ length: w * h }, (_, i) => panel.cells[i] || null) }
-    refresh()
-  }
-  on('fillPanel', () => {
-    panel = panelFor(s, panel.w, panel.h)
-    refresh()
+  on('arrange', () => {
+    const input = $('lampPitch')
+    if (!input.value || !input.reportValidity()) return
+    const f = bounds(s.outs.map((k) => d.ports[k]).filter(Boolean))
+    const x = Number.isFinite(f.left) ? f.left : board.shape.right + 3
+    apply(arrangeLamps(s, d, x, Number.isFinite(f.y) ? f.y : 0, +input.value))
   })
-  on('clearPanel', () => {
-    panel.cells.fill(null)
-    refresh()
+  on('nested', () => {
+    const next = { ...d, ports: { ...d.ports }, lampGrid: 'nested' }
+    for (const k of s.outs) delete next.ports[k]
+    delete next.panel
+    apply(next)
   })
-  on('savePanel', () => {
-    dialog.close()
-    panelIndex = 0
-    // Panel edits are visual only and leave the clock and stored bits alone.
-    d = { ...d, panel: panel.cells.some(Boolean) ? panel : null }
-    save()
-    setupPanels()
-    draw()
-  })
-  refresh()
 }
 function targetGuide() {
   const {
@@ -412,7 +386,7 @@ function missionHeader() {
   const needs = missing(s, db.wins)
   const reached = db.wins[s.name]
   return `<div class="row"><span class="badge">${s.name} ${reached ? '✓' : ''}</span><span class="spacer"></span><button id="mapLink">${icon('workflow')}Level map</button></div>
- <h1>${s.title}</h1><p>${s.desc}</p>${needs.length && !reached ? `<p class="requires">Suggested first · ${needs.map((k) => `<button data-level="${byName[k].index}">${k}</button>`).join(' ')}</p>` : ''}<div id="truth"></div>
+ <h1>${s.title}</h1><p>${s.desc}</p>${needs.length && !reached ? `<p class="requires">Suggested first · ${needs.map((k) => `<button data-level="${byName[k].index}">${k}</button>`).join(' ')}</p>` : ''}<div id="truth"></div>${s.panel ? '<div id="lampTools"></div>' : ''}
  <div class="missionTools"><button id="timeline">Test timeline</button>${['FULL', 'SLICE4'].includes(s.name) ? '<button id="align" title="Route terminals to opposite edges for stacking">Align pins</button>' : ''}${s.slice ? '<button id="stack" title="Rebuild with touching slices · Undo to restore">Stack ' + s.slice + '</button>' : ''}${s.step ? '<button id="playClock">Play</button>' : ''}</div>
  <details><summary>${icon('lightbulb')}Show hint<span class="spacer"></span>${icon('chevron-down')}</summary><p>${s.hint}</p></details>`
 }
@@ -563,6 +537,7 @@ on('library', () => {
             'HIGH',
             'NOT',
             'DELAY',
+            'LAMP',
             ...levels.map((l) => l.name),
             ...Object.keys(db.extra),
           ].includes(name)
@@ -579,6 +554,8 @@ on('library', () => {
           shape: footprint(s, d, lib),
           name,
           ins: s.ins,
+          panel: s.panel,
+          groupWidth: s.groupWidth,
           outs: s.outs,
           design: structuredClone(d),
           table,
@@ -606,7 +583,7 @@ on('help', () =>
 <p><strong>Parallel lanes.</strong> Choose a width and set Pitch to the distance between neighboring wires in tiles. Start at the first tile. R turns the hover preview. Dragging sets the stroke direction. Extra lanes extend down for a horizontal stroke or right for a vertical stroke. Leave room for the entire bus to turn.</p>
 <p><strong>Arrays.</strong> Choose a part or select a patch. Array repeats it in both directions. Opposite pins on touching chip edges connect automatically. Align pins on FULL or SLICE4 before saving to use Stack in the next level.</p>
 <p><strong>Test timeline.</strong> Review expected signals at any time. Jump between failures and inspect the selected sample on the grid.</p>
-<p><strong>Displays.</strong> Build a light panel and assign output wires to its lamps. Display challenges test the resulting pixels. Saved panels run inside each copy of a chip. Choose an instance in the sidebar to inspect it.</p>
+<p><strong>Displays.</strong> Wire the square lamps directly. Keep at least one tile between lamps. Use chip lamps reads the grid inside your saved components. Place a Lamp from the dock over a wire to probe it. Display view fades the wiring.</p>
 <p><strong>Build.</strong> Click a part, then click a compatible tile. Hold Shift for repeated placement. R rotates and F mirrors. I picks a tile. Esc cancels. Right-drag or E erases wire tiles.</p>
 <p><strong>Move.</strong> Choose Select (V) to drag terminals or chips, or box-select a region. Box-select wires to move them with components. Ctrl C and Ctrl V copy and paste parts and wires. Delete removes them. Level terminals stay unique. Ctrl Z undoes edits.</p>
 <p><strong>Inspect.</strong> Scroll to zoom. Pan with H or middle-drag. The clock samples all delays together. Space ticks once. Shift-click Tick runs 1,000 cycles. A saved chip keeps its original layout and internal signals. Connect its violet terminals from an open edge.</p>`,
@@ -619,11 +596,13 @@ on('array', () => {
   else part = clipboard
   if (!part || !Number.isFinite(layout(s, part, lib).shape.w))
     return notice('Choose a chip or select circuitry, then click Array.')
-  const f = layout(s, part, lib).shape
+  const view = layout(s, part, lib)
+  const f = view.shape
+  const gap = view.lamps.length ? 2 : 0
   modal(
     'Repeat circuitry',
     `<p>Each copy is ${f.w} × ${f.h} tiles. With zero gap, facing input and output pins on touching chip edges connect. Place the array as a single stamp.</p>
- <div class="repeatFields">${['Columns', 'Rows', 'Column gap', 'Row gap'].map((name, i) => `<label>${name}<input type="number" id="repeat${i}" min="${i < 2 ? 1 : 0}" max="128" value="${[1, 4, 0, 0][i]}"></label>`).join('')}</div>
+ <div class="repeatFields">${['Columns', 'Rows', 'Column gap', 'Row gap'].map((name, i) => `<label>${name}<input type="number" id="repeat${i}" min="${i < 2 ? 1 : 0}" max="128" value="${[1, 4, gap, gap][i]}"></label>`).join('')}</div>
  <p id="extent"></p><button id="buildArray" class="primary">Preview array</button>`,
   )
   const fields = [0, 1, 2, 3].map((i) => $('repeat' + i))
@@ -640,9 +619,16 @@ on('array', () => {
   extent()
   on('buildArray', () => {
     const array = repeatPart(s, part, lib, ...values())
+    let shape
+    try {
+      shape = layout(s, array, lib).shape
+    } catch (e) {
+      $('extent').textContent = e.message
+      return
+    }
     dialog.close()
     resetTool('place')
-    stamp = { part: center(array, layout(s, array, lib).shape), r: 0, flip: false }
+    stamp = { part: center(array, shape), r: 0, flip: false }
     if (hover) placement(hover)
     draw()
   })
@@ -660,27 +646,34 @@ function choose(t) {
   draw()
 }
 function add(type) {
-  if (!Object.hasOwn(lib, type) && !['NOT', 'DELAY', '0', '1'].includes(type)) return
+  if (!Object.hasOwn(lib, type) && !['NOT', 'DELAY', '0', '1', 'LAMP'].includes(type)) return
   resetTool('place')
   stamp = { part: single(type), type, r: 0, flip: false }
   if (hover) placement(hover)
   draw()
 }
 function update() {
-  setupPanels()
   board = layout(s, d, lib)
   d.wires = board.wires
+  if (d.lampGrid === 'nested') d.lampError = board.lampError
+  setupLamps()
+  loop = []
+  $('viewTools').hidden = !board.lamps.length
+  if (!board.lamps.length) display = false
   notice()
   vm = null
   time = 0
   try {
     vm = compile(s, d, lib, false)
   } catch (e) {
-    notice(e.message)
+    if (/feedback loop|wire loop/i.test(e.message)) loop = traceFeedback(board)
+    if (!loop.length) notice(e.message)
   }
+  $('fault').hidden = !loop.length
   const cells = [...board.cells.values()]
   $('stats').innerHTML = [
     ['Occupied tiles', cells.length],
+    ['Lamps', board.lamps.length],
     [
       'Wire tiles',
       cells.filter((v) => v.kind === 'wire' || (v.kind === 'gate' && (v.mask || v.internal))).length,
@@ -709,18 +702,20 @@ function historyMove(a, b) {
   if (!a.length) return
   resetTool('paint')
   b.push(d)
-  d = { ...a.pop(), panel: d.panel }
+  d = a.pop()
   update()
 }
 on('undo', () => historyMove(undo, redo))
 on('redo', () => historyMove(redo, undo))
 function fit() {
   if (!board) return
-  const f = board.shape
+  fitRegion(board.shape)
+}
+function fitRegion(f, maxSize = pitch) {
   cx = (f.left + f.right) / 2
   cy = (f.top + f.bottom) / 2
   size = Math.min(
-    pitch,
+    maxSize,
     (canvas.clientWidth - 16) / (f.w + 3),
     Math.max(60, canvas.clientHeight - 88) / (f.h + 2),
   )
@@ -741,6 +736,11 @@ function scale(z, p = point(0, 0)) {
   size = z
   draw()
 }
+on('display', () => {
+  display = !display
+  draw()
+})
+on('findLoop', () => fitRegion(bounds(loop), 100))
 on('fit', fit)
 on('minus', () => scale(size / 1.25))
 on('plus', () => scale(size * 1.25))
@@ -763,7 +763,20 @@ function detail(v) {
     return (
       label + 'Bridge · horizontal ' + Number(value(v, vm)) + ' · vertical ' + Number(value(v, vm, true))
     )
-  return label + (v.name || v.type || 'Wire') + ' = ' + Number(value(v, vm))
+  if (v.lamp && s.panel && (!v.inside || v.exportAs)) {
+    try {
+      const pos = physicalPanel(s, d).cells.indexOf(v.exportAs || v.name)
+      if (pos >= 0) return lampLabel(...s.panel, pos) + ' = ' + Number(value(v, vm))
+    } catch {
+      /* Unaligned displays still show the electrical reading. */
+    }
+  }
+  return (
+    label +
+    (v.lamp ? (v.name ? 'Lamp ' + v.name : 'Probe lamp') : v.name || v.type || 'Wire') +
+    ' = ' +
+    Number(value(v, vm))
+  )
 }
 function draw() {
   if (!board) return
@@ -781,7 +794,29 @@ function draw() {
     tool === 'paint' && hover && !preview && !drag?.pan
       ? brushCells(hover, width, verticalBrush, spacing())
       : null
-  render(canvas, { board, vm, cx, cy, size, hover, brush, preview, selection, marquee, guide })
+  render(canvas, {
+    board,
+    vm,
+    cx,
+    cy,
+    size,
+    hover,
+    brush,
+    preview,
+    selection,
+    marquee,
+    guide,
+    loop,
+    display,
+  })
+  $('display').setAttribute('aria-pressed', String(display))
+  if (loop.length && !animation && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    animation = setTimeout(() => {
+      animation = null
+      if (loop.length && !dialog.open) draw()
+      else if (loop.length) dialog.addEventListener('close', draw, { once: true })
+    }, 65)
+  }
   canvas.dataset.tool = tool
   for (const t of ['paint', 'pan', 'erase', 'select', 'pick'])
     $(t).classList.toggle('active', tool === t)
@@ -819,7 +854,6 @@ function draw() {
           }[tool])
   $('guide').textContent = msg
   $('guide').style.color = preview?.error ? '#c54126' : ''
-  drawPanels()
 }
 function placement(p) {
   const item = stamp || drag

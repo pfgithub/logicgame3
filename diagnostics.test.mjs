@@ -1,0 +1,127 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { compile, verify, analyze } from './engine.mjs'
+import { point as p, initial, layout, empty, key, paint, expand } from './grid.mjs'
+import { traceFeedback } from './diagnostics.mjs'
+import { byName } from './levels.mjs'
+import { value } from './render.mjs'
+import { physicalPanel } from './panels.mjs'
+
+const simple = { ins: ['A'], outs: ['Y'], fn: (x) => 1 - x, name: 'INV' }
+function wire(s, d, lib, ...turns) {
+  const next = paint(d, layout(s, d, lib), [expand(turns)])
+  next.wires = layout(s, next, lib).wires
+  return next
+}
+const gate = (type, x = 0, y = 0, id = 'g') => ({ id, x, y, type })
+function inverter() {
+  return verify(
+    simple,
+    wire(
+      simple,
+      { ...empty(), ports: { A: p(-1, 0), Y: p(1, 0) }, nodes: [gate('NOT')] },
+      {},
+      p(-1, 0),
+      p(1, 0),
+    ),
+    {},
+  )
+}
+
+test('feedback follows the gate through an insulated crossing and ignores downstream branches', () => {
+  let d = { ...empty(), ports: { A: p(1, -1), Y: p(1, 1) }, nodes: [gate('NOT')] }
+  d = wire(simple, d, {}, p(1, -1), p(1, 1))
+  d = wire(simple, d, {}, p(0, 0), p(2, 0), p(2, 2), p(-2, 2), p(-2, 0), p(0, 0))
+  d = wire(simple, d, {}, p(0, 2), p(0, 4))
+  assert.throws(() => compile(simple, d, {}), /Feedback/)
+  const path = traceFeedback(layout(simple, d, {})).map(key)
+  assert.equal(path.length, 12)
+  assert.ok(path.includes('1,0'))
+  assert.ok(!path.includes('1,1') && !path.includes('0,3'))
+  d.nodes[0].type = 'DELAY'
+  const board = layout(simple, d, {})
+  assert.deepEqual(traceFeedback(board), [])
+  compile(simple, { ...d, wires: board.wires }, {})
+})
+
+test('a real loop inside a folded chip is traced through both terminals', () => {
+  const lib = { inv: inverter() }
+  const s = { ins: [], outs: [] }
+  const d = wire(
+    s,
+    { ...empty(), nodes: [gate('inv')] },
+    lib,
+    p(1, 0),
+    p(2, 0),
+    p(2, 2),
+    p(-2, 2),
+    p(-2, 0),
+    p(-1, 0),
+  )
+  assert.throws(() => compile(s, d, lib), /Feedback/)
+  const path = traceFeedback(layout(s, d, lib))
+  assert.equal(path.filter((v) => v.inside).length, 3)
+  assert.ok(path.some((v) => v.type === 'NOT'))
+})
+test('feedback through an unrelated folded input is not reported', () => {
+  const split = { name: 'pair', ins: ['A', 'B'], outs: ['X', 'Y'], fn: (x) => x }
+  const lib = { pair: verify(split, { nodes: [], wires: { X: 'A', Y: 'B' } }, {}) }
+  const vm = compile(
+    simple,
+    { nodes: [gate('pair')], wires: { 'g.A': 'A', 'g.B': 'g.X', Y: 'g.Y' } },
+    lib,
+  )
+  assert.equal(vm.run(1), 1)
+})
+test('a passive lamp reads an existing track and stays live in a folded copy', () => {
+  const spec = { ...simple, fn: (x) => x }
+  let d = wire(spec, { ...empty(), ports: { A: p(-2, 0), Y: p(2, 0) } }, {}, p(-2, 0), p(2, 0))
+  d.nodes.push(gate('LAMP'))
+  d.wires = layout(spec, d, {}).wires
+  const lib = { test: verify(spec, d, {}) }
+  assert.equal(compile(spec, d, {}).operations, 0)
+  const pair = { ...empty(), ports: { A: p(-3, 0), Y: p(3, 0) }, nodes: [gate('test')] }
+  const board = layout(spec, pair, lib)
+  const vm = compile(spec, { ...pair, wires: board.wires }, lib)
+  for (const bit of [1, 0, 1]) {
+    vm.run(bit)
+    assert.equal(value(board.lamps[0], vm), !!bit)
+  }
+  d.nodes.push(gate('LAMP', 1, 1, 'b'))
+  assert.throws(() => layout(spec, d, {}), /routing tile/)
+})
+test('objective lamps are spaced, ordered physically and can be supplied by chips', () => {
+  const s = byName.BAR,
+    d = initial(s)
+  assert.deepEqual(
+    layout(s, d, {}).lamps.map((v) => [v.x, v.y]),
+    [
+      [3, 0],
+      [6, 0],
+      [9, 0],
+    ],
+  )
+  ;[d.ports.L0, d.ports.L2] = [d.ports.L2, d.ports.L0]
+  assert.deepEqual(physicalPanel(s, d).cells, ['L2', 'L1', 'L0'])
+  d.ports.L2.y++
+  assert.match(analyze(s, d, {}).error, /Align/)
+  const single = { ...simple, fn: (x) => x, panel: [1, 1] }
+  const pass = wire(single, initial(single), {}, p(-5, 0), p(3, 0))
+  const lib = { single: verify(single, pass, {}) }
+  const spec = { ...simple, panel: [2, 1], outs: ['L', 'R'], fn: (x) => x * 3 }
+  const row = {
+    ...empty(),
+    lampGrid: 'nested',
+    ports: { A: p(-5, -1) },
+    nodes: [gate('single', 0, 0), gate('single', 12, 0, 'b')],
+  }
+  const connected = wire(spec, row, lib, p(-4, 0), p(-4, -1), p(8, -1), p(8, 0))
+  const final = wire(spec, connected, lib, p(-5, -1), p(-4, -1))
+  lib.row = verify(spec, final, lib)
+  assert.deepEqual(lib.row.table, [0, 3])
+  const outer = layout(simple, { ...empty(), nodes: [gate('row')] }, lib)
+  assert.deepEqual(
+    outer.lamps.map((v) => v.pin),
+    ['g.L', 'g.R'],
+  )
+})

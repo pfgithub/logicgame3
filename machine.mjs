@@ -1,3 +1,4 @@
+import { physicalPanel } from './panels.mjs'
 import { compile, bitAt } from './engine.mjs'
 import { ops, hardware, contacts } from './projects.mjs'
 
@@ -40,7 +41,9 @@ export function computer(lib, wins, image) {
     lamps(word) {
       const p = lib[wins.PANEL],
         v = panel.run(word)
-      return p.design.panel.cells.map((k) => k && bitAt(v, p.outs.indexOf(k)))
+      return physicalPanel({ ...p, panel: [8, 1] }, p.design).cells.map(
+        (k) => k && bitAt(v, p.outs.indexOf(k)),
+      )
     },
     key,
     tick(input) {

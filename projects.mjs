@@ -253,7 +253,7 @@ add(
   bus('D', 8),
   bus('P', 8),
   'Build an eight-lamp instruction monitor. Place bit 7 at the left and bit 0 at the right.',
-  'Connect each pin to the mirrored bit or reverse your lamp assignments.',
+  'Wire D7 to the leftmost lamp and continue down to D0 on the right.',
   { panel: [8, 1], fn: (x) => parseInt(x.toString(2).padStart(8, '0').split('').reverse().join(''), 2) },
 )
 add(

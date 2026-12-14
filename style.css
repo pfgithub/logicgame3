@@ -876,45 +876,6 @@ dialog.mapDialog {
   background: var(--soft);
   border-color: var(--blue);
 }
-#panels {
-  padding: 13px 18px;
-}
-.panelHeading,
-.panelTools {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.panelHeading button,
-.panelTools button:not(.primary) {
-  background: var(--soft);
-  color: var(--blue);
-  font-size: 12px;
-  padding: 0 10px;
-  height: 28px;
-}
-.panelTools label {
-  font-size: 13px;
-  color: var(--muted);
-}
-#panels p {
-  margin: 8px 0 0;
-  font-size: 12px;
-}
-select {
-  font: 550 13px Inter;
-  color: #223752;
-  border: 1px solid var(--line);
-  background: white;
-  border-radius: 6px;
-  padding: 6px;
-}
-#panelChoice {
-  width: 100%;
-  margin-top: 10px;
-}
 .lights {
   display: grid;
   grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
@@ -932,25 +893,6 @@ select {
 .lights .on {
   background: #62f6bc;
   box-shadow: 0 0 4px #59ffc34d;
-}
-.liveLights {
-  width: min(100%, calc(var(--cols) * 24px + 12px));
-  margin: 12px auto 2px;
-}
-.lights.editing {
-  width: min(100%, calc(var(--cols) * 42px + 12px));
-  margin: 15px auto;
-}
-.editing i {
-  display: grid;
-  place-items: center;
-  color: #eaf4ff;
-  font: 600 11px Inter;
-  cursor: pointer;
-  overflow: hidden;
-}
-.editing i:hover {
-  background: var(--blue);
 }
 .targets {
   display: flex;
@@ -1158,7 +1100,6 @@ dialog.traceDialog {
 .software #stage,
 .software #dock,
 .software .status,
-.software #panels,
 .software .tips,
 .software .stats {
   display: none;
@@ -1250,4 +1191,73 @@ dialog.traceDialog {
   padding: 8px;
   border-radius: 8px;
   width: fit-content;
+}
+
+#fault {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 95%;
+  padding: 6px 8px 6px 14px;
+  border: 1px solid #ffbaac;
+  border-radius: 10px;
+  background: #fff5f2;
+  color: #ae2919;
+  font: 600 13px Inter;
+}
+#fault button {
+  display: inline-flex;
+  color: white;
+  background: #cd3b27;
+  margin-left: 10px;
+  height: 30px;
+}
+#fault:not([hidden]) + #toast {
+  top: 70px;
+}
+#viewTools[hidden] {
+  display: none;
+}
+#display[aria-pressed='true'] {
+  background: #173451;
+  color: #69efbd;
+}
+#lampTools {
+  margin: 10px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+#lampTools button {
+  display: inline-flex;
+  background: var(--soft);
+  color: var(--blue);
+  font-size: 12px;
+  margin: 6px 6px 0 0;
+}
+#lampTools input {
+  width: 50px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+@media (max-width: 950px) {
+  #viewTools {
+    position: absolute;
+    bottom: 52px;
+    left: 0;
+  }
+}
+#sampleLamps:not(:empty) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  margin: 12px 0;
+  font-size: 13px;
+}
+#sampleLamps .lights {
+  width: calc(12px + var(--cols) * 14px);
 }

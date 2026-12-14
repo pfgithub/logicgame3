@@ -6,7 +6,7 @@ The game listens on `0.0.0.0:8765`. Start with two switches and a light. Join th
 
 - Pick any challenge. Move its switches and output probes to free tiles on the grid. Components and wires occupy separate layers. A NOT or Delay can sit on a straight wire facing along it. Lifting the component restores the uninterrupted signal.
 - Paint wires directly on the board. Drag to turn corners and end on a wire to join it. Signals at a junction combine with OR. Dragging through a perpendicular wire automatically creates an insulated bridge. This special tile holds two independent signals. Click a bridge to join the signals or a four-way junction to separate them. Parallel brushes preview and connect two, four, eight or sixteen pins in one gesture.
-- NOT and a one-tick delay are the only primitive chips. Power rails, switches, single-bit lamps and a clock belong to the test bench. Players build their own panels and drive every pixel with a circuit.
+- NOT and a one-tick delay are the only primitive chips. Power rails, switches and a clock belong to the test bench. Wire square lamps directly on the grid with space between them for routing. Place additional probe lamps over tracks. Display view fades the wiring and keeps lamps visible inside nested chips.
 - Save an intermediate chip from My chips or pass the verifier to add a solution to the palette. Each placement preserves the full grid footprint, relative pin positions and original revision of the design.
 - Build larger circuits visually by placing and rotating saved chips. Each blueprint contains its original tiles and live signal values. A thin boundary marks the chip. Zoom to inspect the pins or fit the whole design.
 
@@ -29,4 +29,4 @@ Every challenge exposes a timeline of expected inputs and outputs. Compare resul
 
 ## Execution
 
-Compile hierarchical designs to topologically ordered operations. Reduce each network's drivers with OR and reject combinational feedback. Delays break cycles. Evaluate small pure chips exhaustively and replace proven functions with native operations or truth tables. Keep large designs compact with typed storage and generated straight-line JavaScript where practical. Test the executor independently with deep circuits, clocked feedback, reuse and equivalence checks. Distinguish exhaustive proofs from sampled functional tests.
+Compile hierarchical designs to topologically ordered operations. Reduce each network's drivers with OR and highlight combinational feedback along its physical path. Delays break cycles. Evaluate small pure chips exhaustively and replace proven functions with native operations or truth tables. Keep large designs compact with typed storage and generated straight-line JavaScript where practical. Test the executor independently with deep circuits, clocked feedback, reuse and equivalence checks. Distinguish exhaustive proofs from sampled functional tests.

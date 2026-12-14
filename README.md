@@ -51,7 +51,7 @@ For a ripple adder, build **FULL** with A and B on the left, Sum on the right, C
 
 ## Reading test results
 
-Open **Test timeline** before building or run tests to jump to the first mismatch. Each column represents a test case, a pre-edge clock sample or an emitted program value. Select a column or use the failure buttons. **Inspect on grid** replays prior clocks from reset and applies the selected input. For display levels, expected and actual traces follow the physical lamp positions once the panel is built.
+Open **Test timeline** before building or run tests to jump to the first mismatch. Each column represents a test case, a pre-edge clock sample or an emitted program value. Select a column or use the failure buttons. **Inspect on grid** replays prior clocks from reset and applies the selected input. For display levels, expected and actual traces follow the physical lamp positions and show both images at the selected sample.
 
 On clocked levels use **Play** to run continuously. Try COURT with A and D for the top paddle and left and right arrows for the bottom one.
 
@@ -63,9 +63,15 @@ Type a mnemonic and optional hexadecimal digit or click the keys. Enter writes t
 
 ## Building displays
 
-Open **Light panel → Build** on any level. Choose the dimensions, then assign an output to each lamp. **Connect all** assigns all the pins in order. You can give several lamps the same signal or leave a lamp dark. Save the panel and wire the output pins on the grid. Saved chips retain the panel. Use the sidebar selector to watch individual instances in a larger circuit.
+Display levels start with square lamps on the grid. Wire them directly and move them with Select. The default pitch of three leaves two routing tiles between lamps. Keep at least one tile between any two lamps, including diagonally. **Arrange lamps** changes the pitch and moves the level lamps while leaving the wire layer in place. Undo restores the previous layout.
 
-The display challenges test the actual lamp arrangement. Build a three-light bar, then try a 3 × 5 digit or letter display. The ASCII encoder and text buffer produce raw bytes. To build the final screen, route each byte’s low two bits to your own letter display, then connect the 60 pixel outputs to a 12 × 5 panel. Each 3 × 5 group runs from top left to bottom right. The simulator never converts bytes into rendered text.
+The verifier reads the actual positions, from left to right and top to bottom. **Use chip lamps** replaces the level lamps with the visible output lamps of your placed chips. For example, line up four GLYPH chips to supply the 12 × 5 screen. Each row must align, and you can leave extra room between letters.
+
+For debugging, place a **Lamp** from the dock over a wire. Its gold rim distinguishes it from a level lamp. It observes the signal without interrupting it. **Display view** fades the circuitry so you can see lamps inside nested chips. Older wired display drafts retain their output pins until you choose **Arrange lamps**. Existing saved revisions retain their original connections.
+
+## Finding feedback
+
+A red path traces a combinational cycle, including the affected lanes of bridges and the wiring inside chips. Click **Zoom to loop** to center it. Break the connection or add a Delay if you meant to store a signal. The path updates after each edit.
 
 ## Browser saves
 

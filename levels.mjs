@@ -209,7 +209,7 @@ levels.push(
     outs: bits('L', 3),
     panel: [3, 1],
     desc: 'Show the two-bit value as a bar. Light the first 0, 1, 2 or 3 lamps from the left. D0 is the low bit.',
-    hint: 'L0 is D0 OR D1. L1 follows D1. L2 is D0 AND D1.',
+    hint: 'The left lamp shows D0 OR D1. The middle follows D1. The right shows D0 AND D1.',
     fn: (x) => (1 << x) - 1,
   },
   {
@@ -227,7 +227,7 @@ levels.push(
     ins: symbols,
     outs: lights,
     panel: [3, 5],
-    desc: 'Build a 3 × 5 display for digits 0–3. Wire pixels P0–P14 in row order from the top left. D0 is the low bit.',
+    desc: 'Build a 3 × 5 display for digits 0–3. Read the lamps from left to right, starting at the top. D0 is the low bit.',
     hint: 'Use DEC to select a digit. For each pixel, combine the digit lines that need it. Isolate branches with two NOTs before joining them.',
     fn: (x) => digits[x],
   },
@@ -250,7 +250,7 @@ levels.push(
     groupWidth: 3,
     examples: 'GLYPH',
     desc: 'Build a writable four-letter screen. On Write, store In0–1 at Addr0–1 on the tick. Drive 15 pixels per cell, A–D, for blank, A, B or C.',
-    hint: 'Connect the low two bits of each TEXT byte to a GLYPH. Wire each 3 × 5 group to its 15 lamps. Keep the other cells unchanged.',
+    hint: 'Connect the low two bits of each TEXT byte to a GLYPH. Line up four GLYPH chips and choose Use chip lamps. Keep the other cells unchanged.',
     step: buffer.step,
     view: (state) =>
       [0, 1, 2, 3].reduce(

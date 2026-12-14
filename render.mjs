@@ -54,7 +54,10 @@ function drawCell(g, v, vm, size, mini) {
     col = high ? blue : off
   g.save()
   g.translate(v.x, v.y)
-  if (v.kind === 'wire') {
+  if (v.lamp) {
+    leads(g, m, col)
+    lamp(g, high, size, v.kind === 'lamp', false)
+  } else if (v.kind === 'wire') {
     const split = m & bridge,
       vertical = value(v, vm, true)
     if (size >= 10) rect(g, -0.475, -0.475, 0.95, 0.95, 0.09, high || vertical ? '#dce8ff' : '#e8edf5')
@@ -141,9 +144,60 @@ function drawCell(g, v, vm, size, mini) {
   }
   g.restore()
 }
+function lamp(g, high, size, probe, display) {
+  const width = display ? 1.54 : Math.min(1.42, Math.max(0.9, 14 / size))
+  const z = width / 2
+  rect(g, -z, -z, width, width, 0.12, '#14283e', probe ? '#e5a735' : '#365670', 0.045)
+  const edge = size > 20 && !display ? 0.11 : 0.055
+  if (high) {
+    g.shadowColor = '#37dca5'
+    g.shadowBlur = Math.min(9, size * 0.22)
+  }
+  rect(g, -z + edge, -z + edge, width - 2 * edge, width - 2 * edge, 0.065, high ? '#60f5bb' : '#38536e')
+  g.shadowBlur = 0
+  if (size > 22 && !display) rect(g, -0.24, -0.24, 0.48, 0.065, 0.03, high ? '#ceffeb' : '#57718a')
+}
+function feedback(g, path, size) {
+  g.save()
+  g.beginPath()
+  for (const p of path) g.lineTo(p.x, p.y)
+  g.closePath()
+  g.lineJoin = 'round'
+  g.lineWidth = Math.max(0.31, 4 / size)
+  g.strokeStyle = '#fff8f5'
+  g.stroke()
+  g.lineWidth = Math.max(0.19, 2 / size)
+  g.strokeStyle = '#e03625'
+  g.stroke()
+  g.lineDashOffset = -performance.now() / 350
+  g.setLineDash([0.27, 1.73])
+  g.strokeStyle = '#ffb394'
+  g.stroke()
+  g.setLineDash([])
+  for (const v of path)
+    if (v.kind === 'gate' || v.kind === 'port') {
+      rect(g, v.x - 0.48, v.y - 0.48, 0.96, 0.96, 0.1, null, '#de3221', 0.065)
+    }
+  g.restore()
+}
 export function render(
   canvas,
-  { board, vm, cx, cy, size, hover, brush, preview, selection, marquee, guide, mini = false },
+  {
+    board,
+    vm,
+    cx,
+    cy,
+    size,
+    hover,
+    brush,
+    preview,
+    selection,
+    marquee,
+    guide,
+    display = false,
+    loop = [],
+    mini = false,
+  },
 ) {
   const w = canvas.clientWidth,
     h = canvas.clientHeight,
@@ -158,6 +212,7 @@ export function render(
   g.clearRect(0, 0, w, h)
   const ox = w / 2 - cx * size,
     oy = h / 2 - cy * size
+  if (display || loop.length) g.globalAlpha = loop.length ? 0.57 : 0.16
   if (!mini) {
     let stride = 1
     while (size * stride < 7) stride *= 4
@@ -202,6 +257,16 @@ export function render(
   const visible = (p) =>
     Math.abs((p.x - cx) * size) <= w / 2 + size && Math.abs((p.y - cy) * size) <= h / 2 + size
   for (const v of board.cells.values()) if (visible(v)) drawCell(g, v, vm, size, mini)
+  g.globalAlpha = 1
+  if (loop.length) feedback(g, loop, size)
+  else if (display || size < 16)
+    for (const v of board.lamps)
+      if (visible(v)) {
+        g.save()
+        g.translate(v.x, v.y)
+        lamp(g, value(v, vm), size, v.kind === 'lamp', display)
+        g.restore()
+      }
   if (guide) {
     g.setLineDash([0.12, 0.11])
     g.strokeStyle = '#85a8ff'

@@ -1,10 +1,10 @@
-import { lampMap } from './panels.mjs'
+import { lampMap, physicalPanel, lampLabel } from './panels.mjs'
 // Ports are named instance.pin. Each compiled instance owns its state slots.
 export const primitives = {
   NOT: { ins: ['A'], outs: ['Y'] },
   DELAY: { ins: ['D'], outs: ['Q'], state: true },
 }
-export function compile(spec, design, library, strict = true) {
+export function compile(spec, design, library, strict = true, unfold = false) {
   const aliases = new Map(),
     ids = new Map([
       ['0', 0],
@@ -45,6 +45,7 @@ export function compile(spec, design, library, strict = true) {
     }
     for (const out of s.outs) aliases.set(path + out, src(out))
     for (const n of d.nodes) {
+      if (n.type === 'LAMP') continue
       if (n.type === '0' || n.type === '1') {
         ids.set(path + n.id + '.Y', Number(n.type))
         continue
@@ -53,7 +54,7 @@ export function compile(spec, design, library, strict = true) {
       if (!c) throw Error('Missing chip ' + n.type)
       const p = path + n.id + '.',
         a = c.ins.map((x) => src(n.id + '.' + x))
-      if (c.design && !c.table) {
+      if (c.design && (!c.table || unfold)) {
         c.ins.forEach((x, i) => aliases.set(p + x, a[i]))
         stack.push([p, c, c.design])
       } else {
@@ -137,7 +138,12 @@ export function compile(spec, design, library, strict = true) {
     for (const x of o) for (const i of users[x]) if (!--pending[i]) ready.push(i)
     if (lines.length >= 512) flush()
   }
-  if (ready.length !== ops.length) throw Error('Feedback loop. Add a delay to store the signal.')
+  if (ready.length !== ops.length) {
+    // A folded function can appear to depend on an unrelated input.
+    // Confirm the actual path through the original implementation.
+    if (folded.size) return compile(spec, design, library, strict, true)
+    throw Error('Feedback loop. Add a delay to store the signal.')
+  }
   flush()
   v[1] = 1
   function run(bits, tick = false) {
@@ -221,16 +227,23 @@ export function analyze(s, d, lib) {
     state = 0
   try {
     vm = compile(s, d, lib, false)
-    if (vm.missing.length) throw Error('Connect ' + vm.missing[0] + ' first.')
+    if (vm.missing.length) {
+      let label = vm.missing[0]
+      if (s.panel && s.outs.includes(label)) {
+        const pos = physicalPanel(s, d)?.cells.indexOf(label)
+        if (pos >= 0) label = lampLabel(...s.panel, pos) + ' on the grid'
+      }
+      throw Error('Connect ' + label + ' first.')
+    }
     if (!s.step && vm.state) throw Error('This level requires combinational logic. Remove storage.')
   } catch (e) {
     error = e.message
   }
   if (s.panel)
     try {
-      lamps = lampMap(s, d.panel)
+      lamps = lampMap(s, physicalPanel(s, d))
     } catch (e) {
-      error ||= e.message
+      error = e.message
     }
   const rows = vectors(s).map((bits, index) => {
     const want = s.step ? (s.view ? s.view(state, bits) : state) : s.fn(bits)
@@ -268,6 +281,8 @@ export function verify(s, d, lib, report = analyze(s, d, lib)) {
     ins: s.ins,
     outs: s.outs,
     name: s.name,
+    panel: s.panel,
+    groupWidth: s.groupWidth,
     design: d,
     table:
       !s.step && !s.vectors && s.ins.length <= 10 && s.outs.length <= 32
