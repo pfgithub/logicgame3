@@ -1,3 +1,4 @@
+import { lampMap } from './panels.mjs'
 // Ports are named instance.pin. Each compiled instance owns its state slots.
 export const primitives = {
   NOT: { ins: ['A'], outs: ['Y'] },
@@ -153,12 +154,18 @@ export function compile(spec, design, library, strict = true) {
     }
     // Observe every output at the same instant, before the active edge.
     let result = 0
-    for (let i = 0; i < outputs.length; i++) result |= v[outputs[i]] << i
+    if (outputs.length > 32) {
+      result = 0n
+      for (let i = outputs.length - 1; i >= 0; i--) result = (result << 1n) | BigInt(v[outputs[i]])
+    } else {
+      for (let i = 0; i < outputs.length; i++) result |= v[outputs[i]] << i
+      result >>>= 0
+    }
     if (tick) {
       for (let i = 0; i < next.length; i++) temp[i] = v[next[i]]
       for (let i = 0; i < next.length; i++) v[delays[i][0]] = temp[i]
     }
-    return result >>> 0
+    return result
   }
   // Reconstruct the interior of a folded, stateless instance only when a
   // probe or the viewport requests it. Cache until its input word changes.
@@ -192,13 +199,40 @@ export function compile(spec, design, library, strict = true) {
   }
 }
 
+export const bitAt = (word, i) =>
+  typeof word === 'bigint' ? Number((word >> BigInt(i)) & 1n) : (word >>> i) & 1
+
 export function verify(s, d, lib) {
   const vm = compile(s, d, lib)
   if (!s.step && vm.state) throw Error('This level requires combinational logic. Remove storage.')
   const table = []
+  const lamps = s.panel ? lampMap(s, d.panel) : null
   function check(bits, want, tick, index) {
     let got = vm.run(bits, tick)
-    if (got !== want) {
+    if (lamps) {
+      const wrong = lamps.filter(
+        ({ actual, expected }) => (actual < 0 ? 0 : bitAt(got, actual)) !== bitAt(want, expected),
+      )
+      if (wrong.length) {
+        const { row, col, actual, expected } = wrong[0]
+        const pin = actual < 0 ? 'unassigned' : s.outs[actual]
+        throw Error(
+          (tick ? 'Clock ' + index : 'Input ' + bits) +
+            ' · Row ' +
+            row +
+            ', column ' +
+            col +
+            ' (' +
+            pin +
+            ') should be ' +
+            bitAt(want, expected) +
+            ' · ' +
+            wrong.length +
+            ' incorrect light' +
+            (wrong.length === 1 ? '' : 's'),
+        )
+      }
+    } else if (got !== want) {
       const fmt = (n, names) => names.map((x, i) => x + '=' + ((n >>> i) & 1)).join(' ')
       throw Error(
         (tick ? 'Clock ' + index + ' · ' : '') +
@@ -228,6 +262,6 @@ export function verify(s, d, lib) {
     outs: s.outs,
     name: s.name,
     design: d,
-    table: !s.step && s.ins.length <= 10 ? table : null,
+    table: !s.step && s.ins.length <= 10 && s.outs.length <= 32 ? table : null,
   }
 }

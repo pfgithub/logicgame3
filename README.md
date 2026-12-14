@@ -2,6 +2,10 @@
 
 Run `npm start` with Python 3 and npm available, then open [the workbench](http://127.0.0.1:8765/). The server listens on all interfaces at `0.0.0.0:8765`. No dependency install or build is required. Run `npm test` with Node 22 or later to exercise the course and benchmark the executor. The game outline is in [GAME.md](GAME.md).
 
+## Course map
+
+Open **Levels** to see the 21 challenges. Each connection points from an earlier build to one that can use it. A challenge becomes Ready when all its suggested predecessors are complete. You can open any challenge at any time. After passing a level, choose from all ready builds, with direct successors first. Existing solutions keep their chip revisions and progress.
+
 ## Playing
 
 Drag from B to the wire between A and Y. A dot marks the junction, which combines signals with OR. Blue means 1.
@@ -36,6 +40,12 @@ Run tests to save a solution to your palette. My chips can also save an intermed
 ## Wiring multiple bits
 
 Choose 8 and start on the first pin of a column. Drag to the first pin of a second column. Check the preview and release to connect the eight pairs. The brush also recognizes rows. Extra lanes start below a horizontal stroke or to the right of a vertical stroke. Leave room for the whole bus to turn. The toolbar includes a 16-lane brush. A single undo reverses the whole stroke. Switch back to 1 for branches and individual connections.
+
+## Building displays
+
+Open **Light panel → Build** on any level. Choose the dimensions, then assign an output to each lamp. **Connect all** assigns all the pins in order. You can give several lamps the same signal or leave a lamp dark. Save the panel and wire the output pins on the grid. Saved chips retain the panel. Use the sidebar selector to watch individual instances in a larger circuit.
+
+The display challenges test the actual lamp arrangement. Build a three-light bar, then try a 3 × 5 digit or letter display. The ASCII encoder and text buffer produce raw bytes. To build the final screen, route each byte’s low two bits to your own letter display, then connect the 60 pixel outputs to a 12 × 5 panel. Each 3 × 5 group runs from top left to bottom right. The simulator never converts bytes into rendered text.
 
 ## Browser saves
 

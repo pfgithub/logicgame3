@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { compile, verify, primitives } from './engine.mjs'
-import { levels } from './levels.mjs'
+import { levels, byName, courseOrder, ready } from './levels.mjs'
 
 test('solve the complete course by composing prior solutions', () => {
   const library = {}
@@ -10,7 +10,7 @@ test('solve the complete course by composing prior solutions', () => {
   const A = bus('A'),
     B = bus('B'),
     D = bus('D')
-  for (const s of levels) {
+  for (const s of courseOrder) {
     const nodes = [],
       wires = {}
     function gate(type, ...a) {
@@ -102,6 +102,40 @@ test('solve the complete course by composing prior solutions', () => {
         out = ['D0', 'D1', low(), low(), low(), not(letter), letter, low()]
         break
       }
+      case 'BAR':
+        out = [g('OR', 'D0', 'D1'), 'D1', and('D0', 'D1')]
+        break
+      case 'DEC':
+        out = range.map((i) => and(i & 1 ? 'D0' : not('D0'), i & 2 ? 'D1' : not('D1')))
+        break
+      case 'DIGIT':
+      case 'GLYPH': {
+        const codes = gate('DEC', 'D0', 'D1')
+        const rows =
+          s.name === 'GLYPH'
+            ? [
+                [0, 0, 0, 0, 0],
+                [2, 5, 7, 5, 5],
+                [6, 5, 6, 5, 6],
+                [7, 4, 4, 4, 7],
+              ]
+            : [
+                [7, 5, 5, 5, 7],
+                [2, 6, 2, 2, 7],
+                [7, 1, 7, 4, 7],
+                [7, 1, 7, 1, 7],
+              ]
+        out = s.outs.map((_, i) => {
+          const lit = codes.filter((_, j) => rows[j][Math.floor(i / 3)] & (4 >> (i % 3)))
+          return lit.length ? lit : low()
+        })
+        break
+      }
+      case 'SCREEN': {
+        const bytes = gate('TEXT', ...s.ins)
+        out = range.flatMap((i) => gate('GLYPH', bytes[8 * i], bytes[8 * i + 1]))
+        break
+      }
       case 'TEXT':
         out = range.flatMap((i) => gate('CHAR', g('BIT', 'In0', load(i)), g('BIT', 'In1', load(i))))
         break
@@ -109,8 +143,15 @@ test('solve the complete course by composing prior solutions', () => {
     s.outs.forEach((k, i) => (wires[k] = out[i]))
     // Resolve references to a feedback register's output, as in the canvas.
     for (const k of Object.keys(wires)) if (s.outs.includes(wires[k])) wires[k] = wires[wires[k]]
-    library[s.name] = verify(s, { nodes, wires }, library)
+    library[s.name] = verify(
+      s,
+      { nodes, wires, panel: s.panel ? panelFor(s, ...s.panel) : undefined },
+      library,
+    )
   }
+  const screen = compile(byName.SCREEN, library.SCREEN.design, library)
+  screen.run(16 + 12 + 1, true)
+  assert.equal(screen.run(0), BigInt(library.GLYPH.table[1]) << 45n)
   assert.deepEqual(library.NOR.table, [1, 0, 0, 0])
   assert.equal(compile(levels[13], library.CPU.design, library).state, 8)
 })
@@ -181,4 +222,62 @@ test('mixed large networks preserve ordering across generated blocks and NOT run
   const vm = compile(levels[0], { nodes, wires }, { inv })
   assert.equal(vm.run(1), 0)
   assert.equal(vm.run(0), 1)
+})
+
+test('course branches, requires both paths at a merge and has no cycles', () => {
+  const wins = {}
+  assert.deepEqual(
+    ready(wins).map((l) => l.name),
+    ['OR'],
+  )
+  wins.OR = true
+  assert.ok(ready(wins, 'OR').length >= 3)
+  wins.AND = true
+  assert.ok(!ready(wins).includes(byName.XOR))
+  wins.NOR = true
+  assert.ok(ready(wins).includes(byName.XOR))
+  const reached = new Set()
+  for (const l of courseOrder) {
+    assert.ok(l.needs.every((k) => reached.has(k)))
+    assert.ok(!reached.has(l.name))
+    reached.add(l.name)
+  }
+  assert.equal(reached.size, levels.length)
+  assert.equal(ready(Object.fromEntries([...reached].map((k) => [k, true]))).length, 0)
+})
+import { panelFor, panelsFor } from './panels.mjs'
+test('panels map individual signals and follow chip instances through nesting', () => {
+  const panel = panelFor(byName.SCREEN, 12, 5)
+  assert.deepEqual(panel.cells.slice(0, 6), ['A0', 'A1', 'A2', 'B0', 'B1', 'B2'])
+  assert.equal(panel.cells.at(-1), 'D14')
+  assert.equal(new Set(panel.cells).size, 60)
+  const lib = { chip: { name: 'SCREEN', design: { nodes: [], panel } } }
+  const d = {
+    nodes: [
+      { id: 'a', type: 'chip' },
+      { id: 'b', type: 'chip' },
+    ],
+  }
+  assert.deepEqual(
+    panelsFor(byName.CPU, d, lib).map((x) => x.path),
+    ['b.', 'a.'],
+  )
+})
+test('a display must drive the correct physical lamps, not just matching output pins', () => {
+  const s = byName.BAR
+  const d = {
+    nodes: [
+      { id: 'a', type: 'NOT' },
+      { id: 'b', type: 'NOT' },
+      { id: 'c', type: 'NOT' },
+    ],
+    wires: { 'a.A': 'D0', 'b.A': 'D1', 'c.A': ['a.Y', 'b.Y'], L0: ['D0', 'D1'], L1: 'D1', L2: 'c.Y' },
+  }
+  assert.throws(() => verify(s, d, {}), /light panel/)
+  d.panel = panelFor(s, 3, 1)
+  assert.deepEqual(verify(s, d, {}).table, [0, 1, 3, 7])
+  d.panel.cells.reverse()
+  assert.throws(() => verify(s, d, {}), /Row 1, column 1/)
+  ;[d.wires.L2, d.wires.L0] = [d.wires.L0, d.wires.L2]
+  assert.deepEqual(verify(s, d, {}).table, [0, 4, 6, 7])
 })

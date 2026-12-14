@@ -142,8 +142,7 @@ aside {
 section,
 dialog,
 .cluster,
-#toast,
-#screen {
+#toast {
   background: white;
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -383,8 +382,7 @@ button.primary:hover:not(:disabled) {
   width: 16px;
   color: var(--blue);
 }
-#toast,
-#screen {
+#toast {
   position: absolute;
   top: 18px;
   left: 50%;
@@ -401,13 +399,7 @@ button.primary:hover:not(:disabled) {
   border-color: #ffc8bc;
   background: #fff5f2;
 }
-#screen {
-  background: #17283a;
-  color: #82f1ba;
-  font: 24px monospace;
-  letter-spacing: 10px;
-  white-space: pre;
-}
+
 dialog {
   width: 540px;
   max-width: 95vw;
@@ -686,11 +678,7 @@ main {
 #toast {
   z-index: 1;
 }
-#screen {
-  left: 10px;
-  transform: none;
-  pointer-events: none;
-}
+
 .toolbar {
   flex-wrap: wrap;
   gap: 3px;
@@ -770,4 +758,214 @@ main {
 }
 #stats strong {
   color: #233650;
+}
+#mapLink {
+  padding: 0 9px;
+  font-size: 12px;
+  gap: 5px;
+}
+.requires {
+  font-size: 12px;
+}
+.requires button {
+  display: inline-flex;
+  font-size: 12px;
+  height: 23px;
+  background: var(--soft);
+  color: var(--blue);
+  margin: 2px 0;
+}
+.choices {
+  margin: 14px 0;
+}
+dialog.mapDialog {
+  width: 990px;
+}
+.mapDialog article {
+  padding: 0;
+  max-height: calc(95dvh - 68px);
+}
+.mapKey,
+#mapInfo {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 14px 20px;
+  flex-wrap: wrap;
+}
+.mapKey span:not(.spacer)::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--mark);
+  margin-right: 6px;
+}
+.Ready {
+  --mark: #245efa;
+}
+.Complete {
+  --mark: #099b6b;
+}
+.Later {
+  --mark: #a4b1c5;
+}
+.mapScroll {
+  overflow: auto;
+  background: #f6f8fc;
+  border-block: 1px solid var(--line);
+  max-height: calc(95dvh - 185px);
+}
+.mapGrid {
+  position: relative;
+  width: 944px;
+  height: 584px;
+  margin: 10px auto;
+}
+.mapGrid svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: #c3cede;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.mapGrid path.passed {
+  stroke: #62c3a1;
+}
+.mapGrid path.lit {
+  stroke: #3773ff;
+  stroke-width: 3;
+}
+.levelNode {
+  position: absolute;
+  width: 160px;
+  height: 46px;
+  flex-direction: column;
+  gap: 3px;
+  background: white;
+  box-shadow: 0 2px 3px #16284008;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 650;
+  color: #24354c;
+}
+.levelNode small {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 550;
+}
+.levelNode.Ready,
+.levelNode.Complete {
+  border-color: var(--mark);
+}
+.levelNode.Ready small,
+.levelNode.Complete small {
+  color: var(--mark);
+}
+.levelNode.current {
+  box-shadow: 0 0 0 3px #245efa30;
+}
+.levelNode:hover:not(:disabled),
+.levelNode:focus-visible {
+  background: var(--soft);
+  border-color: var(--blue);
+}
+#panels {
+  padding: 13px 18px;
+}
+.panelHeading,
+.panelTools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.panelHeading button,
+.panelTools button:not(.primary) {
+  background: var(--soft);
+  color: var(--blue);
+  font-size: 12px;
+  padding: 0 10px;
+  height: 28px;
+}
+.panelTools label {
+  font-size: 13px;
+  color: var(--muted);
+}
+#panels p {
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+select {
+  font: 550 13px Inter;
+  color: #223752;
+  border: 1px solid var(--line);
+  background: white;
+  border-radius: 6px;
+  padding: 6px;
+}
+#panelChoice {
+  width: 100%;
+  margin-top: 10px;
+}
+.lights {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  gap: 2px;
+  padding: 6px;
+  background: #152a40;
+  border-radius: 7px;
+}
+.lights i {
+  display: block;
+  background: #30465e;
+  border-radius: 16%;
+  aspect-ratio: 1;
+}
+.lights .on {
+  background: #62f6bc;
+  box-shadow: 0 0 4px #59ffc34d;
+}
+.liveLights {
+  width: min(100%, calc(var(--cols) * 24px + 12px));
+  margin: 12px auto 2px;
+}
+.lights.editing {
+  width: min(100%, calc(var(--cols) * 42px + 12px));
+  margin: 15px auto;
+}
+.editing i {
+  display: grid;
+  place-items: center;
+  color: #eaf4ff;
+  font: 600 11px Inter;
+  cursor: pointer;
+  overflow: hidden;
+}
+.editing i:hover {
+  background: var(--blue);
+}
+.targets {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 10px;
+  text-align: center;
+  color: var(--muted);
+}
+.targets > div {
+  flex: 1;
+  max-width: 52px;
+}
+.targets small {
+  display: block;
+  margin-top: 5px;
+  font-family: monospace;
 }

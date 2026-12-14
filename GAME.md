@@ -6,17 +6,19 @@ The game listens on `0.0.0.0:8765`. Start with two switches and a light. Join th
 
 - Pick any challenge. Move its switches and output probes to free tiles on the grid. Components and wires occupy separate layers. A NOT or Delay can sit on a straight wire facing along it. Lifting the component restores the uninterrupted signal.
 - Paint wires directly on the board. Drag to turn corners and end on a wire to join it. Signals at a junction combine with OR. Dragging through a perpendicular wire automatically creates an insulated bridge. This special tile holds two independent signals. Click a bridge to join the signals or a four-way junction to separate them. Parallel brushes preview and connect two, four, eight or sixteen pins in one gesture.
-- NOT and a one-tick delay are the only primitive chips. Power rails, switches, output probes, clock and screen belong to the test bench.
+- NOT and a one-tick delay are the only primitive chips. Power rails, switches, single-bit lamps and a clock belong to the test bench. Players build their own panels and drive every pixel with a circuit.
 - Save an intermediate chip from My chips or pass the verifier to add a solution to the palette. Each placement preserves the full grid footprint, relative pin positions and original revision of the design.
 - Build larger circuits visually by placing and rotating saved chips. Each blueprint contains its original tiles and live signal values. A thin boundary marks the chip. Zoom to inspect the pins or fit the whole design.
 
 ## Course
 
+The map is a directed acyclic graph. Follow any ready branch or jump ahead. Completing the initial OR challenge opens routes to inversion, AND and ASCII encoding. Later challenges combine earlier work, including the CPU and the writable display.
+
 1. Logic — wire joins, inversion, AND, XOR and selection.
 2. Arithmetic — half and full adders, ripple addition and an ALU.
 3. State — a loadable bit, register, counter and addressable RAM.
 4. Computer — a small accumulator processor with a clocked instruction interface.
-5. Output — character decoding and a writable text display with a live preview.
+5. Output — a light bar, address decoder, pixel digits, letter patterns, an ASCII text buffer and a player-wired 60-pixel screen.
 
 ## Execution
 

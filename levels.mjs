@@ -176,7 +176,122 @@ export const levels = [
     'Counter',
     'Random access memory',
     'Accumulator CPU',
-    'Character decoder',
-    'Text display',
+    'ASCII encoder',
+    'Text buffer',
   ][i],
 }))
+
+// Keep the original array indices stable for saved drafts. Course order is a
+// graph, independent of those indices. Pixel patterns are verifier targets.
+const symbols = ['D0', 'D1']
+const masks = (rows) =>
+  rows.map((pattern) => parseInt([...pattern.replaceAll('/', '')].reverse().join(''), 2))
+const digits = masks([
+  '111/101/101/101/111',
+  '010/110/010/010/111',
+  '111/001/111/100/111',
+  '111/001/111/001/111',
+])
+const letters = masks([
+  '000/000/000/000/000',
+  '010/101/111/101/101',
+  '110/101/110/101/110',
+  '111/100/100/100/111',
+])
+const lights = bits('P', 15)
+const buffer = levels.find((l) => l.name === 'TEXT')
+levels.push(
+  {
+    name: 'BAR',
+    title: 'Light bar',
+    ins: symbols,
+    outs: bits('L', 3),
+    panel: [3, 1],
+    desc: 'Show the two-bit value as a bar. Light the first 0, 1, 2 or 3 lamps from the left. D0 is the low bit.',
+    hint: 'L0 is D0 OR D1. L1 follows D1. L2 is D0 AND D1.',
+    fn: (x) => (1 << x) - 1,
+  },
+  {
+    name: 'DEC',
+    title: 'Address decoder',
+    ins: symbols,
+    outs: bits('S', 4),
+    desc: 'Light exactly one output. Select S0, S1, S2 or S3 with the two-bit input. D0 is the low bit.',
+    hint: 'Make both polarities of D0 and D1. Each AND gate recognizes one pair.',
+    fn: (x) => 1 << x,
+  },
+  {
+    name: 'DIGIT',
+    title: 'Digit display',
+    ins: symbols,
+    outs: lights,
+    panel: [3, 5],
+    desc: 'Build a 3 × 5 display for digits 0–3. Wire pixels P0–P14 in row order from the top left. D0 is the low bit.',
+    hint: 'Use DEC to select a digit. For each pixel, combine the digit lines that need it. Isolate branches with two NOTs before joining them.',
+    fn: (x) => digits[x],
+  },
+  {
+    name: 'GLYPH',
+    title: 'Letter display',
+    ins: symbols,
+    outs: lights,
+    panel: [3, 5],
+    desc: 'Draw a blank, A, B or C from codes 0–3. Wire P0–P14 in row order. D0 is the low bit.',
+    hint: 'Use DEC. Some pixels always share a value and can share a wire. For a pixel lit for all three letters, invert S0.',
+    fn: (x) => letters[x],
+  },
+  {
+    name: 'SCREEN',
+    title: 'Text display',
+    ins: buffer.ins,
+    outs: ['A', 'B', 'C', 'D'].flatMap((k) => bits(k, 15)),
+    panel: [12, 5],
+    groupWidth: 3,
+    examples: 'GLYPH',
+    desc: 'Build a writable four-letter screen. On Write, store In0–1 at Addr0–1 on the tick. Drive 15 pixels per cell, A–D, for blank, A, B or C.',
+    hint: 'Connect the low two bits of each TEXT byte to a GLYPH. Wire each 3 × 5 group to its 15 lamps. Keep the other cells unchanged.',
+    step: buffer.step,
+    view: (state) =>
+      [0, 1, 2, 3].reduce(
+        (word, i) => word | (BigInt(letters[(state >> (i * 2)) & 3]) << BigInt(15 * i)),
+        0n,
+      ),
+  },
+)
+
+// x and y are diagram coordinates. Edges define both recommendations and
+// the relationship between reusable chips and more advanced challenges.
+const graph = {
+  OR: [2, 0],
+  NOR: [0, 1, 'OR'],
+  AND: [1.5, 1, 'OR'],
+  CHAR: [4, 1, 'OR'],
+  XOR: [0, 2, 'NOR', 'AND'],
+  MUX: [1, 2, 'AND'],
+  DEC: [2, 2, 'AND'],
+  BAR: [3, 2, 'AND'],
+  HALF: [0, 3, 'XOR'],
+  BIT: [1, 3, 'MUX'],
+  DIGIT: [3, 3, 'DEC'],
+  FULL: [0, 4, 'HALF'],
+  REG: [1, 4, 'BIT'],
+  GLYPH: [3, 4, 'DEC'],
+  TEXT: [2, 4, 'CHAR', 'BIT', 'DEC'],
+  ADD4: [0, 5, 'FULL'],
+  RAM: [1.5, 5, 'REG', 'DEC'],
+  SCREEN: [3, 5, 'GLYPH', 'TEXT'],
+  ALU: [0, 6, 'ADD4', 'MUX'],
+  COUNT: [1, 6, 'ADD4', 'REG'],
+  CPU: [0.5, 7, 'ALU', 'COUNT'],
+}
+levels.forEach((level, index) => {
+  const [x, y, ...needs] = graph[level.name]
+  Object.assign(level, { index, x, y, needs })
+})
+export const byName = Object.fromEntries(levels.map((l) => [l.name, l]))
+export const courseOrder = [...levels].sort((a, b) => a.y - b.y || a.x - b.x)
+export const missing = (l, wins) => l.needs.filter((name) => !wins[name])
+export const ready = (wins, from) =>
+  courseOrder
+    .filter((l) => !wins[l.name] && !missing(l, wins).length)
+    .sort((a, b) => Number(b.needs.includes(from)) - Number(a.needs.includes(from)))

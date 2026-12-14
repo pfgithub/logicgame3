@@ -20,8 +20,9 @@ import {
 } from './grid.mjs'
 import { route, migrate } from './routing.mjs'
 import { render, value } from './render.mjs'
-import { compile, verify, primitives } from './engine.mjs'
-import { levels } from './levels.mjs'
+import { panelFor, panelsFor } from './panels.mjs'
+import { compile, verify, bitAt } from './engine.mjs'
+import { levels, byName, ready, missing, courseOrder } from './levels.mjs'
 const $ = (id) => document.getElementById(id),
   on = (id, f) => ($(id).onclick = f)
 const icon = (name) => '<svg class="icon" aria-hidden="true"><use href="icons.svg#' + name + '"/></svg>'
@@ -49,17 +50,19 @@ const lib = db.lib,
   dialog = document.querySelector('dialog'),
   canvas = $('canvas')
 const modal = (title, body) => {
+  dialog.classList.remove('mapDialog')
   dialog.querySelector('h2').textContent = title
   dialog.querySelector('article').innerHTML = body
+  dialog.querySelector('article').scrollTop = 0
   if (!dialog.open) dialog.showModal()
 }
 on('close', () => dialog.close())
 dialog.onclick = (e) => {
   if (e.target === dialog) dialog.close()
 }
-const pad = (x) => String(x).padStart(2, '0')
+
 db.extra ??= {}
-const available = () => ({ ...db.wins, ...db.extra })
+const available = () => ({ ...db.extra, ...db.wins })
 const pitch = 52
 let s,
   d,
@@ -97,6 +100,7 @@ function save() {
   tx.objectStore('game').put(db, 'tiles-v1')
 }
 function load(i) {
+  panelIndex = 0
   db.level = i
   s = levels[i]
   d = db.drafts[i] || initial(s, !i)
@@ -112,15 +116,10 @@ function load(i) {
   fit()
 }
 function sidebar() {
-  const i = db.level
-  $('mission').innerHTML =
-    `<div class="row"><span class="badge">Level ${pad(i + 1)} / ${levels.length}</span>${db.wins[s.name] ? icon('check') : ''}<span class="spacer"></span><button id="prev" title="Previous level">${icon('chevron-left')}</button><button id="next" title="Next level">${icon('chevron-right')}</button></div>
- <h1>${s.title}</h1><p>${s.desc}</p><div id="truth"></div>
- <details><summary>${icon('lightbulb')}Show hint<span class="spacer"></span>${icon('chevron-down')}</summary><p>${s.hint}</p></details>`
-  $('prev').disabled = !i
-  $('next').disabled = i === levels.length - 1
-  on('prev', () => load(i - 1))
-  on('next', () => load(i + 1))
+  $('mission').innerHTML = missionHeader()
+  on('mapLink', course)
+  bindLevels($('mission'))
+  truth()
   const types = ['NOT', 'DELAY', '0', '1', ...Object.values(available())]
   $('parts').innerHTML =
     '<span class="label">Build</span>' +
@@ -152,8 +151,106 @@ function sidebar() {
     })
   }
 }
+let livePanels = [],
+  panelIndex = 0
+function lightGrid(panel, cls = '') {
+  const { w, h, cells } = panel
+  return `<div class="lights ${cls}" style="--cols:${w};--rows:${h}">${cells.map((name, i) => `<i data-pixel="${i}" title="${name || 'Unassigned'}"></i>`).join('')}</div>`
+}
+function setupPanels() {
+  livePanels = panelsFor(s, d, lib)
+  if (panelIndex >= livePanels.length) panelIndex = 0
+  const item = livePanels[panelIndex]
+  $('panels').innerHTML =
+    `<div class="panelHeading"><strong>Light panel</strong><button id="editPanel">${d.panel ? 'Edit' : '+ Build'}</button></div>
+ ${livePanels.length > 1 || item?.path ? `<select id="panelChoice" aria-label="Panel instance">${livePanels.map(({ name, path }, i) => `<option value="${i}" ${i === panelIndex ? 'selected' : ''}>${name} · ${path.slice(0, -1) || 'Workbench'}</option>`).join('')}</select>` : ''}
+ ${item ? lightGrid(item.panel, 'liveLights') : s.panel ? '<p>Build your lamp layout here. Tests check the light pattern you produce.</p>' : ''}`
+  on('editPanel', editPanel)
+  if ($('panelChoice'))
+    $('panelChoice').onchange = (e) => {
+      panelIndex = +e.target.value
+      setupPanels()
+      drawPanels()
+    }
+}
+function drawPanels() {
+  const item = livePanels[panelIndex]
+  if (!item) return
+  const lights = $('panels').querySelectorAll('[data-pixel]')
+  item.panel.cells.forEach((name, i) => {
+    const high = !!(vm && name && vm.read(item.path + name))
+    lights[i].classList.toggle('on', high)
+    lights[i].title = name ? name + ' = ' + Number(high) : 'Unassigned'
+  })
+}
+function editPanel() {
+  const [w, h] = s.panel || [Math.min(8, s.outs.length), Math.ceil(s.outs.length / 8)]
+  let panel = structuredClone(d.panel || { w, h, cells: Array(w * h).fill(null) })
+  const range = Array.from({ length: 16 }, (_, i) => `<option>${i + 1}</option>`).join('')
+  modal(
+    'Build a light panel',
+    `<p>Each lamp follows one output pin. Choose a pin and click lamps to assign it, or connect all pins in order. Wire the pins on the workbench to light them.</p>
+ <div class="panelTools"><label>Width <select id="pw">${range}</select></label><label>Height <select id="ph">${range}</select></label>
+ <label>Pin <select id="lead">${s.outs.map((name) => `<option>${name}</option>`).join('')}<option value="">Off</option></select></label></div>
+ <div id="editorLights"></div><div class="panelTools"><button id="fillPanel">Connect all</button><button id="clearPanel">Clear</button><span class="spacer"></span><button class="primary" id="savePanel">Save panel</button></div>`,
+  )
+  $('pw').value = panel.w
+  $('ph').value = panel.h
+  function refresh() {
+    $('editorLights').innerHTML = lightGrid(panel, 'editing')
+    for (const light of $('editorLights').querySelectorAll('i')) {
+      const i = +light.dataset.pixel
+      light.textContent = panel.cells[i] || '·'
+      light.onclick = () => {
+        panel.cells[i] = $('lead').value || null
+        refresh()
+      }
+    }
+  }
+  $('pw').onchange = $('ph').onchange = () => {
+    const w = +$('pw').value,
+      h = +$('ph').value
+    panel = { w, h, cells: Array.from({ length: w * h }, (_, i) => panel.cells[i] || null) }
+    refresh()
+  }
+  on('fillPanel', () => {
+    panel = panelFor(s, panel.w, panel.h)
+    refresh()
+  })
+  on('clearPanel', () => {
+    panel.cells.fill(null)
+    refresh()
+  })
+  on('savePanel', () => {
+    dialog.close()
+    panelIndex = 0
+    // Panel edits are visual only and leave the clock and stored bits alone.
+    d = { ...d, panel: panel.cells.some(Boolean) ? panel : null }
+    save()
+    setupPanels()
+    draw()
+  })
+  refresh()
+}
+function targetGuide() {
+  const {
+    panel: [w, h],
+  } = s
+  const examples = s.examples ? byName[s.examples] : s
+  const [cols, rows] = examples.panel
+  $('truth').innerHTML = `<div class="label">Target · ${w} × ${h} lamps</div><div class="targets">${[
+    0, 1, 2, 3,
+  ]
+    .map((x) => {
+      const cells = Array.from({ length: cols * rows }, (_, i) => bitAt(examples.fn(x), i))
+      return `<div><div class="lights" style="--cols:${cols};--rows:${rows}">${cells.map((on) => `<i class="${on ? 'on' : ''}"></i>`).join('')}</div><small>${x.toString(2).padStart(2, '0')}</small></div>`
+    })
+    .join('')}</div>`
+}
+
 function truth() {
-  if (s.step || s.ins.length > 3) {
+  if (s.panel) return targetGuide()
+  if (s.step || s.ins.length > 3 || s.outs.length > 5) {
     $('truth').innerHTML =
       '<span class="label">' +
       (s.step ? 'Clocked' : 'Combinational') +
@@ -210,28 +307,95 @@ on('test', () => {
     save()
     sidebar()
     notice()
-    modal(
-      'Level complete',
-      `<p>${s.step ? 'Passed 1,024 clock cycles.' : 'Passed all ' + 2 ** s.ins.length + ' input combinations.'} Your ${s.name} chip is now in My chips and the component palette.</p><button class="primary" id="continue">${db.level === levels.length - 1 ? 'View levels' : 'Next level'} ${icon('arrow-right')}</button>`,
-    )
-    on('continue', () => (db.level === levels.length - 1 ? course() : load(db.level + 1)))
+    complete()
   } catch (e) {
     notice(e.message)
   }
 })
-function course() {
+function missionHeader() {
+  const needs = missing(s, db.wins)
+  const reached = db.wins[s.name]
+  return `<div class="row"><span class="badge">${s.name} ${reached ? '✓' : ''}</span><span class="spacer"></span><button id="mapLink">${icon('workflow')}Level map</button></div>
+ <h1>${s.title}</h1><p>${s.desc}</p>${needs.length && !reached ? `<p class="requires">Suggested first · ${needs.map((k) => `<button data-level="${byName[k].index}">${k}</button>`).join(' ')}</p>` : ''}<div id="truth"></div>
+ <details><summary>${icon('lightbulb')}Show hint<span class="spacer"></span>${icon('chevron-down')}</summary><p>${s.hint}</p></details>`
+}
+function bindLevels(root) {
+  for (const el of root.querySelectorAll('[data-level]')) el.onclick = () => load(+el.dataset.level)
+}
+function complete() {
+  const next = ready(db.wins, s.name)
   modal(
-    'Levels · ' + Object.keys(db.wins).length + ' / ' + levels.length + ' complete',
-    '<div class="cards">' +
-      levels
-        .map(
-          (v, i) =>
-            `<button data-level="${i}" class="${i === db.level ? 'active' : ''}"><span class="badge">${pad(i + 1)}</span>${v.title}<span class="spacer"></span>${db.wins[v.name] ? icon('check') : ''}</button>`,
-        )
-        .join('') +
-      '</div>',
+    'Level complete',
+    `<p>${s.step ? 'Passed 1,024 clock cycles.' : 'Passed all ' + 2 ** s.ins.length + ' input combinations.'} Your ${s.name} chip is ready to use.</p>
+ <h2>${next.length ? 'Choose your next build' : 'All challenges complete'}</h2>
+ <div class="cards choices">${next.map((l) => `<button data-level="${l.index}"><span class="badge">${l.name}</span>${l.title}<span class="spacer"></span>${icon('arrow-right')}</button>`).join('')}</div>
+ <button id="mapLinkDialog">${icon('workflow')}View full level map</button>`,
   )
-  for (const b of dialog.querySelectorAll('[data-level]')) b.onclick = () => load(+b.dataset.level)
+  bindLevels(dialog)
+  on('mapLinkDialog', course)
+}
+function course() {
+  const wins = db.wins
+  const done = courseOrder.filter((l) => wins[l.name]).length
+  const status = (l) => (wins[l.name] ? 'Complete' : missing(l, wins).length ? 'Later' : 'Ready')
+  const xpos = (l) => 96 + 188 * l.x,
+    ypos = (l) => 32 + 74 * l.y
+  function edge(parent, child) {
+    const a = byName[parent],
+      b = child
+    const x = xpos(a),
+      y = ypos(a) + 23,
+      u = xpos(b),
+      v = ypos(b) - 23
+    const via = { 'MUX-ALU': 189, 'REG-COUNT': 284, 'DEC-GLYPH': 566, 'BIT-TEXT': 375 }[
+      parent + '-' + child.name
+    ]
+    const path =
+      parent === 'CHAR' && b.name === 'TEXT'
+        ? `M${x},${y} V${v - 19} H${u + 49} V${v}`
+        : parent === 'DEC' && b.name === 'RAM'
+          ? `M${x},${y} V${y + 19} H378 V${v - 10} H${u} V${v}`
+          : via === undefined
+            ? `M${x},${y} V${y + 12} H${u} V${v}`
+            : `M${x},${y} V${y + 11} H${via} V${v - 12} H${u} V${v}`
+    return `<path class="${wins[parent] ? 'passed' : ''}" data-from="${parent}" data-to="${b.name}" d="${path}" />`
+  }
+  const edges = courseOrder.flatMap((l) => l.needs.map((n) => edge(n, l))).join('')
+  const nodes = courseOrder
+    .map((l) => {
+      return `<button data-level="${l.index}" class="levelNode ${status(l)} ${l === s ? 'current' : ''}" style="left:${xpos(l) - 80}px;top:${ypos(l) - 23}px" title="${l.needs.length ? 'Builds on ' + l.needs.join(', ') : 'Start here'}">
+   <span>${l.title}</span><small>${l.name} · ${status(l)}${l === s ? ' · here' : ''}</small></button>`
+    })
+    .join('')
+  modal(
+    'Level map · ' + done + ' / ' + levels.length + ' complete',
+    `
+ <div class="mapKey"><span class="Complete">Complete</span><span class="Ready">Ready</span><span class="Later">Later</span><span class="spacer"></span>Follow the paths or open any build.</div>
+ <div class="mapScroll"><div class="mapGrid"><svg viewBox="0 0 944 584" aria-hidden="true">${edges}</svg>${nodes}</div></div>
+ <div id="mapInfo"></div>`,
+  )
+  dialog.classList.add('mapDialog')
+  const focus = (l) => {
+    const needs = missing(l, wins)
+    const children = levels.filter((n) => n.needs.includes(l.name))
+    $('mapInfo').textContent =
+      l.title +
+      '  ·  ' +
+      (needs.length
+        ? 'Suggested first — ' + needs.join(', ')
+        : l.needs.length
+          ? 'Builds on ' + l.needs.join(', ')
+          : 'Start here') +
+      (children.length ? '  ·  Leads to ' + children.map((n) => n.name).join(', ') : '')
+    for (const path of dialog.querySelectorAll('[data-from]'))
+      path.classList.toggle('lit', [path.dataset.from, path.dataset.to].includes(l.name))
+  }
+  for (const el of dialog.querySelectorAll('.levelNode'))
+    el.onfocus = el.onmouseenter = () => focus(levels[+el.dataset.level])
+  focus(s)
+  bindLevels(dialog)
+  dialog.querySelector('.mapGrid').onmouseleave = () => focus(s)
+  dialog.querySelector('.current').scrollIntoView({ block: 'nearest', inline: 'center' })
 }
 on('course', course)
 on('bench', fit)
@@ -275,7 +439,7 @@ on('library', () => {
           throw Error('This name is already in use.')
         const machine = compile(s, d, lib)
         const table =
-          !machine.state && s.ins.length <= 10
+          !machine.state && s.ins.length <= 10 && s.outs.length <= 32
             ? Array.from({ length: 2 ** s.ins.length }, (_, i) => machine.run(i))
             : null
         const key = 'c' + ++db.serial
@@ -309,6 +473,7 @@ on('help', () =>
 <p><strong>Wire.</strong> Drag between tiles or click two endpoints. Turn as you drag, or hold Shift to constrain a straight line. A single click toggles a switch. Drag a straight wire through an aligned NOT or Delay, or place the gate on the wire. Moving or deleting the gate leaves the wire in place. Gates take input on the left and send their result right. Rotate with R.</p>
 <p><strong>Crossings.</strong> Continue straight across a wire to make an insulated bridge. Stop on it to join signals with OR. Click a bridge or four-way junction to switch between them. Hover to read each signal.</p>
 <p><strong>Parallel lanes.</strong> Choose a width and start at the first tile. R turns the hover preview. Dragging sets the stroke direction. Extra lanes extend down for a horizontal stroke or right for a vertical stroke. Leave room for the entire bus to turn.</p>
+<p><strong>Displays.</strong> Build a light panel and assign output wires to its lamps. Display challenges test the resulting pixels. Saved panels run inside each copy of a chip. Choose an instance in the sidebar to inspect it.</p>
 <p><strong>Build.</strong> Click a part, then click a compatible tile. Hold Shift for repeated placement. R rotates and F mirrors. I picks a tile. Esc cancels. Right-drag or E erases wire tiles.</p>
 <p><strong>Move.</strong> Choose Select (V) to drag terminals or chips, or box-select a region. Box-select wires to move them with components. Ctrl C and Ctrl V copy and paste parts and wires. Delete removes them. Level terminals stay unique. Ctrl Z undoes edits.</p>
 <p><strong>Inspect.</strong> Scroll to zoom. Pan with H or middle-drag. The clock samples all delays together. Space ticks once. Shift-click Tick runs 1,000 cycles. A saved chip keeps its original layout and internal signals. Connect its violet terminals from an open edge.</p>`,
@@ -334,6 +499,7 @@ function add(type) {
   draw()
 }
 function update() {
+  setupPanels()
   board = layout(s, d, lib)
   d.wires = board.wires
   notice()
@@ -375,7 +541,7 @@ function historyMove(a, b) {
   if (!a.length) return
   resetTool('paint')
   b.push(d)
-  d = a.pop()
+  d = { ...a.pop(), panel: d.panel }
   update()
 }
 on('undo', () => historyMove(undo, redo))
@@ -432,7 +598,7 @@ function detail(v) {
 }
 function draw() {
   if (!board) return
-  const result = vm?.run(bits) ?? 0
+  vm?.run(bits)
   const guide =
     !db.level &&
     !drag &&
@@ -482,10 +648,7 @@ function draw() {
           }[tool])
   $('guide').textContent = msg
   $('guide').style.color = preview?.error ? '#c54126' : ''
-  $('screen').hidden = s.name !== 'TEXT'
-  $('screen').textContent = [0, 8, 16, 24]
-    .map((i) => String.fromCharCode((result >> i) & 255 || 32))
-    .join('')
+  drawPanels()
 }
 function placement(p) {
   const item = stamp || drag

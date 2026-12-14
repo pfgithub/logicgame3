@@ -20,6 +20,17 @@ export function initial(s, starter = false) {
     s.outs.forEach(
       (k, i) => (d.ports[k] = point(3 + 8 * (i >> 4), (i % 8) - 4 + ((i >> 3) % 2 ? 5 : -5))),
     )
+  // Separate columns leave routing space next to every physical lamp pin.
+  if (s.name === 'SCREEN') {
+    s.outs.forEach(
+      (k, i) =>
+        (d.ports[k] = point(
+          6 + 9 * (i >= 30 ? 1 : 0),
+          (i % 15) - 7 + (Math.floor(i / 15) % 2 ? 9 : -9),
+        )),
+    )
+    s.ins.forEach((k, i) => (d.ports[k] = point(-8, i - 2)))
+  }
   if (starter) {
     d.ports = { A: point(-5, -2), Y: point(5, -2), B: point(0, 2) }
     for (let x = -5; x <= 5; x++) d.tiles[x + ',-2'] = x === -5 ? 1 : x === 5 ? 4 : 5
