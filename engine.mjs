@@ -1,0 +1,184 @@
+// Ports are named instance.pin. Each compiled instance owns its state slots.
+export const primitives = {
+  NAND: { ins: ['A', 'B'], outs: ['Y'] },
+  DELAY: { ins: ['D'], outs: ['Q'], state: true },
+}
+export function compile(spec, design, library, strict = true) {
+  const aliases = new Map(),
+    ids = new Map([
+      ['0', 0],
+      ['1', 1],
+    ]),
+    ops = [],
+    delays = [],
+    missing = []
+  let size = 2
+  const inputs = spec.ins.map((x) => (ids.set(x, size), size++))
+  const stack = [['', spec, design]]
+  while (stack.length) {
+    const [path, s, d] = stack.pop()
+    const src = (k) => {
+      const v = d.wires[k]
+      if (!v) {
+        missing.push(path + k)
+        return '0'
+      }
+      return v === '0' || v === '1' ? v : path + v
+    }
+    for (const out of s.outs) aliases.set(path + out, src(out))
+    for (const n of d.nodes) {
+      if (n.type === '0' || n.type === '1') {
+        ids.set(path + n.id + '.Y', Number(n.type))
+        continue
+      }
+      const c = primitives[n.type] || library[n.type]
+      if (!c) throw Error('Missing chip ' + n.type)
+      const p = path + n.id + '.',
+        a = c.ins.map((x) => src(n.id + '.' + x))
+      if (c.design && !c.table) {
+        c.ins.forEach((x, i) => aliases.set(p + x, a[i]))
+        stack.push([p, c, c.design])
+      } else {
+        const o = c.outs.map((x) => (ids.set(p + x, size), size++))
+        if (n.type === 'DELAY') delays.push([o[0], a[0]])
+        else ops.push({ a, o, table: c.table })
+      }
+    }
+  }
+  if (strict && missing.length) throw Error('Connect ' + missing[0] + ' first.')
+  function resolve(k) {
+    const chain = []
+    while (aliases.has(k)) {
+      chain.push(k)
+      k = aliases.get(k)
+      if (chain.length > aliases.size) throw Error('Wire loop')
+    }
+    if (!ids.has(k)) throw Error('Unknown signal ' + k)
+    const i = ids.get(k)
+    for (const name of chain) {
+      ids.set(name, i)
+      aliases.delete(name)
+    }
+    return i
+  }
+  const outputs = spec.outs.map(resolve)
+  const next = delays.map((d) => resolve(d[1])),
+    temp = new Uint8Array(next.length)
+  const users = new Array(size),
+    ready = [],
+    pending = new Uint32Array(ops.length)
+  for (const op of ops) for (const x of op.o) users[x] = []
+  ops.forEach((op, i) => {
+    op.a = op.a.map(resolve)
+    for (const x of op.a)
+      if (users[x]) {
+        users[x].push(i)
+        pending[i]++
+      }
+    if (!pending[i]) ready.push(i)
+  })
+  const v = new Uint8Array(size),
+    blocks = [],
+    tables = []
+  // A compact instruction stream keeps long runs of NANDs in the CPU cache.
+  const stream = new Uint32Array(ops.length * 3)
+  let end = 0,
+    lines = []
+  const large = ops.length > 4096
+
+  function flush() {
+    if (lines.length) blocks.push({ at: end, code: new Function('v', 't', lines.join('\n')) })
+    lines = []
+  }
+  for (let j = 0; j < ready.length; j++) {
+    const { a, o, table } = ops[ready[j]],
+      ref = (i) => 'v[' + i + ']'
+    if (large && !table) {
+      flush()
+      stream[end++] = o[0]
+      stream[end++] = a[0]
+      stream[end++] = a[1]
+    } else if (!table) lines.push(ref(o[0]) + '=1^(' + ref(a[0]) + '&' + ref(a[1]) + ');')
+    else if (o.length === 1 && a.length === 1 && table.join() === '1,0')
+      lines.push(ref(o[0]) + '=1^' + ref(a[0]) + ';')
+    else {
+      const idx = a.map((x, i) => '(' + ref(x) + '<<' + i + ')').join('|') || '0'
+      const t = tables.push(table) - 1
+      lines.push('var z=t[' + t + '][' + idx + '];')
+      o.forEach((x, i) => lines.push(ref(x) + '=(z>>' + i + ')&1;'))
+    }
+    for (const x of o) for (const i of users[x]) if (!--pending[i]) ready.push(i)
+    if (lines.length >= 512) flush()
+  }
+  if (ready.length !== ops.length) throw Error('Feedback loop. Add a delay to store the signal.')
+  flush()
+  v[1] = 1
+  function run(bits, tick = false) {
+    for (let i = 0; i < inputs.length; i++) v[inputs[i]] = (bits >> i) & 1
+    let j = 0
+    for (let i = 0; i <= blocks.length; i++) {
+      const stop = i === blocks.length ? end : blocks[i].at
+      for (; j < stop; j += 3) v[stream[j]] = 1 ^ (v[stream[j + 1]] & v[stream[j + 2]])
+      if (i < blocks.length) blocks[i].code(v, tables)
+    }
+    // Observe every output at the same instant, before the active edge.
+    let result = 0
+    for (let i = 0; i < outputs.length; i++) result |= v[outputs[i]] << i
+    if (tick) {
+      for (let i = 0; i < next.length; i++) temp[i] = v[next[i]]
+      for (let i = 0; i < next.length; i++) v[delays[i][0]] = temp[i]
+    }
+    return result >>> 0
+  }
+  return {
+    run,
+    read: (key) => v[resolve(key)],
+    missing,
+    state: next.length,
+    operations: ops.length,
+    reset() {
+      v.fill(0)
+      v[1] = 1
+    },
+  }
+}
+
+export function verify(s, d, lib) {
+  const vm = compile(s, d, lib)
+  if (!s.step && vm.state) throw Error('This level requires combinational logic. Remove storage.')
+  const table = []
+  function check(bits, want, tick, index) {
+    let got = vm.run(bits, tick)
+    if (got !== want) {
+      const fmt = (n, names) => names.map((x, i) => x + '=' + ((n >>> i) & 1)).join(' ')
+      throw Error(
+        (tick ? 'Clock ' + index + ' · ' : '') +
+          fmt(bits, s.ins) +
+          ' → expected ' +
+          fmt(want, s.outs) +
+          ', got ' +
+          fmt(got, s.outs),
+      )
+    }
+    table.push(got)
+  }
+  if (!s.step) {
+    for (let x = 0; x < 2 ** s.ins.length; x++) check(x, s.fn(x), false)
+  } else {
+    let state = 0,
+      seed = 1701
+    for (let i = 0; i < 1024; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      const bits = (i < 16 ? i : seed >>> 16) % 2 ** s.ins.length
+      check(bits, s.view ? s.view(state, bits) : state, true, i)
+      state = s.step(state, bits)
+    }
+  }
+  return {
+    ins: s.ins,
+    outs: s.outs,
+    name: s.name,
+    design: d,
+    table: !s.step && s.ins.length <= 10 ? table : null,
+  }
+}
