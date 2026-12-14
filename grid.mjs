@@ -63,6 +63,16 @@ export function bounds(points) {
     h: bottom - top + 1,
   }
 }
+// A gate splits a compatible track into input and output nets. The edges
+// themselves belong to the wire layer, regardless of placement order.
+function checkTrack(cell, mask) {
+  if (cell.inside && (!cell.pin || mask & cell.internal))
+    throw Error('Use an exposed edge of a chip terminal.')
+  if (cell.kind === 'wire') return
+  if (mask & bridge) throw Error('A bridge needs both wire directions.')
+  if (cell.input && mask & ~(cell.dir % 2 ? 10 : 5))
+    throw Error('Align the gate edges with the wire · R to rotate')
+}
 const cache = new WeakMap()
 export function blueprint(c, lib) {
   if (!cache.has(c)) cache.set(c, layout(c, c.design, lib))
@@ -125,7 +135,7 @@ export function layout(s, d, lib) {
   for (const [k, mask] of Object.entries(d.tiles)) {
     if (!cells.has(k)) put({ ...unpack(k), kind: 'wire' })
     const v = cells.get(k)
-    if (v.inside && (!v.pin || mask & v.internal)) throw Error('A saved chip occupies that tile.')
+    checkTrack(v, mask)
     v.mask = mask
   }
   const parents = new Map(),
@@ -217,6 +227,11 @@ export function lanes(turns, width) {
     return expand(path)
   })
 }
+// Match the starting edge of the lane offset calculation used by paint.
+export function brushCells(p, width, vertical) {
+  const next = step(p, vertical ? 1 : 0)
+  return lanes([p, next], width).map((path) => path[0])
+}
 export function paint(d, board, paths) {
   const tiles = { ...d.tiles }
   for (const path of paths) {
@@ -234,11 +249,9 @@ export function paint(d, board, paths) {
       if (!mask) continue
       const existing = tiles[k] || 0
       if ((cell && cell.kind !== 'wire') || cell?.inside) {
-        if (j && j < path.length - 1) throw Error('Route around occupied tiles.')
-        if (cell.inside && (!cell.pin || mask & cell.internal))
-          throw Error('Use an exposed edge of a chip terminal.')
-        if (!cell.inside && cell.input && mask & ~(cell.dir % 2 ? 10 : 5))
-          throw Error('Use the marked gate edges or rotate the gate.')
+        checkTrack(cell, existing | mask)
+        if (j && j < path.length - 1 && mask !== 5 && mask !== 10)
+          throw Error('Only straight wires can run through components.')
       } else if ((mask === 5 && existing === 10) || (mask === 10 && existing === 5)) mask |= bridge
       else if (existing & bridge && mask !== 5 && mask !== 10 && j && j < path.length - 1)
         throw Error('A bridge must stay straight.')
@@ -277,15 +290,19 @@ export function patch(d, board, keys, ports = true) {
   for (const [k, v] of board.cells) if (v.owner ? owners.has(v.owner) : keys.has(k)) chosen.add(k)
   if (ports) for (const name of owners) if (d.ports[name]) part.ports[name] = d.ports[name]
   part.nodes = d.nodes.filter((n) => owners.has(n.id))
-  for (const k of chosen) {
-    const p = unpack(k)
-    let m = 0
-    for (let i = 0; i < 4; i++) if (d.tiles[k] & (1 << i) && chosen.has(key(step(p, i)))) m |= 1 << i
-    if (m) part.tiles[k] = m | (d.tiles[k] & bridge)
-    else if (board.cells.get(k)?.kind === 'wire' && !board.cells.get(k).inside) part.tiles[k] = 0
-  }
+  // Moving a component leaves its track in place. A region containing
+  // explicit wire tiles still carries the wiring between selected parts.
+  const tracks = [...chosen].filter((k) => !board.cells.get(k).owner)
+  if (tracks.length)
+    for (const k of chosen) {
+      const p = unpack(k)
+      let m = 0
+      for (let i = 0; i < 4; i++) if (d.tiles[k] & (1 << i) && chosen.has(key(step(p, i)))) m |= 1 << i
+      if (m) part.tiles[k] = m | (d.tiles[k] & bridge)
+      else if (board.cells.get(k)?.kind === 'wire' && !board.cells.get(k).inside) part.tiles[k] = 0
+    }
   const rest = structuredClone(d)
-  erase(rest, chosen)
+  erase(rest, tracks)
   for (const name of Object.keys(part.ports)) delete rest.ports[name]
   rest.nodes = rest.nodes.filter((n) => !owners.has(n.id))
   return { part, rest, chosen }

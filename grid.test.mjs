@@ -12,6 +12,7 @@ import {
   place,
   key,
   footprint,
+  brushCells,
 } from './grid.mjs'
 import { compile, verify } from './engine.mjs'
 import { levels } from './levels.mjs'
@@ -71,11 +72,15 @@ test('one stroke can connect eight adjacent gates without shorting', () => {
   const vm = compile(s, d, {})
   for (let x = 0; x < 256; x++) assert.equal(vm.run(x), 255 - x)
 })
-test('occupied cells block routing and overlapping placements', () => {
+test('aligned gates split a painted wire and reject perpendicular tracks or overlapping parts', () => {
   const s = levels[0],
     d = initial(s)
   d.nodes.push({ id: 'n', type: 'NOT', x: 0, y: 0 })
-  assert.throws(() => wire(s, d, p(-5, 0), p(5, 0)), /occupied/)
+  const connected = wire(s, d, p(-5, 0), p(5, 0))
+  assert.deepEqual(connected.wires, { 'n.A': 'B', Y: 'n.Y' })
+  const vm = compile(s, connected, {})
+  assert.equal(vm.run(0), 1)
+  assert.equal(vm.run(2), 0)
   assert.throws(() => wire(s, d, p(0, 0), p(0, 3)), /edges/)
   d.ports.A = p(0, 0)
   assert.throws(() => layout(s, d, {}), /occupied/)
@@ -180,4 +185,53 @@ test('brush aligns offset eight-bit banks in one gesture', () => {
   e.wires = layout(s, e, {}).wires
   const vm = compile(s, e, {})
   for (let x = 0; x < 256; x++) assert.equal(vm.run(x), x)
+})
+test('placing and lifting inline parts preserves wiring, including on rotation failure', () => {
+  const s = levels[0],
+    base = initial(s, true)
+  for (const type of ['NOT', 'DELAY']) {
+    const part = { ...empty(), nodes: [{ type, id: 'n', x: 0, y: 0 }] }
+    const placed = place(base, part, p(2, -2))
+    const board = layout(s, placed, {})
+    assert.deepEqual(board.wires, {
+      ['g1.' + (type === 'NOT' ? 'A' : 'D')]: 'A',
+      Y: type === 'NOT' ? 'g1.Y' : 'g1.Q',
+    })
+    const { rest, part: lifted } = patch(placed, board, new Set(['2,-2']))
+    assert.deepEqual(rest.tiles, base.tiles)
+    assert.equal(layout(s, rest, {}).wires.Y, 'A')
+    const rotated = place(rest, lifted, { ...p(0, -4), r: 1 })
+    assert.throws(() => layout(s, rotated, {}), /Align/)
+    assert.deepEqual(rest.tiles, base.tiles)
+    assert.deepEqual(patch(placed, board, new Set(['2,-2']), false).rest.tiles, base.tiles)
+  }
+})
+test('vertical tracks accept rotated gates but bends, junctions and bridges reject them', () => {
+  const s = levels[0],
+    d = wire(s, initial(s, true), p(0, 2), p(0, -4))
+  const not = { ...empty(), nodes: [{ type: 'NOT', id: 'n', x: 0, y: 0 }] }
+  assert.throws(() => layout(s, place(d, not, p(0, 0)), {}), /Align/)
+  const placed = place(d, not, { ...p(0, 0), r: 3 })
+  assert.equal(layout(s, placed, {}).wires['g1.A'], 'B')
+  assert.throws(() => layout(s, place(d, not, p(0, -2)), {}), /bridge/)
+  for (const mask of [3, 7, 15]) {
+    const turn = structuredClone(d)
+    turn.tiles['0,-2'] = mask
+    assert.throws(() => layout(s, place(turn, not, p(0, -2)), {}), /Align/)
+  }
+})
+test('hover includes the first tile of every painted lane in either direction', () => {
+  for (const width of [1, 2, 4, 8, 16])
+    for (const vertical of [false, true]) {
+      const start = p(-5, 1)
+      const preview = brushCells(start, width, vertical)
+      assert.equal(new Set(preview.map(key)).size, width)
+      for (const sign of [1, -1]) {
+        const end = vertical ? p(-5, 1 + sign * 6) : p(-5 + sign * 6, 1)
+        assert.deepEqual(
+          preview,
+          lanes([start, end], width).map((row) => row[0]),
+        )
+      }
+    }
 })

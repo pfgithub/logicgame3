@@ -12,6 +12,7 @@ import {
   footprint,
   lanes,
   bankRoute,
+  brushCells,
   paint,
   erase,
   patch,
@@ -70,6 +71,7 @@ let s,
   redo = [],
   tool = 'paint',
   width = 1,
+  verticalBrush = false,
   size = pitch,
   cx = 0,
   cy = 0
@@ -304,11 +306,11 @@ on('help', () =>
   modal(
     'Workbench guide',
     `
-<p><strong>Wire.</strong> Drag between tiles or click two endpoints. Turn as you drag, or hold Shift to constrain a straight line. A single click toggles a switch. Gates take input on the left and send their result right. Rotate with R.</p>
+<p><strong>Wire.</strong> Drag between tiles or click two endpoints. Turn as you drag, or hold Shift to constrain a straight line. A single click toggles a switch. Drag a straight wire through an aligned NOT or Delay, or place the gate on the wire. Moving or deleting the gate leaves the wire in place. Gates take input on the left and send their result right. Rotate with R.</p>
 <p><strong>Crossings.</strong> Continue straight across a wire to make an insulated bridge. Stop on it to join signals with OR. Click a bridge or four-way junction to switch between them. Hover to read each signal.</p>
-<p><strong>Parallel lanes.</strong> Choose a width and start at the first tile. Extra lanes extend down for a horizontal stroke or right for a vertical stroke. Leave room for the entire bus to turn.</p>
-<p><strong>Build.</strong> Click a part, then click an empty tile. Hold Shift for repeated placement. R rotates and F mirrors. I picks a tile. Esc cancels. Right-drag or E erases wire tiles.</p>
-<p><strong>Move.</strong> Choose Select (V) to drag terminals or chips, or box-select a region. Moving detaches outside wires. Ctrl C and Ctrl V copy and paste parts and wires. Delete removes them. Level terminals stay unique. Ctrl Z undoes edits.</p>
+<p><strong>Parallel lanes.</strong> Choose a width and start at the first tile. R turns the hover preview. Dragging sets the stroke direction. Extra lanes extend down for a horizontal stroke or right for a vertical stroke. Leave room for the entire bus to turn.</p>
+<p><strong>Build.</strong> Click a part, then click a compatible tile. Hold Shift for repeated placement. R rotates and F mirrors. I picks a tile. Esc cancels. Right-drag or E erases wire tiles.</p>
+<p><strong>Move.</strong> Choose Select (V) to drag terminals or chips, or box-select a region. Box-select wires to move them with components. Ctrl C and Ctrl V copy and paste parts and wires. Delete removes them. Level terminals stay unique. Ctrl Z undoes edits.</p>
 <p><strong>Inspect.</strong> Scroll to zoom. Pan with H or middle-drag. The clock samples all delays together. Space ticks once. Shift-click Tick runs 1,000 cycles. A saved chip keeps its original layout and internal signals. Connect its violet terminals from an open edge.</p>`,
   ),
 )
@@ -345,7 +347,10 @@ function update() {
   const cells = [...board.cells.values()]
   $('stats').innerHTML = [
     ['Occupied tiles', cells.length],
-    ['Wire tiles', cells.filter((v) => v.kind === 'wire').length],
+    [
+      'Wire tiles',
+      cells.filter((v) => v.kind === 'wire' || (v.kind === 'gate' && (v.mask || v.internal))).length,
+    ],
     ['Bridges', cells.filter((v) => (v.internal | v.mask) & bridge).length],
     ['NOT gates', cells.filter((v) => v.type === 'NOT').length],
     ['Stored bits', cells.filter((v) => v.type === 'DELAY').length],
@@ -437,7 +442,9 @@ function draw() {
     equal(d.ports.B, point(0, 2)) &&
     !d.tiles['0,2'] &&
     !board.cells.has('0,0')
-  render(canvas, { board, vm, cx, cy, size, hover, preview, selection, marquee, guide })
+  const brush =
+    tool === 'paint' && hover && !preview && !drag?.pan ? brushCells(hover, width, verticalBrush) : null
+  render(canvas, { board, vm, cx, cy, size, hover, brush, preview, selection, marquee, guide })
   canvas.dataset.tool = tool
   for (const t of ['paint', 'pan', 'erase', 'select', 'pick'])
     $(t).classList.toggle('active', tool === t)
@@ -450,7 +457,9 @@ function draw() {
   $('undo').disabled = !undo.length
   $('redo').disabled = !redo.length
   $('remove').disabled = $('copy').disabled = !selection.size
-  $('rotate').disabled = $('mirror').disabled = !selection.size && !stamp
+  $('mirror').disabled = !selection.size && !stamp
+  $('rotate').disabled = $('mirror').disabled && !(tool === 'paint' && width > 1)
+  $('rotate').title = tool === 'paint' ? 'Turn brush preview (R)' : 'Rotate chip (R)'
   const f = board.shape
   $('count').textContent = f.w + ' × ' + f.h + ' · ' + board.cells.size + ' tiles'
   const msg =
@@ -463,7 +472,7 @@ function draw() {
         : {
             paint:
               width > 1
-                ? 'Paint ' + width + ' parallel wires'
+                ? 'Paint ' + width + ' parallel wires · R to turn preview'
                 : 'Drag to wire · Click a switch to toggle',
             erase: 'Drag over wire tiles to erase',
             pan: 'Drag to pan',
@@ -486,10 +495,10 @@ function placement(p) {
   const cells = [...ghost.cells.values()]
   preview = { cells, ghost: true }
   try {
-    const taken = item.rest ? layout(s, base, lib) : board
-    if (cells.some((v) => taken.cells.has(key(v))))
-      throw Error('Tile occupied · choose another position')
-    preview.next = place(base, item.part, t)
+    const next = place(base, item.part, t)
+    const candidate = layout(s, next, lib)
+    preview.cells = cells.map((v) => candidate.cells.get(key(v)))
+    preview.next = next
   } catch (e) {
     preview.error = e.message
   }
@@ -514,6 +523,11 @@ function paste() {
   draw()
 }
 function orient(flip) {
+  if (tool === 'paint' && width > 1 && !flip) {
+    verticalBrush = !verticalBrush
+    draw()
+    return
+  }
   if (stamp) {
     if (flip) {
       stamp.flip = !stamp.flip
@@ -569,6 +583,7 @@ function wirePreview(a, p, shift) {
   const turns = [...a.turns]
   if (!equal(turns.at(-1), corner)) turns.push(corner)
   if (!equal(turns.at(-1), p)) turns.push(p)
+  if (width > 1 && turns.length > 1) verticalBrush = turns[0].x === turns[1].x
   const paths = (turns.length <= 3 && bankRoute(board, turns[0], p, width)) || lanes(turns, width)
   preview = { cells: paths.flat() }
   try {

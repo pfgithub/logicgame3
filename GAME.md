@@ -4,8 +4,8 @@ The game listens on `0.0.0.0:8765`. Start with two switches and a light. Join th
 
 ## Workbench
 
-- Pick any challenge. Move its switches and output probes to free tiles on the grid. Each occupied cell holds one terminal, gate or piece of wire.
-- Paint wires directly on the board. Drag to turn corners and end on a wire to join it. Signals at a junction combine with OR. Dragging through a perpendicular wire automatically creates an insulated bridge. This special tile holds two independent signals. Click a bridge to join the signals or a four-way junction to separate them. Parallel brushes connect two, four, eight or sixteen pins in one gesture.
+- Pick any challenge. Move its switches and output probes to free tiles on the grid. Components and wires occupy separate layers. A NOT or Delay can sit on a straight wire facing along it. Lifting the component restores the uninterrupted signal.
+- Paint wires directly on the board. Drag to turn corners and end on a wire to join it. Signals at a junction combine with OR. Dragging through a perpendicular wire automatically creates an insulated bridge. This special tile holds two independent signals. Click a bridge to join the signals or a four-way junction to separate them. Parallel brushes preview and connect two, four, eight or sixteen pins in one gesture.
 - NOT and a one-tick delay are the only primitive chips. Power rails, switches, output probes, clock and screen belong to the test bench.
 - Save an intermediate chip from My chips or pass the verifier to add a solution to the palette. Each placement preserves the full grid footprint, relative pin positions and original revision of the design.
 - Build larger circuits visually by placing and rotating saved chips. Each blueprint contains its original tiles and live signal values. A thin boundary marks the chip. Zoom to inspect the pins or fit the whole design.

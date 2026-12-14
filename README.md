@@ -8,7 +8,9 @@ Drag from B to the wire between A and Y. A dot marks the junction, which combine
 
 **Crossing wires** is a single stroke. Drag straight through an existing wire to make an insulated bridge. Stop on a wire to join it. Click a bridge or a four-way junction to switch between them. Hover over a bridge to inspect both signals. Erasing along one lane leaves the other connected.
 
-Choose a component in the Build dock, then click a tile to place it. NOT and Delay take input on the left and drive the right edge. Select moves terminals and parts. Outside connections detach when moving a selection. Saved chips keep their physical cells, including nested chips. You can build in the empty spaces. Connect to violet terminals on an unused edge.
+Choose a component in the Build dock, then click a tile to place it. NOT and Delay take input on the left and drive the right edge. Drop either gate on a straight wire or draw the wire through the gate. Press R to align it with a vertical wire. A bend, junction or bridge cannot hold an inline gate.
+
+Select moves terminals and parts. Moving or deleting a gate leaves the wire underneath connected. Erasing the wire leaves the gate in place. Box-select the wire tiles too if you want to move them together. Saved chips keep their physical cells, including nested chips. You can build in the empty spaces. Connect to violet terminals on an unused edge.
 
 | Control | Action |
 | --- | --- |

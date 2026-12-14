@@ -101,6 +101,7 @@ function drawCell(g, v, vm, size, mini) {
     } else rect(g, -0.26, -0.26, 0.52, 0.52, 0.04, col)
   } else {
     const gate = !!v.input
+    if (gate && m && size >= 10) rect(g, -0.475, -0.475, 0.95, 0.95, 0.09, '#dce8ff')
     if (gate) {
       leads(g, m & (1 << v.dir), col)
       leads(g, m & (1 << ((v.dir + 2) % 4)), value(v, vm, true) ? blue : off)
@@ -142,7 +143,7 @@ function drawCell(g, v, vm, size, mini) {
 }
 export function render(
   canvas,
-  { board, vm, cx, cy, size, hover, preview, selection, marquee, guide, mini = false },
+  { board, vm, cx, cy, size, hover, brush, preview, selection, marquee, guide, mini = false },
 ) {
   const w = canvas.clientWidth,
     h = canvas.clientHeight,
@@ -233,6 +234,27 @@ export function render(
     for (const p of preview.cells) {
       if (preview.ghost && !preview.error && visible(p)) drawCell(g, p, null, size, false)
       tint(p, preview.error ? '#e34242' : '#2663ff')
+    }
+  } else if (brush) {
+    for (const p of brush) tint(p, blue)
+    if (brush.length > 1) {
+      const a = brush[0],
+        b = brush.at(-1)
+      const vertical = a.x === b.x
+      for (const p of brush) {
+        const x = p.x,
+          y = p.y
+        rect(
+          g,
+          x - (vertical ? 0.19 : 0.035),
+          y - (vertical ? 0.035 : 0.19),
+          vertical ? 0.38 : 0.07,
+          vertical ? 0.07 : 0.38,
+          0.035,
+          blue,
+        )
+      }
+      rect(g, a.x - 0.49, a.y - 0.49, b.x - a.x + 0.98, b.y - a.y + 0.98, 0.08, null, blue, 0.045)
     }
   } else if (hover) tint(hover, blue)
 }
