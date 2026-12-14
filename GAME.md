@@ -20,6 +20,13 @@ The map is a directed acyclic graph. Follow any ready branch or jump ahead. Comp
 4. Computer — a small accumulator processor with a clocked instruction interface.
 5. Output — a light bar, address decoder, pixel digits, letter patterns, an ASCII text buffer and a player-wired 60-pixel screen.
 
+6. Tiling — align the edges of a full adder, stack four into a carry slice, then stack eight slices into a 32-bit adder. Repeat arbitrary patches with Array. Set brush pitch to route widely spaced buses.
+7. Dedicated machines — make a stopwatch, sequencer, drawing tablet and two-player lamp court. Play them directly on the bench.
+8. Programming tools — build memory banks, a keypad, an instruction encoder, a cursor and an assembly editor. Supply the editor, processor, control and monitor for a fixed machine.
+9. Software — write programs for seven challenges, then return to hardware to optimize multiplication.
+
+Every challenge exposes a timeline of expected inputs and outputs. Compare results, jump between errors and replay a sample on the circuit grid. The software bench compares emitted values in order.
+
 ## Execution
 
 Compile hierarchical designs to topologically ordered operations. Reduce each network's drivers with OR and reject combinational feedback. Delays break cycles. Evaluate small pure chips exhaustively and replace proven functions with native operations or truth tables. Keep large designs compact with typed storage and generated straight-line JavaScript where practical. Test the executor independently with deep circuits, clocked feedback, reuse and equivalence checks. Distinguish exhaustive proofs from sampled functional tests.

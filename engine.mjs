@@ -141,7 +141,7 @@ export function compile(spec, design, library, strict = true) {
   flush()
   v[1] = 1
   function run(bits, tick = false) {
-    for (let i = 0; i < inputs.length; i++) v[inputs[i]] = (bits >> i) & 1
+    for (let i = 0; i < inputs.length; i++) v[inputs[i]] = bitAt(bits, i)
     let j = 0
     for (let i = 0; i <= blocks.length; i++) {
       const stop = i === blocks.length ? end : blocks[i].at
@@ -200,68 +200,78 @@ export function compile(spec, design, library, strict = true) {
 }
 
 export const bitAt = (word, i) =>
-  typeof word === 'bigint' ? Number((word >> BigInt(i)) & 1n) : (word >>> i) & 1
+  typeof word === 'bigint' ? Number((word >> BigInt(i)) & 1n) : i >= 32 ? 0 : (word >>> i) & 1
 
-export function verify(s, d, lib) {
-  const vm = compile(s, d, lib)
-  if (!s.step && vm.state) throw Error('This level requires combinational logic. Remove storage.')
-  const table = []
-  const lamps = s.panel ? lampMap(s, d.panel) : null
-  function check(bits, want, tick, index) {
-    let got = vm.run(bits, tick)
-    if (lamps) {
-      const wrong = lamps.filter(
-        ({ actual, expected }) => (actual < 0 ? 0 : bitAt(got, actual)) !== bitAt(want, expected),
-      )
-      if (wrong.length) {
-        const { row, col, actual, expected } = wrong[0]
-        const pin = actual < 0 ? 'unassigned' : s.outs[actual]
-        throw Error(
-          (tick ? 'Clock ' + index : 'Input ' + bits) +
-            ' · Row ' +
-            row +
-            ', column ' +
-            col +
-            ' (' +
-            pin +
-            ') should be ' +
-            bitAt(want, expected) +
-            ' · ' +
-            wrong.length +
-            ' incorrect light' +
-            (wrong.length === 1 ? '' : 's'),
-        )
-      }
-    } else if (got !== want) {
-      const fmt = (n, names) => names.map((x, i) => x + '=' + ((n >>> i) & 1)).join(' ')
-      throw Error(
-        (tick ? 'Clock ' + index + ' · ' : '') +
-          fmt(bits, s.ins) +
-          ' → expected ' +
-          fmt(want, s.outs) +
-          ', got ' +
-          fmt(got, s.outs),
-      )
-    }
-    table.push(got)
+// Clocked cases are observed just before each rising edge. Wide combinational
+// tasks provide directed vectors instead of claiming an exhaustive proof.
+export function vectors(s) {
+  if (s.vectors) return s.vectors()
+  if (!s.step) return Array.from({ length: 2 ** s.ins.length }, (_, i) => i)
+  let seed = 1701
+  return Array.from({ length: 1024 }, (_, i) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return s.start?.[i] ?? (i < 16 ? i : seed >>> 16) % 2 ** s.ins.length
+  })
+}
+
+export function analyze(s, d, lib) {
+  let vm,
+    lamps,
+    error,
+    state = 0
+  try {
+    vm = compile(s, d, lib, false)
+    if (vm.missing.length) throw Error('Connect ' + vm.missing[0] + ' first.')
+    if (!s.step && vm.state) throw Error('This level requires combinational logic. Remove storage.')
+  } catch (e) {
+    error = e.message
   }
-  if (!s.step) {
-    for (let x = 0; x < 2 ** s.ins.length; x++) check(x, s.fn(x), false)
-  } else {
-    let state = 0,
-      seed = 1701
-    for (let i = 0; i < 1024; i++) {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-      const bits = (i < 16 ? i : seed >>> 16) % 2 ** s.ins.length
-      check(bits, s.view ? s.view(state, bits) : state, true, i)
-      state = s.step(state, bits)
+  if (s.panel)
+    try {
+      lamps = lampMap(s, d.panel)
+    } catch (e) {
+      error ||= e.message
     }
-  }
+  const rows = vectors(s).map((bits, index) => {
+    const want = s.step ? (s.view ? s.view(state, bits) : state) : s.fn(bits)
+    if (s.step) state = s.step(state, bits)
+    const raw = vm?.run(bits, !!s.step)
+    let got = raw
+    if (lamps && raw !== undefined) {
+      got = 0n
+      for (const { actual, expected } of lamps)
+        if (actual >= 0 && bitAt(raw, actual)) got |= 1n << BigInt(expected)
+      if (s.outs.length <= 32) got = Number(got)
+    }
+    const bad = got !== want
+    if (bad && !error) {
+      const loc = s.step ? 'Clock ' + index : 'Input ' + bits
+      const lamp = lamps?.find(({ expected }) => bitAt(want, expected) !== bitAt(got, expected))
+      error = lamp
+        ? loc +
+          ' · Row ' +
+          lamp.row +
+          ', column ' +
+          lamp.col +
+          ' should be ' +
+          bitAt(want, lamp.expected)
+        : loc + ' · expected ' + want + ', got ' + got
+    }
+    return { bits, want, got, raw, bad }
+  })
+  return { rows, error }
+}
+
+export function verify(s, d, lib, report = analyze(s, d, lib)) {
+  if (report.error) throw Error(report.error)
   return {
     ins: s.ins,
     outs: s.outs,
     name: s.name,
     design: d,
-    table: !s.step && s.ins.length <= 10 && s.outs.length <= 32 ? table : null,
+    table:
+      !s.step && !s.vectors && s.ins.length <= 10 && s.outs.length <= 32
+        ? report.rows.map((r) => r.raw)
+        : null,
   }
 }

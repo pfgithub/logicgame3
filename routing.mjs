@@ -119,3 +119,62 @@ export function migrate(old, levels) {
   }
   return { db, skipped }
 }
+
+// Move exposed terminals out to a rectangular perimeter, preserving the
+// exact directed netlist. Existing wires stay in place as approach tracks.
+export function exposeSlice(s, design, lib) {
+  const before = layout(s, design, lib),
+    f = before.shape
+  const normalize = (w) =>
+    JSON.stringify(
+      Object.keys(w)
+        .sort()
+        .map((k) => [k, [w[k]].flat().sort()]),
+    )
+  const nets = normalize(before.wires)
+  const groups = [s.ins.filter((k) => k !== 'Cin'), s.outs.filter((k) => k !== 'Cout')]
+  const ready =
+    design.ports.Cin.y === f.top &&
+    design.ports.Cout.y === f.bottom &&
+    design.ports.Cin.x === design.ports.Cout.x &&
+    groups.every((group, i) => group.every((k) => design.ports[k].x === (i ? f.right : f.left)))
+  if (ready) return design
+  const fail = 'No clear path to the edge. Leave a free approach beside each terminal, then try again.'
+  for (const gap of [2, 5, 10]) {
+    let d = structuredClone(design)
+    const targets = { Cin: point(f.x, f.top - gap), Cout: point(f.x, f.bottom + gap) }
+    for (const [i, names] of groups.entries()) {
+      const ys = new Set()
+      for (const k of names) {
+        let y = d.ports[k].y
+        while (ys.has(y)) y++
+        ys.add(y)
+        targets[k] = point(i ? f.right + gap : f.left - gap, y)
+      }
+    }
+    try {
+      for (const [name, target] of Object.entries(targets)) {
+        const view = layout(s, d, lib),
+          start = d.ports[name]
+        const path = route(view, start, target)
+        if (!path) throw Error(fail)
+        d = paint(d, view, [path])
+        d.ports[name] = target
+      }
+      const after = layout(s, d, lib)
+      d.wires = after.wires
+      if (
+        normalize(d.wires) === nets &&
+        after.shape.top === targets.Cin.y &&
+        after.shape.bottom === targets.Cout.y &&
+        groups.every((group, i) =>
+          group.every((k) => d.ports[k].x === (i ? after.shape.right : after.shape.left)),
+        )
+      )
+        return d
+    } catch {
+      /* Retry with more space for bends. */
+    }
+  }
+  throw Error(fail)
+}

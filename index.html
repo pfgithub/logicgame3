@@ -73,6 +73,10 @@
             ><button data-width="8" title="Eight wires (8)">8</button
             ><button data-width="16" title="Sixteen wires">16</button>
           </div>
+          <label class="spacing" title="Distance between parallel wires in tiles"
+            >Pitch <input type="number" min="1" max="128" value="1" id="spacing"
+          /></label>
+          <button id="array" title="Repeat a part or selection in rows and columns">Array</button>
           <button id="erase" title="Erase strokes (E)" data-icon="eraser"></button><b></b>
           <button id="select" title="Select (V)" data-icon="mouse-pointer-2"></button>
           <button id="pan" title="Pan (H)" data-icon="hand"></button><b></b>
@@ -85,6 +89,7 @@
           ><button id="rotate" title="Rotate chip (R)" data-icon="rotate-cw"></button><b></b>
           <button id="test" class="primary" data-icon="play">Run tests</button>
         </div>
+        <section id="console" hidden></section>
         <div id="stage">
           <canvas id="canvas" aria-label="Tile workbench"></canvas>
 

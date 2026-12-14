@@ -969,3 +969,285 @@ select {
   margin-top: 5px;
   font-family: monospace;
 }
+
+.spacing,
+.missionTools,
+.traceNav,
+.repeatFields label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.spacing input,
+.repeatFields input {
+  width: 53px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+}
+.repeatFields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.repeatFields label {
+  justify-content: space-between;
+  font-size: 14px;
+}
+.missionTools {
+  margin: 12px 0;
+  flex-wrap: wrap;
+}
+.missionTools button,
+#toProjects,
+#passedTrace {
+  background: #edf3ff;
+  color: var(--blue);
+  font-size: 13px;
+}
+#toProjects {
+  display: block;
+  margin: 8px auto;
+}
+#projects {
+  padding: 0 22px 25px;
+}
+#projects h2 {
+  margin: 20px 0 10px;
+}
+.projectGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 8px;
+}
+.project {
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--mark);
+  background: white;
+  height: auto;
+  display: grid;
+  justify-content: start;
+  text-align: left;
+  padding: 11px;
+  gap: 5px;
+  color: #263754;
+}
+.project.current {
+  outline: 2px solid var(--blue);
+}
+.project small {
+  color: var(--muted);
+  font-size: 11px;
+}
+dialog.traceDialog {
+  width: 1110px;
+}
+.traceDialog article {
+  max-height: calc(94dvh - 72px);
+}
+.traceNav {
+  flex-wrap: wrap;
+  margin: 15px 0 8px;
+}
+.traceNav input {
+  flex: 1;
+  min-width: 70px;
+  accent-color: var(--blue);
+}
+.traceNav button:not(.primary),
+#console button:not(.primary) {
+  border: 1px solid var(--line);
+}
+#result {
+  font-size: 14px;
+  font-weight: 600;
+  color: #098360;
+}
+#result.failed {
+  color: #b53f25;
+}
+#overview {
+  display: flex;
+  background: #9edac4;
+  height: 10px;
+  cursor: pointer;
+  position: relative;
+}
+#overview i {
+  flex: 1;
+  pointer-events: none;
+}
+#overview i.wrong {
+  background: #ed785c;
+  box-shadow: 0 0 0 0.5px #ed785c;
+}
+#numbers {
+  overflow-wrap: anywhere;
+  font: 14px monospace;
+}
+.signals {
+  overflow: auto;
+  max-height: 47vh;
+  margin-bottom: 10px;
+}
+.wave {
+  display: flex;
+  min-width: max-content;
+  align-items: stretch;
+  font: 12px monospace;
+}
+.wave b {
+  width: 145px;
+  height: auto;
+  background: white;
+  margin: 0;
+  padding: 6px;
+  position: sticky;
+  left: 0;
+  color: #384b6b;
+}
+.wave span {
+  width: 32px;
+  text-align: center;
+  padding: 5px 0;
+  cursor: pointer;
+  border-right: 1px solid #e0e5ee;
+  border-bottom: 2px solid currentColor;
+  border-top: 2px solid transparent;
+}
+.wave .high {
+  border-bottom-color: transparent;
+  border-top-color: currentColor;
+  background: #edf3ff;
+}
+.axis {
+  position: sticky;
+  top: 0;
+  background: white;
+  z-index: 1;
+  font-size: 11px;
+}
+.axis span {
+  border-bottom-color: var(--line);
+}
+.wave .focus {
+  box-shadow: inset 0 0 0 2px #4475f5;
+}
+.wave .wrong {
+  background: #ffdfd6;
+  color: #b12f12;
+}
+.bits {
+  color: #647795;
+}
+.want {
+  color: #058c67;
+  border-top: 6px solid white;
+}
+.got {
+  color: #245efa;
+}
+.traceDialog small {
+  color: var(--muted);
+}
+.software .toolbar > :not(#test):not(.spacer),
+.software #stage,
+.software #dock,
+.software .status,
+.software #panels,
+.software .tips,
+.software .stats {
+  display: none;
+}
+#console {
+  padding: 24px;
+  overflow: auto;
+}
+#console h2 {
+  font-size: 20px;
+}
+.consoleGrid {
+  display: grid;
+  grid-template-columns: 245px 1fr;
+  gap: 22px;
+}
+#console button {
+  margin: 3px;
+}
+#words,
+#monitor {
+  background: #15233c;
+  color: #c2d2ec;
+  font: 15px/2 monospace;
+  white-space: pre;
+  border-radius: 10px;
+  padding: 10px;
+}
+#words {
+  align-self: start;
+}
+#words .cursor {
+  background: #335c9d;
+  color: white;
+}
+#monitor {
+  margin: 10px 0;
+}
+#console i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  margin: 0 2px;
+  background: #384963;
+}
+#console i.hot {
+  background: #58f2bb;
+  box-shadow: 0 0 5px #58f2bb77;
+}
+#hexkeys {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  max-width: 300px;
+  margin: 9px 0;
+}
+#cpuinfo {
+  margin: 12px 0;
+}
+@media (max-width: 950px) {
+  .consoleGrid {
+    grid-template-columns: 1fr;
+  }
+}
+#console button {
+  display: inline-flex;
+}
+#console p {
+  margin: 9px 0;
+  line-height: 1.5;
+}
+#console #opkeys {
+  max-width: 360px;
+}
+#console #words {
+  line-height: 2.2;
+}
+#console #stream {
+  overflow-wrap: anywhere;
+}
+#numbers {
+  margin: 12px 0;
+}
+#overview i {
+  min-width: 0;
+}
+#outputLights {
+  background: #15233c;
+  padding: 8px;
+  border-radius: 8px;
+  width: fit-content;
+}

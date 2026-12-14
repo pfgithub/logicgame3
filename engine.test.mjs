@@ -3,14 +3,24 @@ import assert from 'node:assert/strict'
 import { compile, verify, primitives } from './engine.mjs'
 import { levels, byName, courseOrder, ready } from './levels.mjs'
 
-test('solve the complete course by composing prior solutions', () => {
+import { initial, stackSlices, layout, repeatPart, lanes, brushCells } from './grid.mjs'
+import { computer, softwareReport } from './machine.mjs'
+import { hardware } from './projects.mjs'
+import { analyze } from './engine.mjs'
+test('compose the original course, tile to 32 bits and program the resulting computer', () => {
   const library = {}
   const range = [0, 1, 2, 3],
     bus = (p) => range.map((i) => p + i)
   const A = bus('A'),
     B = bus('B'),
     D = bus('D')
-  for (const s of courseOrder) {
+  for (const s of courseOrder.filter(
+    (l) =>
+      l.index < 21 ||
+      hardware.includes(l.name) ||
+      byName.EDITOR.needs.includes(l.name) ||
+      l.name === 'BANK',
+  )) {
     const nodes = [],
       wires = {}
     function gate(type, ...a) {
@@ -88,6 +98,54 @@ test('solve the complete course by composing prior solutions', () => {
         )
         break
       }
+      case 'BANK': {
+        const banks = range.map((i) =>
+          gate(
+            'RAM',
+            ...D,
+            'Addr0',
+            'Addr1',
+            and('Write', and(i & 1 ? 'Addr2' : not('Addr2'), i & 2 ? 'Addr3' : not('Addr3'))),
+          ),
+        )
+        out = range.map((i) =>
+          mux(mux(banks[0][i], banks[1][i], 'Addr2'), mux(banks[2][i], banks[3][i], 'Addr2'), 'Addr3'),
+        )
+        break
+      }
+      case 'EDITOR': {
+        const active = not('Read')
+        const cursor = gate('CURSOR', ...s.ins.slice(0, 4).map((k) => and(k, active)))
+        const addr = bus('PC').map((k, i) => mux(cursor[i], k, 'Read'))
+        const keys = [...gate('HEX', ...s.ins.slice(4, 12)), ...gate('ASM', ...s.ins.slice(12, 23))]
+        out = [
+          ...gate('BANK', ...keys.slice(0, 4), ...addr, cursor[4]),
+          ...gate('BANK', ...keys.slice(4), ...addr, cursor[4]),
+          ...cursor.slice(0, 4),
+          ...keys,
+        ]
+        break
+      }
+      case 'CURSOR': {
+        const inc = g('OR', ['Next', 'Enter'], 'Back')
+        const sums = gate('ADD4', ...bus('Addr'), inc, 'Back', 'Back', 'Back')
+        out = [...gate('REG', ...sums.slice(0, 4).map((k) => and(k, not('Home'))), high()), 'Enter']
+        break
+      }
+      case 'PANEL':
+        out = s.ins.toReversed()
+        break
+      case 'ASM':
+      case 'HEX':
+        out = range.map((i) => s.ins.filter((k, j) => s.fn(1 << j) & (1 << i)))
+        break
+      case 'CONTROL': {
+        const cases = Array.from({ length: 32 }, (_, n) =>
+          s.ins.map((k, i) => (n & (1 << i) ? k : not(k))).reduce(and),
+        )
+        out = s.outs.map((_, i) => cases.filter((_, j) => s.fn(j) & (1 << i)))
+        break
+      }
       case 'CPU': {
         const op = ['Op0', 'Op1'],
           advance = g('OR', ...op)
@@ -149,6 +207,42 @@ test('solve the complete course by composing prior solutions', () => {
       library,
     )
   }
+  const full = library.FULL
+  // The fixture has a verified truth table. Only the port geometry matters
+  // when embedding it as a folded instance.
+  full.design = initial(byName.FULL)
+  for (const s of [byName.SLICE4, byName.ADD32]) {
+    const d = stackSlices(s, s.slice, library)
+    assert.deepEqual(d.tiles, {})
+    assert.equal(d.wires['g2.Cin'], 'g1.Cout')
+    library[s.name] = verify(s, d, library)
+    if (s.name === 'ADD32') {
+      assert.equal(library.ADD32.table, null)
+      assert.equal(compile(s, d, library).run((1n << 64n) | 0xffffffffn), 1n << 32n)
+    }
+  }
+  const wins = Object.fromEntries([...hardware, 'BANK'].map((k) => [k, k]))
+  const build = (words) => computer(library, wins, [...words, ...Array(16 - words.length).fill(160)])
+  const m = build([])
+  assert.deepEqual(m.lamps(0x81), [1, 0, 0, 0, 0, 0, 0, 1])
+  for (let i = 0; i < 16; i++) assert.equal(m.preview(0, i), i)
+  for (const i of [5, 6, 10]) m.key(8, m.preview(i, 0))
+  assert.equal(m.addr, 3)
+  for (let i = 0; i < 3; i++) m.tick(13)
+  assert.deepEqual(m.state.output, [13])
+  assert.equal(m.state.halted, true)
+  const programs = {
+    CHASE: [0x11, 0x60, 0x12, 0x60, 0x14, 0x60, 0x18, 0x60, 0x14, 0x60, 0x12, 0x60, 0x11, 0x60],
+    ECHO: [0x50, 0x60],
+    BLINK: [0x60, 0x3f, 0x60, 0x3f, 0x60, 0x3f, 0x60, 0x3f, 0x60, 0x3f, 0x60, 0x3f, 0x60, 0x3f, 0x60],
+    FORMULA: [0x50, 0x70, 0x90, 0x90, 0x27, 0x60],
+    DOWN: [0x50, 0x60, 0x45, 0x2f, 0x01],
+    FIB: [0x11, 0x71, 0x80, 0x60, 0x91, 0x70, 0x81, 0x60, 0x90, 0x71, 0x39, 0x4d, 0x02],
+    SQUARE: [0x50, 0x70, 0x71, 0x4b, 0x82, 0x90, 0x72, 0x81, 0x2f, 0x71, 0x03, 0x82, 0x60],
+  }
+  for (const [name, words] of Object.entries(programs))
+    assert.equal(softwareReport(byName[name], () => build(words)).error, '', name)
+  assert.match(softwareReport(byName.ECHO, () => build([0x50, 0x60, 0x02])).error, /halt/)
   const screen = compile(byName.SCREEN, library.SCREEN.design, library)
   screen.run(16 + 12 + 1, true)
   assert.equal(screen.run(0), BigInt(library.GLYPH.table[1]) << 45n)
@@ -280,4 +374,35 @@ test('a display must drive the correct physical lamps, not just matching output 
   assert.throws(() => verify(s, d, {}), /Row 1, column 1/)
   ;[d.wires.L2, d.wires.L0] = [d.wires.L0, d.wires.L2]
   assert.deepEqual(verify(s, d, {}).table, [0, 4, 6, 7])
+})
+
+test('every challenge exposes expected samples before construction', () => {
+  for (const s of levels) {
+    const { rows, error } = s.program ? softwareReport(s, null) : analyze(s, initial(s), {})
+    assert.ok(error, s.name)
+    assert.ok(
+      rows.length &&
+        rows.every(
+          (r) =>
+            r.want !== undefined && r.bits !== undefined && BigInt(r.want) < 1n << BigInt(s.outs.length),
+        ),
+      s.name,
+    )
+  }
+})
+test('spaced lanes match their hover footprint, and repeat leaves gaps', () => {
+  const a = { x: 2, y: 5 }
+  const paths = lanes([a, { x: 14, y: 5 }], 4, 3)
+  assert.deepEqual(
+    paths.map((p) => p[0]),
+    brushCells(a, 4, false, 3),
+  )
+  assert.deepEqual(
+    paths.map((p) => p[0].y),
+    [5, 8, 11, 14],
+  )
+  const part = { nodes: [{ id: 'x', type: 'NOT', x: 0, y: 0 }], ports: {}, tiles: {} }
+  const array = repeatPart(byName.OR, part, {}, 3, 4, 2, 1)
+  const f = layout(byName.OR, array, {}).shape
+  assert.deepEqual([f.w, f.h, array.nodes.length], [7, 7, 12])
 })

@@ -136,7 +136,7 @@ test('moving a selection rotates its edges and detaches external wires', () => {
   assert.equal(moved.tiles['7,-3'], 10)
   assert.equal(layout(s, moved, {}).wires.Y, undefined)
 })
-import { migrate, route } from './routing.mjs'
+import { migrate, route, exposeSlice } from './routing.mjs'
 test('old wired OR saves import only when their netlist survives', () => {
   const old = {
     ports: { A: p(-8, -3), B: p(0, 4), Y: p(8, -3) },
@@ -234,4 +234,41 @@ test('hover includes the first tile of every painted lane in either direction', 
         )
       }
     }
+})
+
+test('touching edge pins dock after rotation and detach cleanly without tracks', () => {
+  const s = { ins: ['D'], outs: ['Q'], fn: (x) => x }
+  const d = wire(s, { ...empty(), ports: { D: p(-1, 0), Q: p(1, 0) } }, p(-1, 0), p(1, 0))
+  const lib = { buffer: verify(s, d, {}) }
+  const pair = {
+    ...empty(),
+    ports: { D: p(0, -2), Q: p(0, 5) },
+    nodes: [
+      { id: 'a', type: 'buffer', x: 0, y: 0, r: 1 },
+      { id: 'b', type: 'buffer', x: 0, y: 3, r: 1 },
+    ],
+  }
+  pair.wires = layout(s, pair, lib).wires
+  assert.deepEqual(pair.wires, { 'a.D': 'D', 'b.D': 'a.Q', Q: 'b.Q' })
+  assert.deepEqual(verify(s, pair, lib).table, [0, 1])
+  pair.nodes[1].r = 3
+  assert.equal(layout(s, pair, lib).wires['b.D'], undefined)
+  pair.nodes[1].x = 1
+  assert.deepEqual(layout(s, pair, lib).wires, { 'a.D': 'D' })
+  assert.deepEqual(pair.tiles, {})
+})
+
+test('aligning old adder pins maintains connected signals', () => {
+  const s = levels.find((l) => l.name === 'FULL')
+  const d = wire(
+    s,
+    { ...empty(), ports: { A: p(-5, -1), B: p(-5, 0), Cin: p(-5, 1), Sum: p(5, 0), Cout: p(5, 1) } },
+    p(-5, 0),
+    p(5, 0),
+  )
+  const aligned = exposeSlice(s, d, {})
+  assert.deepEqual(aligned.wires, d.wires)
+  assert.equal(aligned.ports.Cin.x, aligned.ports.Cout.x)
+  assert.equal(aligned.ports.Cin.y, layout(s, aligned, {}).shape.top)
+  assert.equal(exposeSlice(s, aligned, {}), aligned)
 })

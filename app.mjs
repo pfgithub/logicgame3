@@ -1,4 +1,6 @@
 import {
+  repeatPart,
+  stackSlices,
   point,
   key,
   unpack,
@@ -18,10 +20,12 @@ import {
   patch,
   place,
 } from './grid.mjs'
-import { route, migrate } from './routing.mjs'
+import { route, migrate, exposeSlice } from './routing.mjs'
 import { render, value } from './render.mjs'
 import { panelFor, panelsFor } from './panels.mjs'
-import { compile, verify, bitAt } from './engine.mjs'
+import { timeline } from './timeline.mjs'
+import { mountConsole } from './machine.mjs'
+import { compile, verify, analyze, bitAt } from './engine.mjs'
 import { levels, byName, ready, missing, courseOrder } from './levels.mjs'
 const $ = (id) => document.getElementById(id),
   on = (id, f) => ($(id).onclick = f)
@@ -50,7 +54,7 @@ const lib = db.lib,
   dialog = document.querySelector('dialog'),
   canvas = $('canvas')
 const modal = (title, body) => {
-  dialog.classList.remove('mapDialog')
+  dialog.classList.remove('mapDialog', 'traceDialog')
   dialog.querySelector('h2').textContent = title
   dialog.querySelector('article').innerHTML = body
   dialog.querySelector('article').scrollTop = 0
@@ -62,7 +66,14 @@ dialog.onclick = (e) => {
 }
 
 db.extra ??= {}
-const available = () => ({ ...db.extra, ...db.wins })
+const available = () =>
+  Object.fromEntries(Object.entries({ ...db.extra, ...db.wins }).filter(([, id]) => lib[id]))
+let consoleUI, playing
+const spacing = () => Math.min(128, Math.max(1, Math.floor(+$('spacing').value) || 1))
+$('spacing').onchange = () => {
+  $('spacing').value = spacing()
+  draw()
+}
 const pitch = 52
 let s,
   d,
@@ -100,6 +111,9 @@ function save() {
   tx.objectStore('game').put(db, 'tiles-v1')
 }
 function load(i) {
+  stopClock()
+  consoleUI?.stop?.()
+  consoleUI = null
   panelIndex = 0
   db.level = i
   s = levels[i]
@@ -111,7 +125,16 @@ function load(i) {
   hover = null
   dialog.close()
   resetTool('paint')
+  document.body.classList.toggle('software', !!s.program)
+  $('console').hidden = !s.program
+  $('library').disabled = !!s.program
   sidebar()
+  if (s.program) {
+    vm = board = null
+    consoleUI = mountConsole($('console'), s, db, save, bindLevels, byName)
+    save()
+    return
+  }
   update()
   fit()
 }
@@ -120,6 +143,41 @@ function sidebar() {
   on('mapLink', course)
   bindLevels($('mission'))
   truth()
+  on('timeline', () => showTrace(report()))
+  if (s.program) return
+  if ($('align'))
+    on('align', () => {
+      try {
+        const next = exposeSlice(s, d, lib)
+        if (next === d) return notice('Edge pins are already aligned for stacking.')
+        resetTool('paint')
+        commit(next)
+        fit()
+      } catch (e) {
+        notice(e.message)
+      }
+    })
+  if (s.slice)
+    on('stack', () => {
+      try {
+        const type = db.wins[s.slice]
+        if (!type) throw Error('Complete ' + s.slice + ' first.')
+        const stack = stackSlices(s, type, lib)
+        resetTool('paint')
+        commit({ ...stack, panel: d.panel })
+        fit()
+      } catch (e) {
+        notice(e.message)
+      }
+    })
+  if (s.step)
+    on('playClock', () => {
+      if (playing) return stopClock()
+      playing = setInterval(() => {
+        if (!dialog.open) $('tick').click()
+      }, 260)
+      $('playClock').textContent = 'Pause'
+    })
   const types = ['NOT', 'DELAY', '0', '1', ...Object.values(available())]
   $('parts').innerHTML =
     '<span class="label">Build</span>' +
@@ -249,7 +307,15 @@ function targetGuide() {
 }
 
 function truth() {
-  if (s.panel) return targetGuide()
+  if (s.program) {
+    $('truth').innerHTML = '<span class="label">Software · fixed hardware</span>'
+    return
+  }
+  if (s.panel && (!s.step || s.examples)) return targetGuide()
+  if (s.panel) {
+    $('truth').textContent = 'Target · ' + s.panel.join(' × ') + ' lamps'
+    return
+  }
   if (s.step || s.ins.length > 3 || s.outs.length > 5) {
     $('truth').innerHTML =
       '<span class="label">' +
@@ -280,6 +346,11 @@ function truth() {
     rows +
     '</table>'
 }
+function stopClock() {
+  clearInterval(playing)
+  playing = null
+  if ($('playClock')) $('playClock').textContent = 'Play'
+}
 function notice(msg = '') {
   $('toast').hidden = !msg
   $('toast').textContent = msg
@@ -298,41 +369,76 @@ on('reset', () => {
   time = 0
   draw()
 })
+
+function report() {
+  stopClock()
+  consoleUI?.stop?.()
+  return s.program ? consoleUI.report() : analyze(s, d, lib)
+}
+function showTrace(result) {
+  timeline(
+    s,
+    result,
+    modal,
+    s.program
+      ? null
+      : (rows, i) => {
+          dialog.close()
+          vm?.reset()
+          if (s.step) for (let j = 0; j < i; j++) vm?.run(rows[j].bits, true)
+          time = s.step ? i : 0
+          bits = rows[i].bits
+          truth()
+          draw()
+        },
+  )
+}
 on('test', () => {
-  try {
-    const c = verify(s, d, lib)
+  const result = report()
+  if (result.error) return showTrace(result)
+  if (s.program) db.wins[s.name] = true
+  else {
+    const c = verify(s, d, lib, result)
     const id = 'c' + ++db.serial
     lib[id] = { ...c, shape: footprint(s, d, lib), design: structuredClone(d) }
     db.wins[s.name] = id
-    save()
-    sidebar()
-    notice()
-    complete()
-  } catch (e) {
-    notice(e.message)
   }
+  sidebar()
+  notice()
+  complete(result)
+  save()
 })
 function missionHeader() {
   const needs = missing(s, db.wins)
   const reached = db.wins[s.name]
   return `<div class="row"><span class="badge">${s.name} ${reached ? '✓' : ''}</span><span class="spacer"></span><button id="mapLink">${icon('workflow')}Level map</button></div>
  <h1>${s.title}</h1><p>${s.desc}</p>${needs.length && !reached ? `<p class="requires">Suggested first · ${needs.map((k) => `<button data-level="${byName[k].index}">${k}</button>`).join(' ')}</p>` : ''}<div id="truth"></div>
+ <div class="missionTools"><button id="timeline">Test timeline</button>${['FULL', 'SLICE4'].includes(s.name) ? '<button id="align" title="Route terminals to opposite edges for stacking">Align pins</button>' : ''}${s.slice ? '<button id="stack" title="Rebuild with touching slices · Undo to restore">Stack ' + s.slice + '</button>' : ''}${s.step ? '<button id="playClock">Play</button>' : ''}</div>
  <details><summary>${icon('lightbulb')}Show hint<span class="spacer"></span>${icon('chevron-down')}</summary><p>${s.hint}</p></details>`
 }
 function bindLevels(root) {
   for (const el of root.querySelectorAll('[data-level]')) el.onclick = () => load(+el.dataset.level)
 }
-function complete() {
+function complete(result) {
   const next = ready(db.wins, s.name)
   modal(
     'Level complete',
-    `<p>${s.step ? 'Passed 1,024 clock cycles.' : 'Passed all ' + 2 ** s.ins.length + ' input combinations.'} Your ${s.name} chip is ready to use.</p>
+    `<p>Passed ${result.rows.length.toLocaleString()} ${s.program ? 'output samples across 16 inputs.' : s.step ? 'clock cycles.' : s.vectors ? 'directed and sampled inputs.' : 'input combinations.'} ${s.program ? 'Program saved.' : 'Your ' + s.name + ' chip is ready to use. ' + score()}</p>
+ <button id="passedTrace">Review timeline</button>
  <h2>${next.length ? 'Choose your next build' : 'All challenges complete'}</h2>
  <div class="cards choices">${next.map((l) => `<button data-level="${l.index}"><span class="badge">${l.name}</span>${l.title}<span class="spacer"></span>${icon('arrow-right')}</button>`).join('')}</div>
  <button id="mapLinkDialog">${icon('workflow')}View full level map</button>`,
   )
   bindLevels(dialog)
+  on('passedTrace', () => showTrace(result))
   on('mapLinkDialog', course)
+}
+function score() {
+  const value = board.cells.size
+  db.scores ??= {}
+  const prior = db.scores[s.name]
+  db.scores[s.name] = Math.min(prior ?? Infinity, value)
+  return value + ' tiles · depth ' + vm.depth + (prior ? ' · previous best ' + prior + ' tiles' : '')
 }
 function course() {
   const wins = db.wins
@@ -360,21 +466,46 @@ function course() {
             : `M${x},${y} V${y + 11} H${via} V${v - 12} H${u} V${v}`
     return `<path class="${wins[parent] ? 'passed' : ''}" data-from="${parent}" data-to="${b.name}" d="${path}" />`
   }
-  const edges = courseOrder.flatMap((l) => l.needs.map((n) => edge(n, l))).join('')
-  const nodes = courseOrder
+  const base = courseOrder.filter((l) => l.y < 8)
+  const edges = base.flatMap((l) => l.needs.map((n) => edge(n, l))).join('')
+  const nodes = base
     .map((l) => {
       return `<button data-level="${l.index}" class="levelNode ${status(l)} ${l === s ? 'current' : ''}" style="left:${xpos(l) - 80}px;top:${ypos(l) - 23}px" title="${l.needs.length ? 'Builds on ' + l.needs.join(', ') : 'Start here'}">
    <span>${l.title}</span><small>${l.name} · ${status(l)}${l === s ? ' · here' : ''}</small></button>`
     })
     .join('')
+  const chapters = [
+    ['Tileable logic', 'SLICE4 ADD32 DEMUX CMP SHIFT DIV SERIAL'],
+    ['Dedicated machines', 'LIGHTS DICE WATCH LOCK BEAT PAD BALL RALLY PADDLE COURT'],
+    ['Build your computer', 'TRIPLE MAC BANK HEX PANEL CURSOR ASM CONTROL EDITOR'],
+    ['Program your computer', 'ECHO BLINK FORMULA DOWN FIB SQUARE CHASE'],
+    ['Open engineering', 'MUL'],
+  ]
+  const projects = chapters
+    .map(
+      ([title, names]) =>
+        '<h2>' +
+        title +
+        '</h2><div class="projectGrid">' +
+        names
+          .split(' ')
+          .map((k) => {
+            const l = byName[k]
+            return `<button data-level="${l.index}" class="project ${status(l)} ${s === l ? 'current' : ''}"><strong>${l.title}</strong><small>${k} · ${status(l)}</small><small>← ${l.needs.join(' + ')}</small></button>`
+          })
+          .join('') +
+        '</div>',
+    )
+    .join('')
   modal(
     'Level map · ' + done + ' / ' + levels.length + ' complete',
     `
  <div class="mapKey"><span class="Complete">Complete</span><span class="Ready">Ready</span><span class="Later">Later</span><span class="spacer"></span>Follow the paths or open any build.</div>
- <div class="mapScroll"><div class="mapGrid"><svg viewBox="0 0 944 584" aria-hidden="true">${edges}</svg>${nodes}</div></div>
+ <div class="mapScroll"><button id="toProjects">Machines and software ↓</button><div class="mapGrid"><svg viewBox="0 0 944 584" aria-hidden="true">${edges}</svg>${nodes}</div><div id="projects">${projects}</div></div>
  <div id="mapInfo"></div>`,
   )
   dialog.classList.add('mapDialog')
+  on('toProjects', () => $('projects').scrollIntoView())
   const focus = (l) => {
     const needs = missing(l, wins)
     const children = levels.filter((n) => n.needs.includes(l.name))
@@ -390,7 +521,7 @@ function course() {
     for (const path of dialog.querySelectorAll('[data-from]'))
       path.classList.toggle('lit', [path.dataset.from, path.dataset.to].includes(l.name))
   }
-  for (const el of dialog.querySelectorAll('.levelNode'))
+  for (const el of dialog.querySelectorAll('.levelNode,.project'))
     el.onfocus = el.onmouseenter = () => focus(levels[+el.dataset.level])
   focus(s)
   bindLevels(dialog)
@@ -472,13 +603,50 @@ on('help', () =>
     `
 <p><strong>Wire.</strong> Drag between tiles or click two endpoints. Turn as you drag, or hold Shift to constrain a straight line. A single click toggles a switch. Drag a straight wire through an aligned NOT or Delay, or place the gate on the wire. Moving or deleting the gate leaves the wire in place. Gates take input on the left and send their result right. Rotate with R.</p>
 <p><strong>Crossings.</strong> Continue straight across a wire to make an insulated bridge. Stop on it to join signals with OR. Click a bridge or four-way junction to switch between them. Hover to read each signal.</p>
-<p><strong>Parallel lanes.</strong> Choose a width and start at the first tile. R turns the hover preview. Dragging sets the stroke direction. Extra lanes extend down for a horizontal stroke or right for a vertical stroke. Leave room for the entire bus to turn.</p>
+<p><strong>Parallel lanes.</strong> Choose a width and set Pitch to the distance between neighboring wires in tiles. Start at the first tile. R turns the hover preview. Dragging sets the stroke direction. Extra lanes extend down for a horizontal stroke or right for a vertical stroke. Leave room for the entire bus to turn.</p>
+<p><strong>Arrays.</strong> Choose a part or select a patch. Array repeats it in both directions. Opposite pins on touching chip edges connect automatically. Align pins on FULL or SLICE4 before saving to use Stack in the next level.</p>
+<p><strong>Test timeline.</strong> Review expected signals at any time. Jump between failures and inspect the selected sample on the grid.</p>
 <p><strong>Displays.</strong> Build a light panel and assign output wires to its lamps. Display challenges test the resulting pixels. Saved panels run inside each copy of a chip. Choose an instance in the sidebar to inspect it.</p>
 <p><strong>Build.</strong> Click a part, then click a compatible tile. Hold Shift for repeated placement. R rotates and F mirrors. I picks a tile. Esc cancels. Right-drag or E erases wire tiles.</p>
 <p><strong>Move.</strong> Choose Select (V) to drag terminals or chips, or box-select a region. Box-select wires to move them with components. Ctrl C and Ctrl V copy and paste parts and wires. Delete removes them. Level terminals stay unique. Ctrl Z undoes edits.</p>
 <p><strong>Inspect.</strong> Scroll to zoom. Pan with H or middle-drag. The clock samples all delays together. Space ticks once. Shift-click Tick runs 1,000 cycles. A saved chip keeps its original layout and internal signals. Connect its violet terminals from an open edge.</p>`,
   ),
 )
+on('array', () => {
+  let part
+  if (stamp) part = place(empty(), stamp.part, { ...stamp, x: 0, y: 0 })
+  else if (selection.size) part = patch(d, board, selection, false).part
+  else part = clipboard
+  if (!part || !Number.isFinite(layout(s, part, lib).shape.w))
+    return notice('Choose a chip or select circuitry, then click Array.')
+  const f = layout(s, part, lib).shape
+  modal(
+    'Repeat circuitry',
+    `<p>Each copy is ${f.w} × ${f.h} tiles. With zero gap, facing input and output pins on touching chip edges connect. Place the array as a single stamp.</p>
+ <div class="repeatFields">${['Columns', 'Rows', 'Column gap', 'Row gap'].map((name, i) => `<label>${name}<input type="number" id="repeat${i}" min="${i < 2 ? 1 : 0}" max="128" value="${[1, 4, 0, 0][i]}"></label>`).join('')}</div>
+ <p id="extent"></p><button id="buildArray" class="primary">Preview array</button>`,
+  )
+  const fields = [0, 1, 2, 3].map((i) => $('repeat' + i))
+  const values = () => fields.map((el) => +el.value)
+  function extent() {
+    const [x, y, a, b] = values()
+    const valid = fields.every((el) => el.value && el.checkValidity()) && x * y <= 4096
+    $('buildArray').disabled = !valid
+    $('extent').textContent = valid
+      ? x * y + ' copies · ' + (x * f.w + (x - 1) * a) + ' × ' + (y * f.h + (y - 1) * b) + ' tiles'
+      : 'Use whole tile counts and up to 4,096 copies.'
+  }
+  fields.forEach((el) => (el.oninput = extent))
+  extent()
+  on('buildArray', () => {
+    const array = repeatPart(s, part, lib, ...values())
+    dialog.close()
+    resetTool('place')
+    stamp = { part: center(array, layout(s, array, lib).shape), r: 0, flip: false }
+    if (hover) placement(hover)
+    draw()
+  })
+})
 function single(type) {
   return { ...empty(), nodes: [{ id: 'g1', type, x: 0, y: 0 }] }
 }
@@ -547,6 +715,7 @@ function historyMove(a, b) {
 on('undo', () => historyMove(undo, redo))
 on('redo', () => historyMove(redo, undo))
 function fit() {
+  if (!board) return
   const f = board.shape
   cx = (f.left + f.right) / 2
   cy = (f.top + f.bottom) / 2
@@ -609,7 +778,9 @@ function draw() {
     !d.tiles['0,2'] &&
     !board.cells.has('0,0')
   const brush =
-    tool === 'paint' && hover && !preview && !drag?.pan ? brushCells(hover, width, verticalBrush) : null
+    tool === 'paint' && hover && !preview && !drag?.pan
+      ? brushCells(hover, width, verticalBrush, spacing())
+      : null
   render(canvas, { board, vm, cx, cy, size, hover, brush, preview, selection, marquee, guide })
   canvas.dataset.tool = tool
   for (const t of ['paint', 'pan', 'erase', 'select', 'pick'])
@@ -747,7 +918,9 @@ function wirePreview(a, p, shift) {
   if (!equal(turns.at(-1), corner)) turns.push(corner)
   if (!equal(turns.at(-1), p)) turns.push(p)
   if (width > 1 && turns.length > 1) verticalBrush = turns[0].x === turns[1].x
-  const paths = (turns.length <= 3 && bankRoute(board, turns[0], p, width)) || lanes(turns, width)
+  const paths =
+    (turns.length <= 3 && bankRoute(board, turns[0], p, width, spacing())) ||
+    lanes(turns, width, spacing())
   preview = { cells: paths.flat() }
   try {
     let next
@@ -777,7 +950,8 @@ function selectionAt(p) {
 function inspectClick(p) {
   const v = board.cells.get(key(p))
   if (v?.kind === 'port' && !v.inside && v.source) {
-    bits ^= 1 << s.ins.indexOf(v.name)
+    const index = s.ins.indexOf(v.name)
+    bits = s.ins.length > 32 ? BigInt(bits) ^ (1n << BigInt(index)) : bits ^ (1 << index)
     truth()
   } else if (v?.kind === 'wire' && !v.inside && (v.mask & 15) === 15) {
     const next = structuredClone(d)
@@ -915,8 +1089,24 @@ canvas.onpointerleave = () => {
   }
 }
 canvas.onpointercancel = () => choose('paint')
+function contact(e, pressed) {
+  const i = s.keys?.indexOf(e.key.length === 1 ? e.key.toLowerCase() : e.key)
+  if (i === undefined || i < 0) return false
+  e.preventDefault()
+  bits = pressed ? bits | (1 << i) : bits & ~(1 << i)
+  draw()
+  return true
+}
+window.onkeyup = (e) => {
+  if (!dialog.open && e.target.tagName !== 'INPUT') contact(e, false)
+}
 window.onkeydown = (e) => {
-  if (dialog.open) return
+  if (dialog.open || e.target.tagName === 'INPUT') return
+  if (s.program) {
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) consoleUI?.keydown?.(e)
+    return
+  }
+  if (contact(e, true)) return
   if (e.key === 'Escape') {
     notice()
     choose('paint')

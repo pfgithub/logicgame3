@@ -4,7 +4,7 @@ Run `npm start` with Python 3 and npm available, then open [the workbench](http:
 
 ## Course map
 
-Open **Levels** to see the 21 challenges. Each connection points from an earlier build to one that can use it. A challenge becomes Ready when all its suggested predecessors are complete. You can open any challenge at any time. After passing a level, choose from all ready builds, with direct successors first. Existing solutions keep their chip revisions and progress.
+Open **Levels** to see the 55 challenges. Each connection points from an earlier build to one that can use it. A challenge becomes Ready when all its suggested predecessors are complete. You can open any challenge at any time. After passing a level, choose from all ready builds, with direct successors first. Existing solutions keep their chip revisions and progress.
 
 ## Playing
 
@@ -41,6 +41,26 @@ Run tests to save a solution to your palette. My chips can also save an intermed
 
 Choose 8 and start on the first pin of a column. Drag to the first pin of a second column. Check the preview and release to connect the eight pairs. The brush also recognizes rows. Extra lanes start below a horizontal stroke or to the right of a vertical stroke. Leave room for the whole bus to turn. The toolbar includes a 16-lane brush. A single undo reverses the whole stroke. Switch back to 1 for branches and individual connections.
 
+Use **Pitch** to space lanes 1–128 tiles apart. A pitch of 3 leaves two free tiles between tracks. Set pitch before drawing. The hover preview, bends and offset bank connections all use this distance.
+
+## Building with copies
+
+Choose a chip or select a region, then open **Array**. Set rows, columns and gaps. Click **Preview array** and place the whole group in one edit. With no gap, an output on one chip’s boundary connects to a facing input on its neighbor. Level terminals can also dock with matching chip pins. Moving the parts apart breaks the contact.
+
+For a ripple adder, build **FULL** with A and B on the left, Sum on the right, Cin on top and Cout directly below on the bottom edge. **Align pins** attempts to extend existing connections to those edges without changing the netlist. Verify FULL and choose **Stack FULL** in SLICE4. Verify the slice and choose **Stack SLICE4** in ADD32. Stack replaces the workbench in one undoable edit. The original ADD4 still has no carry input.
+
+## Reading test results
+
+Open **Test timeline** before building or run tests to jump to the first mismatch. Each column represents a test case, a pre-edge clock sample or an emitted program value. Select a column or use the failure buttons. **Inspect on grid** replays prior clocks from reset and applies the selected input. For display levels, expected and actual traces follow the physical lamp positions once the panel is built.
+
+On clocked levels use **Play** to run continuously. Try COURT with A and D for the top paddle and left and right arrows for the bottom one.
+
+## Programming
+
+Build the CPU, instruction control, 16-word BANK, PANEL and EDITOR. The editor combines CURSOR, HEX and ASM with two banks for instructions. Software levels use these saved circuits in fixed sockets. A program can change only the sixteen instruction words. Each level keeps its own program.
+
+Type a mnemonic and optional hexadecimal digit or click the keys. Enter writes through the editor at the cursor. Left and right browse words, Home returns to zero and Backspace replaces the previous word with HLT. Step or Run executes with the selected input. Reset clears the processor and data memory. The checker starts fresh for each input from 0 to F, compares all emitted values in order and requires a halt within 512 clocks.
+
 ## Building displays
 
 Open **Light panel → Build** on any level. Choose the dimensions, then assign an output to each lamp. **Connect all** assigns all the pins in order. You can give several lamps the same signal or leave a lamp dark. Save the panel and wire the output pins on the grid. Saved chips retain the panel. Use the sidebar selector to watch individual instances in a larger circuit.
@@ -55,7 +75,7 @@ The tile editor uses its own record in the same IndexedDB database. On first use
 
 The compiler resolves port aliases and schedules operations in dependency order. Delays read from a snapshot before committing writes. The executor uses typed arrays, generated JavaScript blocks and a compact NOT and OR instruction stream for large networks. Only internal numeric slot indices go into generated code.
 
-Combinational levels check every input, and pure designs with up to ten inputs compile into exact lookup tables or a native inverter operation. Clocked levels compare pre-edge outputs to a reference model over 1,024 deterministic ticks. This is a sampled check. Clocked chips always run the player's implementation. Inspecting a folded chip evaluates the player's original circuit on demand. Circuit stats include nested tiles and the longest dependency chain in the compiled design.
+Combinational levels check every input except ADD32, which uses directed carry cases and deterministic samples across 65 input bits. Pure exhaustive designs with up to ten inputs compile into exact lookup tables or a native inverter operation. Clocked levels compare pre-edge outputs to a reference model over 1,024 deterministic ticks. This is a sampled check. Clocked chips always run the player's implementation. Inspecting a folded chip evaluates the player's original circuit on demand. Circuit stats include nested tiles and the longest dependency chain in the compiled design.
 
 The CPU has a 4-bit accumulator and a 4-bit program counter. An external instruction source supplies two opcode bits and a 4-bit operand on each tick. The memory challenge implements four 4-bit words. The display challenge drives four ASCII cells from a two-bit character set.
 

@@ -16,6 +16,12 @@ export function initial(s, starter = false) {
     list.forEach((k, i) => {
       d.ports[k] = point(list === s.ins ? -5 : 5, i - Math.floor(list.length / 2))
     })
+  if (s.name === 'FULL' || s.name === 'SLICE4') {
+    const h = s.name === 'FULL' ? 5 : 12
+    d.ports.Cin = point(0, -h)
+    d.ports.Cout = point(0, h)
+    if (h === 5) Object.assign(d.ports, { A: point(-5, -2), B: point(-5, 2), Sum: point(5, 0) })
+  }
   if (s.name === 'TEXT')
     s.outs.forEach(
       (k, i) => (d.ports[k] = point(3 + 8 * (i >> 4), (i % 8) - 4 + ((i >> 3) % 2 ? 5 : -5))),
@@ -136,6 +142,13 @@ export function layout(s, d, lib) {
         mask: 0,
       }
       if (v.kind === 'port' && !v.inside) {
+        cell.faces = turn(
+          (v.x === f.right ? 1 : 0) |
+            (v.y === f.bottom ? 2 : 0) |
+            (v.x === f.left ? 4 : 0) |
+            (v.y === f.top ? 8 : 0),
+          n,
+        )
         cell.pin = n.id + '.' + v.name
         pins.push([cell.pin, !v.source])
       }
@@ -148,6 +161,21 @@ export function layout(s, d, lib) {
     const v = cells.get(k)
     checkTrack(v, mask)
     v.mask = mask
+  }
+  // Only facing perimeter pins dock. Derive contacts anew on each move,
+  // leaving the player's wire layer untouched.
+  for (const a of cells.values()) {
+    if (!a.pin || !a.inside) continue
+    for (let i = 0; i < 4; i++) {
+      const edge = 1 << i,
+        opposite = 1 << ((i + 2) % 4)
+      if (!(a.faces & edge)) continue
+      const b = cells.get(key(step(a, i)))
+      if (!b?.pin || b.owner === a.owner) continue
+      if (b.inside ? !(b.faces & opposite) || a.source === b.source : a.source !== b.source) continue
+      a.mask = (a.mask || 0) | edge
+      b.mask = (b.mask || 0) | opposite
+    }
   }
   const parents = new Map(),
     drivers = new Map()
@@ -218,12 +246,12 @@ export function expand(turns) {
 }
 // Offset each straight leg of the brush and intersect consecutive legs at
 // their corners. Lanes retain their ordering through both left and right turns.
-export function lanes(turns, width) {
+export function lanes(turns, width, spacing = 1) {
   if (turns.length < 2) return []
   const horizontal = turns[0].y === turns[1].y
   const sign = horizontal ? Math.sign(turns[1].x - turns[0].x) : -Math.sign(turns[1].y - turns[0].y)
   return Array.from({ length: width }, (_, i) => {
-    const offset = i * sign
+    const offset = i * sign * spacing
     const path = turns.map((p, j) => {
       let { x, y } = p
       for (const k of [j - 1, j])
@@ -239,9 +267,9 @@ export function lanes(turns, width) {
   })
 }
 // Match the starting edge of the lane offset calculation used by paint.
-export function brushCells(p, width, vertical) {
+export function brushCells(p, width, vertical, spacing = 1) {
   const next = step(p, vertical ? 1 : 0)
-  return lanes([p, next], width).map((path) => path[0])
+  return lanes([p, next], width, spacing).map((path) => path[0])
 }
 export function paint(d, board, paths) {
   const tiles = { ...d.tiles }
@@ -344,7 +372,7 @@ export function place(base, part, t) {
 }
 // When both ends land on parallel banks, stagger the elbows across the
 // available gap so every lane still ends at the corresponding terminal.
-export function bankRoute(board, a, b, width) {
+export function bankRoute(board, a, b, width, spacing = 1) {
   if (width === 1 || a.x === b.x || a.y === b.y) return null
   for (const vertical of [true, false]) {
     const axis = vertical ? 'x' : 'y',
@@ -354,8 +382,8 @@ export function bankRoute(board, a, b, width) {
     if (Math.abs(delta) <= width) continue
     const rows = []
     for (let i = 0; i < width; i++) {
-      const start = { ...a, [across]: a[across] + i },
-        end = { ...b, [across]: b[across] + i }
+      const start = { ...a, [across]: a[across] + i * spacing },
+        end = { ...b, [across]: b[across] + i * spacing }
       const valid = (p) => {
         const v = board.cells.get(key(p))
         return v?.pin || (v?.kind === 'gate' && !v.inside && v.dir % 2 === (vertical ? 0 : 1))
@@ -368,4 +396,61 @@ export function bankRoute(board, a, b, width) {
     if (rows.length === width) return rows
   }
   return null
+}
+
+export function repeatPart(s, part, lib, cols, rows, gapX = 0, gapY = 0) {
+  const { w, h } = layout(s, part, lib).shape
+  if (!Number.isFinite(w) || Object.keys(part.ports).length)
+    throw Error('Choose a chip or a patch of circuitry.')
+  const out = empty()
+  for (let y = 0; y < rows; y++)
+    for (let x = 0; x < cols; x++) {
+      const t = point(x * (w + gapX), y * (h + gapY))
+      for (const n of part.nodes)
+        out.nodes.push({ ...n, ...transform(n, t), id: 'g' + (out.nodes.length + 1) })
+      for (const [k, m] of Object.entries(part.tiles)) out.tiles[key(transform(unpack(k), t))] = m
+    }
+  return out
+}
+
+// Arrange external contacts on the matching tile of each slice. No hidden
+// nets are added. Every connection comes from the ordinary docking rule.
+export function stackSlices(s, type, lib) {
+  const c = lib[type],
+    f = blueprint(c, lib).shape,
+    p = c.design.ports
+  if (p.Cin.y !== f.top || p.Cout.y !== f.bottom || p.Cin.x !== p.Cout.x)
+    throw Error('Place Cin at the top and Cout directly below on the bottom edge of ' + c.name + '.')
+  const d = empty(),
+    width = c.name === 'FULL' ? 1 : 4,
+    count = (s.outs.length - 1) / width
+  function contact(name, k, i, dx, dy = 0) {
+    const { x, y } = p[k]
+    if (dx && x !== (dx < 0 ? f.left : f.right))
+      throw Error(
+        'Move ' +
+          k +
+          ' to the ' +
+          (dx < 0 ? 'left' : 'right') +
+          ' edge of ' +
+          c.name +
+          ' and verify it again.',
+      )
+    d.ports[name] = point(x + dx, y + i * f.h + dy)
+  }
+  for (let i = 0; i < count; i++) {
+    d.nodes.push({ id: 'g' + (i + 1), type, x: f.x, y: f.y + i * f.h })
+    for (let j = 0; j < width; j++)
+      for (const k of ['A', 'B', 'S'])
+        contact(
+          k + (i * width + j),
+          width === 1 ? (k === 'S' ? 'Sum' : k) : k + j,
+          i,
+          k === 'S' ? 1 : -1,
+        )
+  }
+  contact('Cin', 'Cin', 0, 0, -1)
+  contact('Cout', 'Cout', count - 1, 0, 1)
+  d.wires = layout(s, d, lib).wires
+  return d
 }

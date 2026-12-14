@@ -1,3 +1,4 @@
+import { projects, counterStart } from './projects.mjs'
 const bits = (x, n = 4) => Array.from({ length: n }, (_, i) => x + i)
 const A = bits('A'),
   B = bits('B'),
@@ -284,11 +285,16 @@ const graph = {
   COUNT: [1, 6, 'ADD4', 'REG'],
   CPU: [0.5, 7, 'ALU', 'COUNT'],
 }
+for (const [i, l] of projects.entries()) {
+  graph[l.name] = [i % 5, 8 + Math.floor(i / 5), ...l.needs]
+  levels.push(l)
+}
 levels.forEach((level, index) => {
   const [x, y, ...needs] = graph[level.name]
   Object.assign(level, { index, x, y, needs })
 })
 export const byName = Object.fromEntries(levels.map((l) => [l.name, l]))
+byName.COUNT.start = counterStart
 export const courseOrder = [...levels].sort((a, b) => a.y - b.y || a.x - b.x)
 export const missing = (l, wins) => l.needs.filter((name) => !wins[name])
 export const ready = (wins, from) =>
