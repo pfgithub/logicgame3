@@ -1,3 +1,21 @@
+import {
+  point,
+  same,
+  snap,
+  coord,
+  at,
+  trace,
+  initial,
+  shape,
+  pinMap,
+  box,
+  footprint,
+  path,
+  network,
+  bundle,
+  paint,
+  hit,
+} from './grid.mjs'
 import { compile, verify, primitives } from './engine.mjs'
 import { levels } from './levels.mjs'
 const $ = (id) => document.getElementById(id),
@@ -32,6 +50,55 @@ dialog.onclick = (e) => {
 }
 const pad = (x) => String(x).padStart(2, '0')
 db.extra ??= {}
+// Convert the original fixed terminals and one-driver wires once. Saved gate
+// revisions keep their behavior, including old logic synthesized from NANDs.
+if (!db.grid) {
+  const old = db.drafts
+  db.drafts = {}
+  const order = [1, 2, 0, ...levels.slice(3).map((_, i) => i + 3)]
+  if (Object.keys(old).length || Object.keys(lib).length) {
+    lib.legacy = {
+      name: 'Legacy',
+      ins: ['A', 'B'],
+      outs: ['Y'],
+      table: [1, 1, 1, 0],
+      shape: { w: 4, h: 4, ports: { A: point(-2, -1), B: point(-2, 1), Y: point(2, 0) } },
+    }
+    const convert = (spec, design) => {
+      const grid = initial(spec)
+      grid.nodes = design.nodes.map((n) => ({
+        ...n,
+        x: Math.round(n.x / 24),
+        y: Math.round(n.y / 24),
+        type: n.type === 'NAND' ? 'legacy' : n.type,
+      }))
+      for (const [k, v] of Object.entries(design.wires)) grid.traces.push(trace(v, k))
+      grid.wires = design.wires
+      return grid
+    }
+    for (const c of Object.values(lib))
+      if (c.design) {
+        c.design = convert(c, c.design)
+        c.shape = footprint(c, c.design, lib)
+      }
+    if (db.wins.NOT) {
+      let label = 'INVERT'
+      while (db.extra[label]) label += '1'
+      db.extra[label] = db.wins.NOT
+      lib[db.wins.NOT].name = label
+      delete db.wins.NOT
+    }
+    for (const [i, draft] of Object.entries(old)) {
+      if (i === '0') {
+        db.originalInverter = draft
+        continue
+      }
+      db.drafts[order[i]] = convert(levels[order[i]], draft)
+    }
+    db.level = db.level ? order[db.level] : 0
+  }
+  db.grid = true
+}
 const available = () => ({ ...db.wins, ...db.extra })
 const chip = (t) => primitives[t] || lib[t]
 let s,
@@ -45,7 +112,9 @@ let s,
   sel,
   link,
   drag,
-  hand,
+  tool = 'paint',
+  width = 1,
+  net,
   undo = [],
   redo = [],
   pins = {}
@@ -65,17 +134,15 @@ function save() {
 function load(i) {
   db.level = i
   s = levels[i]
-  d =
-    db.drafts[i] ||
-    (!i
-      ? { nodes: [{ id: 'g1', type: 'NAND', x: 0, y: 0 }], wires: { 'g1.A': 'A' } }
-      : { nodes: [], wires: {} })
+  d = db.drafts[i] || initial(s, !i)
+  width = 1
+
   bits = i ? 0 : 1
   undo = []
   redo = []
   sel = link = drag = null
   dialog.close()
-  tools(false)
+  tools('paint')
   sidebar()
   update()
   fit()
@@ -90,19 +157,18 @@ function sidebar() {
   $('next').disabled = i === levels.length - 1
   on('prev', () => load(i - 1))
   on('next', () => load(i + 1))
-  const nand =
-    '<path d="M3 10h11M3 24h11M46 17h11"/><path d="M14 3h12a14 14 0 0 1 0 28H14Z"/><circle cx="44" cy="17" r="4"/>'
+  const inv = '<path d="M2 17h12m32 0h12M14 3l26 14-26 14Z"/><circle cx="44" cy="17" r="4"/>'
   const delay =
     '<path d="M2 17h13M45 17h13"/><rect x="15" y="3" width="30" height="28" rx="3"/><path d="M15 21l6 4-6 4"/><text x="30" y="22" stroke="none" fill="currentColor" text-anchor="middle" font-size="14">D</text>'
   const tiles = (types) =>
     types
       .map(
         (t) =>
-          `<button draggable="true" data-type="${t}" title="${t === 'DELAY' ? 'Stores D for one tick' : chip(t)?.name || t}">${chip(t)?.design ? icon('cpu') : t === '0' || t === '1' ? icon('zap') : `<svg width="58" height="34" viewBox="0 0 60 34" stroke="currentColor" fill="none" stroke-linejoin="round" stroke-width="2">${t === 'NAND' ? nand : delay}</svg>`}${chip(t)?.name || (t === 'DELAY' ? 'Delay' : t.length === 1 ? 'Rail ' + t : t)}</button>`,
+          `<button draggable="true" data-type="${t}" title="${t === 'DELAY' ? 'Stores D for one tick' : chip(t)?.name || t}">${chip(t)?.design ? icon('cpu') : t === '0' || t === '1' ? icon('zap') : `<svg width="58" height="34" viewBox="0 0 60 34" stroke="currentColor" fill="none" stroke-linejoin="round" stroke-width="2">${t === 'NOT' ? inv : delay}</svg>`}${chip(t)?.name || (t === 'DELAY' ? 'Delay' : t.length === 1 ? 'Rail ' + t : t)}${lib[t] ? `<span class="chipsize">${lib[t].shape.w} × ${lib[t].shape.h}</span>` : ''}</button>`,
       )
       .join('')
   $('parts').innerHTML =
-    `<h2>${icon('blocks')}Components</h2><div class="tiles">${tiles(['NAND', 'DELAY'])}${tiles(Object.values(available()))}</div><p>Drag or click to add</p><details><summary>${icon('zap')}Power rails<span class="spacer"></span>${icon('chevron-down')}</summary><div class="tiles">${tiles(['0', '1'])}</div></details>`
+    `<h2>${icon('blocks')}Components</h2><div class="tiles">${tiles(['NOT', 'DELAY'])}${tiles(Object.values(available()))}</div><p>Drag or click to add</p><details><summary>${icon('zap')}Power rails<span class="spacer"></span>${icon('chevron-down')}</summary><div class="tiles">${tiles(['0', '1'])}</div></details>`
   for (const el of document.querySelectorAll('[data-type]')) {
     el.onclick = () => add(el.dataset.type)
     el.ondragstart = (e) => e.dataTransfer.setData('text/plain', el.dataset.type)
@@ -149,6 +215,8 @@ function update() {
   time = 0
   notice()
   try {
+    pins = pinMap(s, d, lib)
+    net = network(d, pins)
     vm = compile(s, d, lib, false)
   } catch (e) {
     notice(e.message)
@@ -175,70 +243,120 @@ function historyMove(a, b) {
 }
 on('undo', () => historyMove(undo, redo))
 on('redo', () => historyMove(redo, undo))
+const pitch = 24
+const clamp = (z) => Math.max(0.00001, Math.min(4, z))
+const grid = (e) => {
+  const p = mouse(e)
+  return snap({ x: p.x / pitch, y: p.y / pitch })
+}
+function fit() {
+  const f = footprint(s, d, lib)
+  zoom = clamp(
+    Math.min(
+      1,
+      (canvas.clientWidth - 48) / ((f.w + 4) * pitch),
+      (canvas.clientHeight - 104) / ((f.h + 4) * pitch),
+    ),
+  )
+  cx = -f.x * pitch
+  cy = -f.y * pitch
+  draw()
+}
+const selected = () => d.nodes.find((n) => n.id === sel)
+function overlaps(map) {
+  const occupied = new Set()
+  for (const p of Object.values(map)) {
+    if (occupied.has(coord(p))) return true
+    occupied.add(coord(p))
+  }
+  return false
+}
 function add(type, p) {
-  if (!chip(type) && !['0', '1'].includes(type)) return
+  if (!Object.hasOwn(lib, type) && !Object.hasOwn(primitives, type) && !['0', '1'].includes(type)) return
   let i = 1
   while (d.nodes.some((n) => n.id === 'g' + i)) i++
-  const n = { id: 'g' + i, type, x: p ? snap(p.x) : snap(-cx), y: p ? snap(p.y) : snap(-cy) }
-  if (!p && !collapsed())
-    while (d.nodes.some((v) => Math.abs(v.x - n.x) < 150 && Math.abs(v.y - n.y) < 110)) n.y += 130
+  const n = { id: 'g' + i, type, ...(p || snap({ x: -cx / pitch, y: -cy / pitch })) }
+  if (p && overlaps(pinMap(s, { ...d, nodes: [...d.nodes, n] }, lib)))
+    return notice('Choose a position with separate pins.')
+  if (!p) {
+    const { w, h } = shape(n, lib)
+    const occupied = d.nodes.map((m) => box(m, lib))
+    for (const [id, v] of Object.entries(d.ports)) {
+      const x = v.x + (s.ins.includes(id) ? -2 : 2)
+      occupied.push({ left: x - 2, right: x + 2, top: v.y - 1, bottom: v.y + 1 })
+    }
+    const ox = n.x,
+      oy = n.y
+    // Search outward on both axes, including room for a channel between parts.
+    const blocked = () =>
+      occupied.some(
+        (b) =>
+          n.x + w / 2 >= b.left &&
+          n.x - w / 2 <= b.right &&
+          n.y + h / 2 >= b.top &&
+          n.y - h / 2 <= b.bottom,
+      )
+    for (let j = 1; blocked(); j++) {
+      const r = Math.ceil(j / 4)
+      n.x = ox + [0, 0, r, -r][j % 4] * (w + 1)
+      n.y = oy + [-r, r, 0, 0][j % 4] * (h + 1)
+    }
+  }
   change(() => d.nodes.push(n))
   sel = n.id
-  if (!p && Math.abs((n.y + cy) * zoom) > canvas.clientHeight / 2 - 90) fit()
-  draw()
+  const f = footprint(s, d, lib)
+  if (
+    (Math.abs(cx + f.x * pitch) + (f.w * pitch) / 2) * zoom > canvas.clientWidth / 2 - 15 ||
+    (Math.abs(cy + f.y * pitch) + (f.h * pitch) / 2) * zoom > canvas.clientHeight / 2 - 50
+  )
+    fit()
+  else draw()
 }
-on('remove', () => {
+function remove() {
   if (!sel) return
   change(() => {
-    if (sel.startsWith('@')) delete d.wires[sel.slice(1)]
+    if (sel.startsWith('@')) d.traces.splice(+sel.slice(1), 1)
     else {
       d.nodes = d.nodes.filter((n) => n.id !== sel)
-      for (const [k, v] of Object.entries(d.wires))
-        if ([k, v].some((x) => x.startsWith(sel + '.'))) delete d.wires[k]
+      d.traces = d.traces.filter(
+        (t) => ![t.a, t.b].some((k) => typeof k === 'string' && k.startsWith(sel + '.')),
+      )
     }
   })
-})
-function tools(h) {
-  hand = h
-  link = null
-  $('pan').classList.toggle('active', h)
-  $('select').classList.toggle('active', !h)
-  canvas.style.cursor = h ? 'grab' : 'default'
 }
-on('pan', () => {
-  tools(true)
-  draw()
-})
-on('select', () => {
-  tools(false)
-  draw()
-})
-const snap = (x) => Math.round(x / 10) * 10,
-  clamp = (z) => Math.max(0.05, Math.min(3, z))
-// A very large netlist uses the same executor with a collapsed interface.
-const collapsed = () => d.nodes.length > 700
-const visibleNodes = () => (collapsed() ? [] : d.nodes)
-const spacing = (n) => (n > 12 ? 36 : n > 6 ? 66 : 88)
-function fit() {
-  let x1 = -360,
-    x2 = 360,
-    y1 = -Math.max(...[s.ins, s.outs].map((a) => (a.length * spacing(a.length)) / 2)) - 40,
-    y2 = -y1
-  for (const n of visibleNodes()) {
-    const c = chip(n.type),
-      h = c ? Math.max(c.ins.length, c.outs.length) * 14 + 44 : 30
-    x1 = Math.min(x1, -Math.abs(n.x) - 280)
-    x2 = Math.max(x2, Math.abs(n.x) + 280)
-    y1 = Math.min(y1, n.y - h)
-    y2 = Math.max(y2, n.y + h)
+on('remove', remove)
+on('rotate', () => {
+  const n = selected()
+  if (n) {
+    const r = ((n.r || 0) + 1) % 4
+    const nodes = d.nodes.map((v) => (n === v ? { ...v, r } : v))
+    if (overlaps(pinMap(s, { ...d, nodes }, lib)))
+      return notice('Move the chip to leave room for rotation.')
+    change(() => (n.r = r))
+    sel = n.id
+    draw()
   }
-  zoom = clamp(
-    Math.min(1, (canvas.clientWidth - 12) / (x2 - x1), (canvas.clientHeight - 86) / (y2 - y1)),
-  )
-  cx = -(x1 + x2) / 2
-  cy = -(y1 + y2) / 2
-  draw()
+})
+function tools(name) {
+  tool = name
+  link = drag = null
+  for (const t of ['paint', 'select', 'pan', 'erase']) $(t).classList.toggle('active', t === name)
+  for (const el of document.querySelectorAll('[data-width]'))
+    el.classList.toggle('active', width === +el.dataset.width && tool === 'paint')
+  canvas.dataset.tool = tool
 }
+for (const t of ['paint', 'select', 'pan', 'erase'])
+  on(t, () => {
+    tools(t)
+    draw()
+  })
+for (const el of document.querySelectorAll('[data-width]'))
+  el.onclick = () => {
+    width = +el.dataset.width
+    tools('paint')
+    draw()
+  }
+
 function scale(z, p = { x: -cx, y: -cy }) {
   z = clamp(z)
   cx = ((p.x + cx) * zoom) / z - p.x
@@ -250,7 +368,7 @@ on('fit', fit)
 on('minus', () => scale(zoom / 1.2))
 on('plus', () => scale(zoom * 1.2))
 on('zoom', () => scale(1))
-const point = (e) => {
+const mouse = (e) => {
   const r = canvas.getBoundingClientRect()
   return {
     x: (e.clientX - r.left - r.width / 2) / zoom - cx,
@@ -259,7 +377,7 @@ const point = (e) => {
 }
 canvas.onwheel = (e) => {
   e.preventDefault()
-  scale(zoom * (e.deltaY > 0 ? 1 / 1.12 : 1.12), point(e))
+  scale(zoom * (e.deltaY > 0 ? 1 / 1.12 : 1.12), mouse(e))
 }
 const blue = '#2461ff',
   ink = '#24354f',
@@ -270,213 +388,180 @@ const rect = (x, y, w, h, r, fill, stroke = 'none', sw = 2) =>
   `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`
 const circle = (x, y, r, fill, stroke = 'none', sw = 2) =>
   `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`
-const route = (a, b) => {
-  const m = (a.x + b.x) / 2,
-    r = Math.min(10, Math.abs(b.y - a.y) / 2, Math.abs(m - a.x) / 2),
-    v = Math.sign(b.y - a.y)
-  if (b.x < a.x + 30) {
-    let y = (a.y + b.y) / 2 + (Math.abs(a.y - b.y) < 60 ? 85 : 0)
-    return `M${a.x} ${a.y}h26V${y}H${b.x - 26}V${b.y}H${b.x}`
-  }
-  return `M${a.x} ${a.y}H${m - r}q${r} 0 ${r} ${v * r}V${b.y - v * r}q0 ${v * r} ${r} ${v * r}H${b.x}`
-}
+const line = (ps) => 'M' + ps.map((v) => v.x * pitch + ' ' + v.y * pitch).join('L')
 function draw() {
   const result = vm?.run(bits) ?? 0
-  const used = collapsed() ? new Set() : new Set(Object.values(d.wires))
-  pins = {}
+  pins = pinMap(s, d, lib)
   let bodies = '',
     ports = '',
-    wires = ''
-  function pin(key, x, y, source) {
-    const signal = source ? key : d.wires[key],
-      high = signal && vm?.read(signal)
-    pins[key] = { x, y, source, high }
-    const col = high ? blue : signal ? gray : ink
-    ports += `<g class="pin ${key === link ? 'hot' : ''}" data-pin="${key}"><title>${key} · ${source ? 'source' : 'input'}</title>${circle(x, y, 7, signal && (source ? used.has(key) : true) ? col : 'white', col, 2.5)}${rect(x - 14, y - 14, 28, 28, 0, 'transparent')}</g>`
-  }
-  const extent = visibleNodes().reduce((a, n) => Math.max(a, Math.abs(n.x) + 200), 280)
-  for (const input of [true, false]) {
-    const names = input ? s.ins : s.outs
-    names.forEach((name, i) => {
-      const x = input ? -extent : extent,
-        y = (i - (names.length - 1) / 2) * spacing(names.length),
-        high = ((input ? bits : result) >> i) & 1
-      if (!input && names.length > 6) {
-        bodies +=
-          rect(x - 57, y - 16, 114, 32, 6, 'white', high ? blue : gray, 1.5) +
-          txt(x - 22, y, high, 14, high ? blue : gray) +
-          txt(x + 20, y, name)
-        pin(name, x - 57, y, false)
-        return
-      }
-      bodies += `<g transform="translate(${x} ${y})">${txt(0, -46, input ? 'INPUT' : 'OUTPUT', 11, '#71819a', 700).replace('<text', '<text letter-spacing="1.4"')}${rect(-57, -29, 114, 58, 12, 'white', high ? blue : '#a2aec0', 2)}`
-      if (input)
-        bodies += `<g class="switch" data-bit="${i}">${txt(-32, 0, name, 17)}${rect(-9, -14, 49, 28, 14, high ? blue : '#aab5c6')}${circle(high ? 26 : 5, 0, 10, 'white')}${txt(high ? 4 : 27, 0, high, 12, 'white')}${rect(-56, -28, 112, 56, 12, 'transparent')}</g>`
-      else
-        bodies +=
-          circle(-20, 0, 15, high ? blue : '#e8edf4', high ? blue : '#c6d0de', 1.5) +
-          txt(-20, 0, high, 14, high ? 'white' : '#65758c') +
-          txt(23, 0, name, 17)
-      bodies += '</g>'
-      pin(name, x + (input ? 57 : -57), y, input)
-    })
-  }
-  if (collapsed()) {
-    bodies +=
-      rect(-140, -55, 280, 110, 10, '#e6efff', ink, 2) +
-      txt(0, -12, d.nodes.length + ' components', 18) +
-      txt(0, 17, 'Edit in the wiring editor', 14)
-  }
-  for (const { type, id, x, y } of visibleNodes()) {
-    const c = chip(type),
-      h = c ? Math.max(88, Math.max(c.ins.length, c.outs.length) * 28 + 40) : 48
-    bodies += `<g class="node" data-node="${id}" transform="translate(${x} ${y})">`
-    if (sel === id) bodies += rect(-90, -h / 2 - 12, 180, h + 24, 12, '#2461ff09', blue, 1.5)
-    if (type === 'NAND') {
+    wires = '',
+    dots = ''
+  const high = (k) => net.drivers(k).some((v) => vm?.read(v))
+  const scaleLabel = Math.min(5, Math.max(1, 0.65 / zoom))
+  for (const [key, p] of Object.entries(d.ports)) {
+    const input = s.ins.includes(key),
+      i = (input ? s.ins : s.outs).indexOf(key)
+    const value = ((input ? bits : result) >> i) & 1
+    const x = p.x * pitch + (input ? -48 : 48),
+      y = p.y * pitch
+    const col = value ? blue : '#99a9bf'
+    bodies += `<g data-terminal="${key}" class="node" transform="translate(${x} ${y})">`
+    if (
+      s.ins.length + s.outs.length <= 4 &&
+      !Object.values(d.ports).some(
+        (q) => q !== p && q.y < p.y && p.y - q.y < 3 && Math.abs(q.x - p.x) < 4,
+      )
+    )
+      bodies += txt(0, -36, input ? 'INPUT' : 'OUTPUT', 11, '#64748b', 700).replace(
+        '<text',
+        '<text letter-spacing="1.5"',
+      )
+    bodies += rect(-48, -20, 96, 40, 9, 'white', col, 2)
+    if (input)
       bodies +=
-        `<path d="M-74 -24H-52M-74 24H-52M62 0H78" fill="none" stroke="${ink}" stroke-width="3"/><path d="M-52 -48H-4A48 48 0 0 1 -4 48H-52Z" fill="#e6efff" stroke="${ink}" stroke-width="3" stroke-linejoin="round"/>` +
-        circle(53, 0, 9, 'white', ink, 3) +
-        txt(-9, 0, 'NAND', 17, ink, 700)
-      pin(id + '.A', x - 74, y - 24, false)
-      pin(id + '.B', x - 74, y + 24, false)
-      pin(id + '.Y', x + 78, y, true)
-    } else if (!c) {
-      bodies += rect(-32, -22, 64, 44, 8, 'white', ink) + txt(0, 0, type)
-      pin(id + '.Y', x + 32, y, true)
-    } else {
+        txt(-24, 0, key, key.length > 3 ? 11 : 15) +
+        `<g class="switch" data-bit="${i}">${rect(0, -12, 38, 24, 12, value ? blue : '#98a8be')}${circle(value ? 26 : 12, 0, 8.5, 'white')}${txt(value ? 10 : 28, 0, value, 11, 'white')}</g>`
+    else
       bodies +=
-        rect(-70, -h / 2, 140, h, 10, '#e6efff', ink, 2.5) + txt(0, -h / 2 + 18, c.name || 'Delay', 14)
-      for (const out of [false, true]) {
-        const names = out ? c.outs : c.ins
-        names.forEach((name, i) => {
-          const py = 13 + (i - (names.length - 1) / 2) * 28
-          bodies += txt(out ? 42 : -42, py, name, 12)
-          pin(id + '.' + name, x + (out ? 70 : -70), y + py, out)
-        })
+        circle(-20, 0, 12, value ? blue : '#e6edf6') +
+        txt(-20, 0, value, 13, value ? 'white' : '#62728b') +
+        txt(19, 0, key, key.length > 3 ? 12 : 15)
+    bodies += '</g>'
+  }
+  const terminals = bodies
+  bodies = ''
+  const custom = new Set(d.nodes.filter((n) => lib[n.type]).map((n) => n.id))
+  for (const n of d.nodes) {
+    const { id, type, x, y, r = 0 } = n,
+      c = lib[type],
+      f = shape(n, lib)
+    const w = f.w * pitch,
+      h = f.h * pitch
+    bodies += `<g class="node" data-node="${id}" transform="translate(${x * pitch} ${y * pitch}) rotate(${r * 90})">`
+    if (sel === id) bodies += rect(-w / 2 - 6, -h / 2 - 6, w + 12, h + 12, 11, '#2461ff0a', blue, 1.5)
+    if (type === 'NOT') {
+      bodies +=
+        `<path d="M-48 0H-29M30 0H48" stroke="${ink}" stroke-width="3"/><path d="M-29 -24L16 0L-29 24Z" fill="#deebff" stroke="${ink}" stroke-width="2.5" stroke-linejoin="round"/>` +
+        circle(23, 0, 7, 'white', ink, 2.5) +
+        txt(-14, 0, '1', 13)
+    } else if (type === 'DELAY') {
+      bodies += rect(-44, -23, 88, 46, 8, '#e6efff', ink) + txt(0, 0, 'Delay', 14)
+    } else if (!c) bodies += rect(-24, -18, 48, 36, 8, 'white', ink) + txt(0, 0, type)
+    else {
+      const size = Math.min(h * 0.28, w / (c.name.length + 2), 18 * scaleLabel * 2)
+      bodies += rect(-w / 2, -h / 2, w, h, 9, '#edf3ff', '#758dbc', 2 * scaleLabel)
+      // Draw a muted floor plan with the same internal geometry as the original board.
+      if (c.design) {
+        const internal = pinMap(c, c.design, lib)
+        bodies += `<g opacity=".25" transform="translate(${-f.x * pitch} ${-f.y * pitch})">`
+        for (const sub of c.design.nodes) {
+          const b = box(sub, lib)
+          bodies += rect(
+            b.left * pitch + 2,
+            b.top * pitch + 2,
+            (b.right - b.left) * pitch - 4,
+            (b.bottom - b.top) * pitch - 4,
+            5,
+            '#afc6fc',
+            '#718ac6',
+          )
+        }
+        if (c.design.traces.length < 800)
+          bodies += `<path d="${c.design.traces.map((t) => line(path(t, internal))).join(' ')}" stroke="#738fc0" stroke-width="3" fill="none"/>`
+        bodies += '</g>'
       }
+      bodies += txt(0, 0, c.name, size, '#5871a0', 700)
     }
     bodies += '</g>'
   }
-  for (const [to, from] of collapsed() ? [] : Object.entries(d.wires)) {
-    let a = pins[from],
-      b = pins[to]
-    if (!a || !b) continue
-    const path = route(a, b)
-    wires += `<g class="wire ${sel === '@' + to ? 'selected' : ''}" data-wire="${to}" fill="none"><path d="${path}" stroke="transparent" stroke-width="16"/><path d="${path}" stroke="${a.high ? blue : gray}" stroke-width="3.5"/></g>`
+  for (const [i, t] of d.traces.entries()) {
+    const route = line(path(t, pins)),
+      col = high(t.a) ? blue : '#8095b3'
+    wires += `<g class="wire ${sel === '@' + i ? 'selected' : ''}" data-wire="${i}" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="${route}" stroke="transparent" stroke-width="17"/><path d="${route}" stroke="#fcfdff" stroke-width="8"/><path d="${route}" stroke="${col}" stroke-width="4"/></g>`
+    for (const k of [t.a, t.b])
+      if (typeof k !== 'string' && net.degree.get(coord(k)) !== 2)
+        dots += circle(k.x * pitch, k.y * pitch, net.degree.get(coord(k)) > 2 ? 6 : 4, col)
+  }
+  for (const [k, p] of Object.entries(pins)) {
+    const x = p.x * pitch,
+      y = p.y * pitch
+    const connected = net.degree.has(k),
+      color = high(k) ? blue : connected ? gray : ink
+    if (custom.has(p.owner)) {
+      const side = p.source ? 1 : -1
+      ports +=
+        rect(x + (side > 0 ? 9 : -51), y - 10, 42, 20, 5, '#fcfdff') +
+        txt(x + side * 30, y, p.name, 12, ink)
+    }
+    ports += `<g class="pin ${k === link ? 'hot' : ''}" data-pin="${k}"><title>${k} · ${p.source ? 'source' : 'input'}</title>${circle(x, y, 6.5, connected ? color : 'white', color, 2.5)}${rect(x - 11, y - 11, 22, 22, 0, 'transparent')}</g>`
   }
   const w = canvas.clientWidth / 2 + cx * zoom,
     h = canvas.clientHeight / 2 + cy * zoom
   $('scene').setAttribute('transform', `translate(${w} ${h}) scale(${zoom})`)
+  if (
+    !db.level &&
+    tool === 'paint' &&
+    !drag &&
+    !link &&
+    d.traces.length === 1 &&
+    d.traces[0].a === 'A' &&
+    d.traces[0].b === 'Y' &&
+    pins.A.y === pins.Y.y &&
+    pins.B.y > pins.A.y &&
+    pins.B.x > pins.A.x &&
+    pins.B.x < pins.Y.x
+  ) {
+    const x = pins.B.x * pitch,
+      y = pins.A.y * pitch
+    dots +=
+      `<path d="M${x} ${pins.B.y * pitch - 14}V${y}" fill="none" stroke="#8bafff" stroke-width="2" stroke-dasharray="5 6"/>` +
+      circle(x, y, 12, '#2461ff18', blue, 1) +
+      circle(x, y, 5, 'white', blue)
+  }
   $('scene').innerHTML =
-    wires +
     bodies +
+    wires +
+    terminals +
+    '<g pointer-events="none">' +
+    dots +
+    '</g>' +
     ports +
-    '<path id="ghost" stroke="' +
-    blue +
-    '" fill="none" stroke-width="3" stroke-dasharray="6 4" pointer-events="none"/>'
-  $('stage').style.backgroundSize = 20 * zoom + 'px ' + 20 * zoom + 'px'
-  $('stage').style.backgroundPosition = w - 10 * zoom + 'px ' + (h - 10 * zoom) + 'px'
-  $('zoom').textContent = Math.round(zoom * 100) + '%'
+    '<g id="preview" pointer-events="none"></g>'
+  let step = pitch * zoom
+  while (step < 9) step *= 4
+  $('stage').style.backgroundSize = step + 'px ' + step + 'px'
+  $('stage').style.backgroundPosition = w - step / 2 + 'px ' + (h - step / 2) + 'px'
+  $('zoom').textContent = +(zoom * 100).toPrecision(3) + '%'
   $('time').innerHTML = icon('clock-3') + ' T = ' + time
   $('guide').innerHTML =
     icon('mouse-pointer-click') +
-    (collapsed()
-      ? 'Large circuit · Use the code button to edit'
+    (sel
+      ? 'Delete selection' + (selected() ? ' · R to rotate' : '')
       : link
-        ? 'Select the other pin · Esc to cancel'
-        : sel
-          ? 'Press Delete to remove selection'
-          : hand
-            ? 'Drag to pan the workbench'
-            : 'Click two pins to connect them')
-  const n = d.nodes.length,
-    m = Object.keys(d.wires).length
-  $('count').textContent =
-    n + ' component' + (n === 1 ? '' : 's') + ' · ' + m + ' wire' + (m === 1 ? '' : 's')
+        ? 'Choose an endpoint · Esc to cancel'
+        : {
+            paint:
+              width === 1
+                ? 'Drag to paint · End on a wire to join'
+                : 'Drag between first pins to paint ' + width + ' wires',
+            erase: 'Drag across wires to erase',
+            pan: 'Drag to pan',
+            select: 'Drag parts or select a wire',
+          }[tool])
+  $('count').textContent = ((f) =>
+    f.w + ' × ' + f.h + ' grid · ' + d.traces.length + ' wire' + (d.traces.length === 1 ? '' : 's'))(
+    footprint(s, d, lib),
+  )
   $('remove').disabled = !sel
+  $('rotate').disabled = !selected()
   $('undo').disabled = !undo.length
   $('redo').disabled = !redo.length
   $('screen').hidden = s.name !== 'TEXT'
-  $('screen').textContent = [0, 8, 16, 24].map((i) => String.fromCharCode((result >> i) & 255)).join('')
+  $('screen').textContent = [0, 8, 16, 24]
+    .map((i) => String.fromCharCode((result >> i) & 255 || 32))
+    .join('')
 }
-function connect(a, b) {
-  if (pins[a].source === pins[b].source) {
-    link = b
-    draw()
-    return
-  }
-  if (!pins[a].source) [a, b] = [b, a]
-  change(() => (d.wires[b] = a))
-}
-canvas.ondragover = (e) => e.preventDefault()
-canvas.ondrop = (e) => {
-  e.preventDefault()
-  const t = e.dataTransfer.getData('text/plain')
-  if (Object.hasOwn(primitives, t) || Object.hasOwn(lib, t) || ['0', '1'].includes(t)) add(t, point(e))
-}
-canvas.onpointerdown = (e) => {
-  if (e.button === 2) return
-  e.preventDefault()
-  canvas.setPointerCapture(e.pointerId)
-  const target = e.target.closest('[data-node],[data-pin],[data-wire],[data-bit]')?.dataset || {}
-  const p = point(e)
-  sel = null
-  drag = null
-  if (hand || e.button === 1) drag = { pan: p }
-  else if (target.bit !== undefined) {
-    bits ^= 1 << target.bit
-    truth()
-    link = null
-  } else if (target.pin && !collapsed()) {
-    if (link && link !== target.pin) return connect(link, target.pin)
-    link = target.pin
-    drag = { pin: link }
-  } else {
-    link = null
-    if (target.node) {
-      sel = target.node
-      drag = { node: d.nodes.find((n) => n.id === sel), p, before: structuredClone(d) }
-    } else if (target.wire) sel = '@' + target.wire
-    else drag = { pan: p }
-  }
-  draw()
-}
-canvas.onpointermove = (e) => {
-  const p = point(e)
-  if (drag?.pan) {
-    cx += p.x - drag.pan.x
-    cy += p.y - drag.pan.y
-    draw()
-  } else if (drag?.node) {
-    const n = drag.node,
-      v = drag.before.nodes.find((x) => x.id === n.id)
-    n.x = snap(v.x + p.x - drag.p.x)
-    n.y = snap(v.y + p.y - drag.p.y)
-    drag.moved = true
-    draw()
-  } else if (link) {
-    const a = pins[link]
-    $('ghost').setAttribute('d', a.source ? route(a, p) : route(p, a))
-  }
-}
-canvas.onpointerup = (e) => {
-  const last = drag
-  drag = null
-  if (last?.pin) {
-    const p = point(e),
-      b = Object.keys(pins).find((k) => Math.hypot(p.x - pins[k].x, p.y - pins[k].y) < 16)
-    if (b && last.pin !== b) connect(last.pin, b)
-  } else if (last?.moved) {
-    undo.push(last.before)
-    redo = []
-    save()
-    draw()
-  }
-}
-canvas.onpointercancel = () => {
-  drag = link = null
-  draw()
-}
+
 on('tick', (e) => {
   if (vm) {
     const n = e.shiftKey ? 1000 : 1
@@ -494,7 +579,7 @@ on('test', () => {
   try {
     const c = verify(s, d, lib)
     const id = 'c' + ++db.serial
-    lib[id] = { ...c, design: structuredClone(d) }
+    lib[id] = { ...c, shape: footprint(s, d, lib), design: structuredClone(d) }
     db.wins[s.name] = id
     save()
     sidebar()
@@ -534,7 +619,7 @@ on('library', () => {
           ids
             .map(
               (k) =>
-                `<button data-chip="${k}">${lib[k].name}<span class="spacer"></span>${lib[k].ins.length} inputs · ${lib[k].outs.length} outputs ${icon('plus')}</button>`,
+                `<button data-chip="${k}">${lib[k].name}<span class="spacer"></span>${lib[k].shape.w} × ${lib[k].shape.h} grid · ${lib[k].ins.length} in · ${lib[k].outs.length} out ${icon('plus')}</button>`,
             )
             .join('') +
           '</div>'
@@ -555,7 +640,7 @@ on('library', () => {
           [
             'LOW',
             'HIGH',
-            'NAND',
+            'NOT',
             'DELAY',
             ...levels.map((l) => l.name),
             ...Object.keys(db.extra),
@@ -569,7 +654,14 @@ on('library', () => {
             : null
         const key = 'c' + ++db.serial
         db.extra[name] = key
-        lib[key] = { name, ins: s.ins, outs: s.outs, design: structuredClone(d), table }
+        lib[key] = {
+          shape: footprint(s, d, lib),
+          name,
+          ins: s.ins,
+          outs: s.outs,
+          design: structuredClone(d),
+          table,
+        }
         save()
         sidebar()
         dialog.close()
@@ -588,130 +680,184 @@ on('help', () =>
   modal(
     'Workbench guide',
     `
-<p><strong>Wire a circuit.</strong> Click or drag between two pins. A source can feed many inputs. Reconnect an input to replace its wire. Blue means 1. Open inputs preview as 0 and must be wired before testing.</p>
-<p><strong>Explore.</strong> Toggle the input switches. The highlighted truth table row shows the target. Tick (Space) samples all delays at once. Shift-click Tick to run 1,000 cycles. Reset clears storage. Wire feedback through a delay.</p>
-<p><strong>Edit.</strong> Drag components to move them. Select a wire or chip and press Delete. Use Ctrl Z to undo, Esc to cancel wiring, and the wheel to zoom. Drag empty space to pan.</p>
-<p><strong>Build up.</strong> Run tests to save your chip. Reuse it from Components or My chips. A new solution replaces the palette version. Previous placements stay intact. The code button opens a bulk wiring editor.</p>`,
+<p><strong>Paint wires.</strong> Drag from a pin or grid point. Turn as you drag to route a wire, or click two endpoints. Finish on another wire to join. A junction dot means signals combine with OR. Cross without stopping to keep signals separate.</p>
+<p><strong>Wire a bus.</strong> Choose 2, 4 or 8 and drag between the first pins of two banks. The preview matches neighboring pins down a column or across a row. Press 1 for single wires.</p>
+<p><strong>Arrange.</strong> Drag any terminal or chip. Click a switch to toggle it. Press R to rotate a selected chip. Middle-drag to pan, scroll to zoom and use Fit to see the board. Right-drag erases wires. Ctrl Z undoes a stroke.</p>
+<p><strong>Build up.</strong> Run tests to save a solution or save a custom chip in My chips. Each chip keeps its board dimensions and pin layout. Blue means 1. NOT flips a signal. Delay stores a bit on each tick. Space advances one tick and Shift-click Tick runs 1,000.</p>`,
   ),
 )
-on('code', () => {
-  const types = { NAND: 'NAND', DELAY: 'DELAY', LOW: '0', HIGH: '1', ...available() }
-  const lines = d.nodes
-    .map((n) => {
-      const c = chip(n.type),
-        t = c?.name
-          ? available()[c.name] === n.type
-            ? c.name
-            : n.type
-          : n.type === '0'
-            ? 'LOW'
-            : n.type === '1'
-              ? 'HIGH'
-              : n.type
-      return (
-        n.id +
-        ' = ' +
-        t +
-        '(' +
-        (c?.ins || []).map((k) => d.wires[n.id + '.' + k] || '_').join(', ') +
-        ')'
+function endpoint(p) {
+  return Object.keys(pins).find((k) => same(pins[k], p)) || p
+}
+function under(p) {
+  for (let i = d.traces.length - 1; i >= 0; i--) if (hit(path(d.traces[i], pins), p)) return i
+  return -1
+}
+function preview(p) {
+  const el = $('preview')
+  if (!el || tool !== 'paint' || (drag && !drag.wire)) return
+  const start = drag?.wire || link
+  const target = endpoint(p)
+  const strokes = start ? bundle(start, target, pins, width, drag?.turns || []) : []
+  el.innerHTML =
+    strokes
+      .map(
+        (t) =>
+          `<path d="${line(path(t, pins))}" stroke="${blue}" stroke-width="4" stroke-linejoin="round" opacity=".75" stroke-dasharray="7 5" fill="none"/>` +
+          circle(at(t.b, pins).x * pitch, at(t.b, pins).y * pitch, 5, 'white', blue),
       )
-    })
-    .concat(s.outs.map((k) => k + ' = ' + (d.wires[k] || '_')))
-  modal(
-    'Edit wiring',
-    `<p>Inputs ${s.ins.join(', ')} · Outputs ${s.outs.join(', ')}<br>Use one assignment per line. Example <code>g1 = NAND(${s.ins[0]}, ${s.ins[0]})</code> then <code>${s.outs[0]} = g1.Y</code>. Use _ for open pins. Forward references work.</p>
- <details><summary>Pin reference ${icon('chevron-down')}</summary><p>${Object.entries(types)
-   .map(
-     ([name, t]) =>
-       name + '(' + (chip(t)?.ins || []).join(', ') + ') → ' + (chip(t)?.outs || ['Y']).join(', '),
-   )
-   .join('<br>')}</p></details>
- <textarea spellcheck="false"></textarea><div id="error"></div><button class="primary" id="apply">Apply wiring</button>`,
-  )
-  const area = dialog.querySelector('textarea')
-  area.value = lines.join('\n')
-  on('apply', () => {
-    try {
-      const nodes = [],
-        wires = {},
-        sources = new Set(s.ins),
-        names = new Set([...s.ins, ...s.outs])
-      const wire = (a, b) => {
-        if (b !== '_') wires[a] = b
-      }
-      const defined = new Set(),
-        oldNodes = new Map(d.nodes.map((n) => [n.id, n]))
-      for (const raw of area.value.split('\n')) {
-        const l = raw.replace(/\s/g, '')
-        if (!l) continue
-        const m = l.match(/^([a-zA-Z]\w*)=(\w+(?:\.\w+)?)(?:\(([^()]*)\))?$/)
-        if (!m) throw Error('Invalid line ' + raw)
-        const [, id, kind, args] = m
-        if (defined.has(id)) throw Error('Duplicate ' + id)
-        defined.add(id)
-        if (args === undefined) {
-          if (!s.outs.includes(id)) throw Error('Unknown output ' + id)
-          wire(id, kind)
-          continue
-        }
-        if (names.has(id)) throw Error('Reserved name ' + id)
-        const type = Object.hasOwn(types, kind) ? types[kind] : Object.hasOwn(lib, kind) ? kind : null
-        if (!type) throw Error('Unknown component ' + kind)
-        const c = chip(type) || { ins: [], outs: ['Y'] },
-          a = args ? args.split(',') : []
-        if (a.length !== c.ins.length) throw Error(kind + ' needs ' + c.ins.length + ' inputs')
-        c.ins.forEach((k, i) => wire(id + '.' + k, a[i]))
-        c.outs.forEach((k) => sources.add(id + '.' + k))
-        const old = oldNodes.get(id)
-        nodes.push({
-          id,
-          type,
-          x: old?.x ?? (nodes.length % 2) * 190 - 95,
-          y: old?.y ?? Math.ceil(nodes.length / 2) * (nodes.length % 2 ? 1 : -1) * 160,
-        })
-      }
-      for (const v of Object.values(wires)) if (!sources.has(v)) throw Error('Unknown source ' + v)
-      const count = nodes.length
-      if (count <= 700 && count > 1 && !d.nodes.length) {
-        const cols = count > 6 ? 4 : 2,
-          rows = Math.ceil(count / cols)
-        const height =
-          Math.max(
-            ...nodes.map((n) => Math.max(chip(n.type)?.ins.length || 0, chip(n.type)?.outs.length || 0)),
-          ) *
-            28 +
-          100
-        nodes.forEach((n, i) => {
-          n.x = ((i % cols) - (cols - 1) / 2) * 190
-          n.y = (Math.floor(i / cols) - (rows - 1) / 2) * height
-        })
-      }
-      change(() => (d = { nodes, wires }))
-      dialog.close()
-      fit()
-    } catch (e) {
-      $('error').textContent = e.message
+      .join('') + circle(p.x * pitch, p.y * pitch, under(p) >= 0 ? 7 : 4, '#b8ceff', blue)
+}
+function erase(p) {
+  const i = under(p)
+  if (i < 0) return
+  d.traces.splice(i, 1)
+  drag.changed = true
+  net = network(d, pins)
+  draw()
+}
+canvas.ondragover = (e) => e.preventDefault()
+canvas.ondrop = (e) => {
+  e.preventDefault()
+  add(e.dataTransfer.getData('text/plain'), grid(e))
+}
+canvas.oncontextmenu = (e) => e.preventDefault()
+canvas.onpointerdown = (e) => {
+  if (drag) return
+  e.preventDefault()
+  canvas.setPointerCapture(e.pointerId)
+  const target = e.target.closest('[data-node],[data-terminal],[data-pin],[data-wire]')?.dataset || {}
+  const p = grid(e)
+  sel = null
+  if (tool === 'pan' || e.button === 1) {
+    drag = { pan: mouse(e) }
+    link = null
+  } else if (e.button === 2 || tool === 'erase') {
+    drag = { erase: true, before: structuredClone(d), last: p }
+    link = null
+    erase(p)
+  } else if (link || target.pin) {
+    const a = link || target.pin
+    drag = { wire: a, p: at(a, pins), last: at(a, pins), turns: [], click: !!link }
+    link = null
+  } else if (target.terminal || target.node) {
+    const obj = target.terminal ? d.ports[target.terminal] : d.nodes.find((n) => n.id === target.node)
+    sel = target.node || null
+    drag = {
+      obj,
+      p,
+      before: structuredClone(d),
+      origin: { ...obj },
+      bit: e.target.closest('[data-bit]')?.dataset.bit,
     }
-  })
-})
-window.onkeydown = (e) => {
-  if (dialog.open) return
-  if (e.key === 'Escape') {
-    link = sel = drag = null
+  } else if (tool === 'select') {
+    if (target.wire !== undefined) sel = '@' + target.wire
+    else drag = { pan: mouse(e) }
+  } else {
+    const a = endpoint(p)
+    drag = { wire: a, p, last: p, turns: [] }
+  }
+  draw()
+}
+canvas.onpointermove = (e) => {
+  const p = grid(e)
+  if (drag?.pan) {
+    const now = mouse(e)
+    cx += now.x - drag.pan.x
+    cy += now.y - drag.pan.y
+    draw()
+  } else if (drag?.obj) {
+    drag.obj.x = drag.origin.x + p.x - drag.p.x
+    drag.obj.y = drag.origin.y + p.y - drag.p.y
+    drag.changed = !same(drag.obj, drag.origin)
+    draw()
+  } else if (drag?.erase) {
+    const { last } = drag,
+      steps = Math.max(Math.abs(p.x - last.x), Math.abs(p.y - last.y))
+    for (let i = 1; i <= steps; i++)
+      erase(snap(point(last.x + ((p.x - last.x) * i) / steps, last.y + ((p.y - last.y) * i) / steps)))
+    drag.last = p
+  } else {
+    if (drag?.wire && !same(drag.last, p) && !drag.click && width === 1) {
+      // Ignore one-cell hand jitter. Lock a bend once the new leg is two cells long.
+      const from = drag.turns.at(-1) || drag.p
+      const dx = Math.abs(p.x - from.x),
+        dy = Math.abs(p.y - from.y)
+      if (!drag.axis) drag.axis = dx >= dy ? 'x' : 'y'
+      if (dx >= 2 && dy >= 2) {
+        drag.turns.push(drag.axis === 'x' ? point(drag.last.x, from.y) : point(from.x, drag.last.y))
+        drag.axis = drag.axis === 'x' ? 'y' : 'x'
+      }
+      drag.last = p
+    }
+    preview(p)
+  }
+}
+canvas.onpointerup = (e) => {
+  const a = drag
+  drag = null
+  if (!a) return
+  if (a.wire) {
+    const p = grid(e)
+    if (same(p, a.p)) {
+      if (!a.click) link = a.wire
+      draw()
+      return
+    }
+    const strokes = bundle(a.wire, endpoint(p), pins, width, a.turns)
+    change(() => paint(d, pins, strokes))
+  } else if (a.changed) {
+    if (a.obj && overlaps(pins)) {
+      d = a.before
+      update()
+      notice('Pins need separate grid points.')
+      return
+    }
+    undo.push(a.before)
+    if (undo.length > 80) undo.shift()
+    redo = []
+    if (a.erase) update()
+    else {
+      save()
+      draw()
+    }
+  } else if (a.bit !== undefined) {
+    bits ^= 1 << a.bit
+    truth()
     draw()
   }
+}
+function cancel() {
+  if (drag?.before) {
+    d = drag.before
+    pins = pinMap(s, d, lib)
+    net = network(d, pins)
+  }
+  sel = link = drag = null
+  draw()
+}
+canvas.onpointercancel = cancel
+canvas.onpointerleave = () => {
+  if (!drag) $('preview').innerHTML = ''
+}
+window.onkeydown = (e) => {
+  if (dialog.open) return
+  if (e.key === 'Escape') cancel()
+  if (drag) return
   if (['Delete', 'Backspace'].includes(e.key)) $('remove').click()
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
     e.preventDefault()
     $(e.shiftKey ? 'redo' : 'undo').click()
   }
+  if (e.metaKey || e.ctrlKey || e.altKey) return
   if (e.code === 'Space') {
     e.preventDefault()
     $('tick').click()
   }
-  if (e.key === 'h') $('pan').click()
-  if (e.key === 'v') $('select').click()
+  const button = { h: 'pan', v: 'select', w: 'paint', e: 'erase', r: 'rotate' }[e.key]
+  if (button) $(button).click()
+  if (['1', '2', '4', '8'].includes(e.key))
+    document.querySelector('[data-width="' + e.key + '"]').click()
 }
 load(db.level)
 new ResizeObserver(fit).observe(canvas)

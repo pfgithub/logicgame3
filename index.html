@@ -33,13 +33,21 @@
       </aside>
       <section class="board">
         <div class="toolbar">
-          <button id="select" title="Select (V)" class="active" data-icon="mouse-pointer-2"></button>
+          <button id="paint" class="active" title="Paint wires (W)" data-icon="pen-line"></button>
+          <div id="widths" aria-label="Parallel wires">
+            <button class="active" data-width="1" title="One wire (1)">1</button
+            ><button data-width="2" title="Two wires (2)">2</button
+            ><button data-width="4" title="Four wires (4)">4</button
+            ><button data-width="8" title="Eight wires (8)">8</button>
+          </div>
+          <button id="erase" title="Erase strokes (E)" data-icon="eraser"></button><b></b>
+          <button id="select" title="Select (V)" data-icon="mouse-pointer-2"></button>
           <button id="pan" title="Pan (H)" data-icon="hand"></button><b></b>
           <button id="undo" title="Undo (Ctrl Z)" data-icon="undo-2"></button>
           <button id="redo" title="Redo (Ctrl Shift Z)" data-icon="redo-2"></button>
           <button id="remove" title="Delete selected (Delete)" data-icon="trash-2"></button>
           <div class="spacer"></div>
-          <button id="code" title="Edit wiring as text" data-icon="code-xml"></button><b></b>
+          <button id="rotate" title="Rotate chip (R)" data-icon="rotate-cw"></button><b></b>
           <button id="test" class="primary" data-icon="play">Run tests</button>
         </div>
         <div id="stage">

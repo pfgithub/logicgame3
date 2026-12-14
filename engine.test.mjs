@@ -31,17 +31,17 @@ test('solve the complete course by composing prior solutions', () => {
     const next = (p) => gate('ADD4', ...bus(p), high(), low(), low(), low()).slice(0, 4)
     let out = []
     switch (s.name) {
-      case 'NOT':
-        out = gate('NAND', 'A', 'A')
+      case 'NOR':
+        out = [not(['A', 'B'])]
         break
       case 'AND':
-        out = [not(g('NAND', 'A', 'B'))]
+        out = [not([not('A'), not('B')])]
         break
       case 'OR':
-        out = gate('NAND', not('A'), not('B'))
+        out = [['A', 'B']]
         break
       case 'XOR':
-        out = [and(g('OR', 'A', 'B'), g('NAND', 'A', 'B'))]
+        out = [and(g('OR', 'A', 'B'), not(and('A', 'B')))]
         break
       case 'MUX':
         out = gate('OR', and('A', not('Sel')), and('B', 'Sel'))
@@ -111,17 +111,14 @@ test('solve the complete course by composing prior solutions', () => {
     for (const k of Object.keys(wires)) if (s.outs.includes(wires[k])) wires[k] = wires[wires[k]]
     library[s.name] = verify(s, { nodes, wires }, library)
   }
-  assert.deepEqual(library.NOT.table, [1, 0])
+  assert.deepEqual(library.NOR.table, [1, 0, 0, 0])
   assert.equal(compile(levels[13], library.CPU.design, library).state, 8)
 })
 test('invalid designs reject missing wires, loops and hidden state', () => {
   const s = levels[0],
-    nodes = [{ id: 'x', type: 'NAND' }]
+    nodes = [{ id: 'x', type: 'NOT' }]
   assert.throws(() => verify(s, { nodes, wires: {} }, {}), /Connect/)
-  assert.throws(
-    () => verify(s, { nodes, wires: { 'x.A': 'x.Y', 'x.B': 'A', Y: 'x.Y' } }, {}),
-    /Feedback/,
-  )
+  assert.throws(() => verify(s, { nodes, wires: { 'x.A': 'x.Y', Y: 'x.Y' } }, {}), /Feedback/)
   assert.throws(
     () => verify(s, { nodes: [{ id: 'x', type: 'DELAY' }], wires: { 'x.D': 'A', Y: 'x.Q' } }, {}),
     /storage/,
@@ -138,14 +135,14 @@ test('clock samples every delay before committing any updates', () => {
   )
   assert.deepEqual([vm.run(1, true), vm.run(0, true), vm.run(0, true), vm.run(0)], [0, 0, 1, 0])
 })
-test('100,000 NAND gates in reverse dependency order', () => {
+test('100,000 NOT gates in reverse dependency order', () => {
   const nodes = [],
     wires = {}
   let v = 'A'
   for (let i = 0; i < 100000; i++) {
     const id = 'g' + i
-    nodes.push({ id, type: 'NAND' })
-    wires[id + '.A'] = wires[id + '.B'] = v
+    nodes.push({ id, type: 'NOT' })
+    wires[id + '.A'] = v
     v = id + '.Y'
   }
   wires.Y = v
@@ -163,10 +160,10 @@ test('100,000 NAND gates in reverse dependency order', () => {
   )
 })
 
-test('mixed large networks preserve ordering across generated blocks and NAND runs', () => {
+test('mixed large networks preserve ordering across generated blocks and NOT runs', () => {
   const inv = verify(
-    levels[0],
-    { nodes: [{ id: 'g', type: 'NAND' }], wires: { 'g.A': 'A', 'g.B': 'A', Y: 'g.Y' } },
+    { ins: ['A'], outs: ['Y'], fn: (x) => 1 - x },
+    { nodes: [{ id: 'g', type: 'NOT' }], wires: { 'g.A': 'A', Y: 'g.Y' } },
     {},
   )
   const nodes = [],
@@ -174,10 +171,10 @@ test('mixed large networks preserve ordering across generated blocks and NAND ru
   let signal = 'A'
   for (let i = 0; i < 5001; i++) {
     const id = 'u' + i,
-      type = i % 100 === 0 ? 'inv' : 'NAND'
+      type = i % 100 === 0 ? 'inv' : 'NOT'
     nodes.push({ id, type })
     wires[id + '.A'] = signal
-    if (type === 'NAND') wires[id + '.B'] = signal
+
     signal = id + '.Y'
   }
   wires.Y = signal

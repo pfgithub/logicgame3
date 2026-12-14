@@ -1,6 +1,6 @@
 // Ports are named instance.pin. Each compiled instance owns its state slots.
 export const primitives = {
-  NAND: { ins: ['A', 'B'], outs: ['Y'] },
+  NOT: { ins: ['A'], outs: ['Y'] },
   DELAY: { ins: ['D'], outs: ['Q'], state: true },
 }
 export function compile(spec, design, library, strict = true) {
@@ -17,13 +17,29 @@ export function compile(spec, design, library, strict = true) {
   const stack = [['', spec, design]]
   while (stack.length) {
     const [path, s, d] = stack.pop()
+    // Create one reduction per driven net, shared by all its sinks.
+    const nets = new Map()
+    const qualify = (v) => (v === '0' || v === '1' ? v : path + v)
     const src = (k) => {
       const v = d.wires[k]
       if (!v) {
         missing.push(path + k)
         return '0'
       }
-      return v === '0' || v === '1' ? v : path + v
+      if (!Array.isArray(v)) return qualify(v)
+      if (v.length === 1) return qualify(v[0])
+      const key = v.join(',')
+      if (!nets.has(key)) {
+        let source = qualify(v[0])
+        for (let i = 1; i < v.length; i++) {
+          const name = '#' + size
+          ids.set(name, size)
+          ops.push({ a: [source, qualify(v[i])], o: [size++] })
+          source = name
+        }
+        nets.set(key, source)
+      }
+      return nets.get(key)
     }
     for (const out of s.outs) aliases.set(path + out, src(out))
     for (const n of d.nodes) {
@@ -80,7 +96,7 @@ export function compile(spec, design, library, strict = true) {
   const v = new Uint8Array(size),
     blocks = [],
     tables = []
-  // A compact instruction stream keeps long runs of NANDs in the CPU cache.
+  // A compact instruction stream keeps long runs of primitive gates in the CPU cache.
   const stream = new Uint32Array(ops.length * 3)
   let end = 0,
     lines = []
@@ -93,14 +109,16 @@ export function compile(spec, design, library, strict = true) {
   for (let j = 0; j < ready.length; j++) {
     const { a, o, table } = ops[ready[j]],
       ref = (i) => 'v[' + i + ']'
-    if (large && !table) {
+    const invert =
+      a.length === 1 &&
+      (!table || (o.length === 1 && table.length === 2 && table[0] === 1 && table[1] === 0))
+    if (large && (!table || invert)) {
       flush()
       stream[end++] = o[0]
       stream[end++] = a[0]
-      stream[end++] = a[1]
-    } else if (!table) lines.push(ref(o[0]) + '=1^(' + ref(a[0]) + '&' + ref(a[1]) + ');')
-    else if (o.length === 1 && a.length === 1 && table.join() === '1,0')
-      lines.push(ref(o[0]) + '=1^' + ref(a[0]) + ';')
+      stream[end++] = invert ? 0xffffffff : a[1]
+    } else if (!table && !invert) lines.push(ref(o[0]) + '=' + ref(a[0]) + '|' + ref(a[1]) + ';')
+    else if (invert) lines.push(ref(o[0]) + '=1^' + ref(a[0]) + ';')
     else {
       const idx = a.map((x, i) => '(' + ref(x) + '<<' + i + ')').join('|') || '0'
       const t = tables.push(table) - 1
@@ -118,7 +136,11 @@ export function compile(spec, design, library, strict = true) {
     let j = 0
     for (let i = 0; i <= blocks.length; i++) {
       const stop = i === blocks.length ? end : blocks[i].at
-      for (; j < stop; j += 3) v[stream[j]] = 1 ^ (v[stream[j + 1]] & v[stream[j + 2]])
+      for (; j < stop; j += 3) {
+        const b = stream[j + 2],
+          a = v[stream[j + 1]]
+        v[stream[j]] = b === 0xffffffff ? 1 ^ a : a | v[b]
+      }
       if (i < blocks.length) blocks[i].code(v, tables)
     }
     // Observe every output at the same instant, before the active edge.

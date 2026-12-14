@@ -1,18 +1,18 @@
-# Relay — build a computer from NAND
+# Relay — build a computer on a grid
 
-A browser puzzle game at http://127.0.0.1:8765. Start with one input, a NAND gate and an output. Connect both gate inputs to the same signal to discover inversion. Test both input states, then keep the working circuit as a chip.
+The game listens on `0.0.0.0:8765`. Start with two switches and a light. Join the second switch to the existing wire so either switch can turn on the light. Save that circuit as an OR chip, then learn to invert signals with NOT.
 
 ## Workbench
 
-- Pick a challenge from the course. Each supplies fixed input and output terminals, a specification, examples and a hint. Challenges stay accessible out of order.
-- Place chips on a dotted canvas, drag to arrange, wire outputs to inputs, branch signals and delete mistakes. Toggle inputs to inspect live values. Advance the clock to sample all storage simultaneously.
-- NAND and a one-tick delay are the only primitive chips. Power rails, switches, output probes, clock and screen belong to the test bench.
-- Run the verifier. A failure points to a concrete counterexample. Passing saves a reusable chip with the level's pin names. Designs and progress live in browser storage. Preserve previous revisions inside dependent chips.
-- Provide a textual wiring editor alongside the canvas so repeated structures can be assembled in bulk.
+- Pick any challenge. Move its switches and output probes anywhere on the grid.
+- Paint wires directly on the board. Drag to turn corners and end on a wire to join it. Signals at a junction combine with OR. Crossings stay independent. Parallel brushes connect two, four or eight pins in one gesture.
+- NOT and a one-tick delay are the only primitive chips. Power rails, switches, output probes, clock and screen belong to the test bench.
+- Save an intermediate chip from My chips or pass the verifier to add a solution to the palette. Each placement preserves the full grid footprint, relative pin positions and original revision of the design.
+- Build larger circuits visually by placing and rotating saved chips. The board shows their internal layouts in faint lines. Zoom to inspect the pins or fit the whole design.
 
 ## Course
 
-1. Logic — inverter, AND, OR, XOR and selection.
+1. Logic — wire joins, inversion, AND, XOR and selection.
 2. Arithmetic — half and full adders, ripple addition and an ALU.
 3. State — a loadable bit, register, counter and addressable RAM.
 4. Computer — a small accumulator processor with a clocked instruction interface.
@@ -20,4 +20,4 @@ A browser puzzle game at http://127.0.0.1:8765. Start with one input, a NAND gat
 
 ## Execution
 
-Compile hierarchical designs to topologically ordered operations. Reject combinational feedback and multiple drivers. Delays break cycles. Evaluate small pure chips exhaustively and replace proven functions with native operations or truth tables. Keep large designs compact with typed storage and generated straight-line JavaScript where practical. Test the executor independently with deep circuits, clocked feedback, reuse and equivalence checks. Distinguish exhaustive proofs from sampled functional tests.
+Compile hierarchical designs to topologically ordered operations. Reduce each network's drivers with OR and reject combinational feedback. Delays break cycles. Evaluate small pure chips exhaustively and replace proven functions with native operations or truth tables. Keep large designs compact with typed storage and generated straight-line JavaScript where practical. Test the executor independently with deep circuits, clocked feedback, reuse and equivalence checks. Distinguish exhaustive proofs from sampled functional tests.

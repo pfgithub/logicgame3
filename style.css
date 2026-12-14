@@ -485,14 +485,7 @@ article p:last-child {
 .cards .icon {
   color: #13a16d;
 }
-textarea {
-  width: 100%;
-  height: 34vh;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  font: 14px/1.6 monospace;
-}
+
 #error {
   color: #b43316;
   margin: 10px 0;
@@ -590,4 +583,79 @@ textarea {
   border-radius: 6px;
   font: 14px Inter;
   width: 100%;
+}
+
+#widths {
+  display: flex;
+  align-items: center;
+  background: #f5f7fb;
+  border: 1px solid var(--line);
+  padding: 2px;
+  border-radius: 8px;
+}
+#widths button {
+  min-width: 29px;
+  height: 26px;
+  font-size: 13px;
+  border-radius: 5px;
+}
+#widths .active {
+  color: white;
+  background: var(--blue);
+}
+#canvas[data-tool='paint'],
+#canvas[data-tool='paint'] .wire,
+#canvas[data-tool='paint'] .pin {
+  cursor: crosshair;
+}
+#canvas[data-tool='pan'],
+#canvas[data-tool='pan'] * {
+  cursor: grab;
+}
+#canvas[data-tool='erase'],
+#canvas[data-tool='erase'] * {
+  cursor: cell;
+}
+#canvas[data-tool='paint'] .wire:hover path:last-child {
+  stroke: var(--blue);
+  stroke-width: 5;
+}
+#canvas[data-tool='erase'] .wire:hover path:last-child {
+  stroke: #e1483b;
+}
+#canvas .wire.selected path:last-child {
+  stroke: #ed902d;
+}
+#canvas .pin:hover circle {
+  fill: #9cbdff;
+}
+.chipsize {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+@media (max-width: 1100px) {
+  .toolbar {
+    flex-wrap: wrap;
+    padding: 8px;
+    gap: 2px;
+  }
+  .toolbar b {
+    margin: 0 2px;
+  }
+  .toolbar button {
+    min-width: 28px;
+    padding: 0 5px;
+  }
+}
+@media (max-width: 700px) {
+  .toolbar b {
+    display: none;
+  }
+  #widths button {
+    min-width: 23px;
+  }
+  .board {
+    height: 70dvh;
+  }
 }

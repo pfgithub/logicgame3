@@ -1,30 +1,38 @@
 # Relay
 
-Run `npm start` with Python 3 and npm available, then open [the workbench](http://127.0.0.1:8765/). No dependency install or build is required. Run `npm test` with Node 22 or later to exercise the course and benchmark the executor. The original design is in [GAME.md](GAME.md).
+Run `npm start` with Python 3 and npm available, then open [the workbench](http://127.0.0.1:8765/). The server listens on all interfaces at `0.0.0.0:8765`. No dependency install or build is required. Run `npm test` with Node 22 or later to exercise the course and benchmark the executor. The game outline is in [GAME.md](GAME.md).
 
 ## Playing
 
-Connect two pins by clicking them or dragging between them. Wire a source to as many destinations as needed. Reconnecting an input replaces its previous wire. Click a wire or chip and press Delete to remove it. Drag empty space to pan and scroll to zoom.
+Drag from B to the wire between A and Y. The junction combines both signals with OR. A wire crossing remains independent unless you finish a stroke on it. Click two endpoints for a quick connection or drag a path with turns. Blue wires carry 1.
+
+Drag input switches, outputs and chips by their bodies. Positions snap to the grid. Saved chips occupy the full width and height of their original layouts, including wire bends and nested chips. Each pin keeps its position relative to the other pins.
+
+| Control | Action |
+| --- | --- |
+| W | Paint wires |
+| 1, 2, 4, 8 | Set the number of parallel wires |
+| E or right-drag | Erase wires |
+| V | Select a part or wire |
+| R | Rotate the selected chip |
+| Delete | Remove selection |
+| Ctrl Z / Ctrl Shift Z | Undo / redo |
+| Esc | Cancel the current gesture |
+| H or middle-drag | Pan |
+| Scroll | Zoom around the pointer |
+| Space | Advance one tick |
 
 Toggle the switches to try inputs. Tick advances every delay simultaneously. Shift-click Tick to advance 1,000 cycles with the same inputs. Reset clears all stored bits. Editing the wiring also resets simulation time.
 
 Run tests to save a solution to your palette. My chips can also save an intermediate design using the current level's pin interface. Each placement keeps the version used when it was placed. Progress is stored in IndexedDB for the current browser and origin.
 
-## Large designs
+## Wiring multiple bits
 
-The code button opens a text editor with a pin reference. Use one assignment per line. For example, in the first level, this circuit toggles on every tick. It illustrates feedback and does not satisfy the inverter challenge.
-
-```
-state = DELAY(flip.Y)
-flip = NAND(state.Q, state.Q)
-Y = state.Q
-```
-
-Forward references are allowed. `_` means an open input. `HIGH()` and `LOW()` provide constant Y outputs. An old placement can appear as a revision ID such as `c1`. Above 700 top-level instances the editor shows a collapsed circuit. Switches, probes, simulation and text editing still work. Hierarchical designs can contain many more gates inside a single placed chip.
+Choose 8 and start on the first pin of a column. Drag to the first pin of a second column. Check the preview and release to connect the eight pairs. The brush also recognizes rows. A single undo reverses the whole stroke. Switch back to 1 for branches and individual connections.
 
 ## Execution and checking
 
-The compiler resolves port aliases and schedules operations in dependency order. Delays read from a snapshot before committing writes. The executor uses typed arrays, generated JavaScript blocks and a compact NAND instruction stream for large networks. Only internal numeric slot indices go into generated code.
+The compiler resolves port aliases and schedules operations in dependency order. Delays read from a snapshot before committing writes. The executor uses typed arrays, generated JavaScript blocks and a compact NOT and OR instruction stream for large networks. Only internal numeric slot indices go into generated code.
 
 Combinational levels check every input, and pure designs with up to ten inputs compile into exact lookup tables or a native inverter operation. Clocked levels compare pre-edge outputs to a reference model over 1,024 deterministic ticks. This is a sampled check. Clocked chips always run the player's implementation.
 
