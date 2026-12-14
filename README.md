@@ -4,17 +4,22 @@ Run `npm start` with Python 3 and npm available, then open [the workbench](http:
 
 ## Playing
 
-Drag from B to the wire between A and Y. The junction combines both signals with OR. A wire crossing remains independent unless you finish a stroke on it. Click two endpoints for a quick connection or drag a path with turns. Blue wires carry 1.
+Drag from B to the wire between A and Y. A dot marks the junction, which combines signals with OR. Blue means 1.
 
-Drag input switches, outputs and chips by their bodies. Positions snap to the grid. Saved chips occupy the full width and height of their original layouts, including wire bends and nested chips. Each pin keeps its position relative to the other pins.
+**Crossing wires** is a single stroke. Drag straight through an existing wire to make an insulated bridge. Stop on a wire to join it. Click a bridge or a four-way junction to switch between them. Hover over a bridge to inspect both signals. Erasing along one lane leaves the other connected.
+
+Choose a component in the Build dock, then click a tile to place it. NOT and Delay take input on the left and drive the right edge. Select moves terminals and parts. Outside connections detach when moving a selection. Saved chips keep their physical cells, including nested chips. You can build in the empty spaces. Connect to violet terminals on an unused edge.
 
 | Control | Action |
 | --- | --- |
 | W | Paint wires |
 | 1, 2, 4, 8 | Set the number of parallel wires |
 | E or right-drag | Erase wires |
-| V | Select a part or wire |
-| R | Rotate the selected chip |
+| V | Select a tile or chip, or drag a rectangle from empty space |
+| R / F | Rotate or mirror the selection or preview |
+| I | Pick a component from the board |
+| Shift | Constrain a wire to one axis or repeat a placement |
+| Ctrl C / Ctrl V / Ctrl D | Copy, paste or duplicate parts and wires |
 | Delete | Remove selection |
 | Ctrl Z / Ctrl Shift Z | Undo / redo |
 | Esc | Cancel the current gesture |
@@ -28,13 +33,17 @@ Run tests to save a solution to your palette. My chips can also save an intermed
 
 ## Wiring multiple bits
 
-Choose 8 and start on the first pin of a column. Drag to the first pin of a second column. Check the preview and release to connect the eight pairs. The brush also recognizes rows. A single undo reverses the whole stroke. Switch back to 1 for branches and individual connections.
+Choose 8 and start on the first pin of a column. Drag to the first pin of a second column. Check the preview and release to connect the eight pairs. The brush also recognizes rows. Extra lanes start below a horizontal stroke or to the right of a vertical stroke. Leave room for the whole bus to turn. The toolbar includes a 16-lane brush. A single undo reverses the whole stroke. Switch back to 1 for branches and individual connections.
+
+## Browser saves
+
+The tile editor uses its own record in the same IndexedDB database. On first use it attempts to route previous grid designs onto tiles and checks the resulting connections. Designs that cannot be routed, or contain more than 500 top-level parts, stay in the original record. The original save is preserved.
 
 ## Execution and checking
 
 The compiler resolves port aliases and schedules operations in dependency order. Delays read from a snapshot before committing writes. The executor uses typed arrays, generated JavaScript blocks and a compact NOT and OR instruction stream for large networks. Only internal numeric slot indices go into generated code.
 
-Combinational levels check every input, and pure designs with up to ten inputs compile into exact lookup tables or a native inverter operation. Clocked levels compare pre-edge outputs to a reference model over 1,024 deterministic ticks. This is a sampled check. Clocked chips always run the player's implementation.
+Combinational levels check every input, and pure designs with up to ten inputs compile into exact lookup tables or a native inverter operation. Clocked levels compare pre-edge outputs to a reference model over 1,024 deterministic ticks. This is a sampled check. Clocked chips always run the player's implementation. Inspecting a folded chip evaluates the player's original circuit on demand. Circuit stats include nested tiles and the longest dependency chain in the compiled design.
 
 The CPU has a 4-bit accumulator and a 4-bit program counter. An external instruction source supplies two opcode bits and a 4-bit operand on each tick. The memory challenge implements four 4-bit words. The display challenge drives four ASCII cells from a two-bit character set.
 

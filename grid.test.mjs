@@ -1,79 +1,183 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { point, trace, initial, pinMap, network, paint, bundle, footprint, box } from './grid.mjs'
+import {
+  point as p,
+  empty,
+  initial,
+  layout,
+  paint,
+  erase,
+  lanes,
+  patch,
+  place,
+  key,
+  footprint,
+} from './grid.mjs'
+import { compile, verify } from './engine.mjs'
 import { levels } from './levels.mjs'
-import { verify, compile } from './engine.mjs'
-
-test('a wire ending mid-span drives all branches with the OR of every source', () => {
+import { value } from './render.mjs'
+function wire(s, d, ...turns) {
+  const e = paint(d, layout(s, d, {}), lanes(turns, 1))
+  e.wires = layout(s, e, {}).wires
+  return e
+}
+test('ending a stroke creates a three-way OR, erasing removes it', () => {
   const s = levels[0],
-    d = initial(s, true),
-    pins = pinMap(s, d, {})
-  paint(d, pins, [trace('B', point(0, -3))])
-  assert.equal(network(d, pins).degree.get('0,-3'), 3)
+    d = wire(s, initial(s, true), p(0, 2), p(0, -2))
+  assert.equal(d.tiles['0,-2'], 7)
   assert.deepEqual(verify(s, d, {}).table, [0, 1, 1, 1])
-  d.ports.B = point(12, 10)
-  network(d, pinMap(s, d, {}))
-  assert.deepEqual(verify(s, d, {}).table, [0, 1, 1, 1])
-  d.traces.pop()
-  network(d, pins)
-  assert.equal(d.wires.Y, 'A')
+  erase(d, ['0,-1'])
+  assert.equal(layout(s, d, {}).wires.Y, 'A')
 })
-test('crossings stay separate and a joined net can feed a NOT', () => {
+test('a perpendicular drag creates independent bridge channels in both orders', () => {
   const s = { ins: ['A', 'B'], outs: ['X', 'Y'] }
-  const d = initial(s)
-  d.ports = { A: point(-4, 0), B: point(0, -4), X: point(4, 0), Y: point(0, 4) }
-  const pins = pinMap(s, d, {})
-  paint(d, pins, [trace('A', 'X')])
-  paint(d, pins, [trace('B', 'Y')])
-  network(d, pins)
-  assert.deepEqual(d.wires, { X: 'A', Y: 'B' })
-  const n = initial(levels[1])
-  n.nodes.push({ id: 'g', type: 'NOT', x: 0, y: 0 })
-  const p = pinMap(levels[1], n, {})
-  for (const t of [trace('A', 'g.A'), trace('B', 'g.A'), trace('g.Y', 'Y')]) paint(n, p, [t])
-  network(n, p)
-  assert.deepEqual(verify(levels[1], n, {}).table, [1, 0, 0, 0])
+  const d = empty()
+  d.ports = { A: p(-3, 0), B: p(0, -3), X: p(3, 0), Y: p(0, 3) }
+  for (const [a, b] of [
+    ['A', 'B'],
+    ['B', 'A'],
+  ]) {
+    const out = { A: 'X', B: 'Y' }
+    const first = wire(s, d, d.ports[a], d.ports[out[a]])
+    const last = wire(s, first, d.ports[b], d.ports[out[b]])
+    assert.equal(last.tiles['0,0'], 31)
+    const vm = compile(s, last, {})
+    for (let i = 0; i < 4; i++) assert.equal(vm.run(i), i)
+    last.tiles['0,0'] = 15
+    last.wires = layout(s, last, {}).wires
+    assert.equal(compile(s, last, {}).run(1), 3)
+  }
 })
-test('placement preserves the full nested bounding box and nonstandard pin offsets', () => {
-  const s = levels[0],
-    d = initial(s, true)
-  d.ports.B = point(-1, 9)
-  d.nodes.push({ id: 'g', x: 20, y: 10, type: 'NOT' })
-  const f = footprint(s, d, {}),
-    lib = { one: { shape: f, ins: s.ins, outs: s.outs } }
-  const parent = initial(s)
-  const n = { id: 'n', type: 'one', x: 0, y: 0 }
-  parent.nodes.push(n)
-  const p = pinMap(s, parent, lib)
-  assert.equal(p['n.B'].x - p['n.A'].x, 7)
-  assert.equal(p['n.B'].y - p['n.A'].y, 12)
-  const b = box(n, lib)
-  assert.equal(b.right - b.left, f.w)
-  assert.ok(f.w >= 34)
-  n.r = 1
-  assert.equal(box(n, lib).bottom - box(n, lib).top, f.w)
-  assert.equal(pinMap(s, parent, lib)['n.B'].x, -p['n.B'].y)
+test('16 lanes turn together and cross 16 other lanes independently', () => {
+  const s = { ins: [], outs: [] },
+    d = empty()
+  const a = paint(d, layout(s, d, {}), lanes([p(0, 0), p(24, 0), p(24, 24)], 16))
+  for (let i = 0; i < 16; i++) assert.equal(a.tiles[key(p(24 - i, 24))], 8)
+  const b = paint(d, layout(s, d, {}), lanes([p(-2, 0), p(17, 0)], 16))
+  const c = paint(b, layout(s, b, {}), lanes([p(0, -2), p(0, 17)], 16))
+  assert.equal(Object.values(c.tiles).filter((x) => x === 31).length, 256)
 })
-test('one brush stroke connects eight independent data lanes', () => {
-  const bus = (k) => Array.from({ length: 8 }, (_, i) => k + i)
-  const s = { ins: bus('D'), outs: bus('Q') },
-    d = initial(s)
-  for (const k of s.outs) d.ports[k].y += 3
-  const pins = pinMap(s, d, {})
-  paint(d, pins, bundle('D0', 'Q0', pins, 8))
-  network(d, pins)
-  const vm = compile(s, d, {})
-  for (let x = 0; x < 256; x++) assert.equal(vm.run(x), x)
-})
-test('the parallel brush can also address a stack of separate NOT gates', () => {
-  const bus = (k) => Array.from({ length: 8 }, (_, i) => k + i)
-  const s = { ins: bus('D'), outs: bus('Q') },
-    d = initial(s)
-  d.nodes = s.ins.map((name, i) => ({ id: 'g' + i, type: 'NOT', x: 0, y: d.ports[name].y }))
-  const pins = pinMap(s, d, {})
-  paint(d, pins, bundle('D0', 'g0.A', pins, 8))
-  paint(d, pins, bundle('g0.Y', 'Q0', pins, 8))
-  network(d, pins)
+test('one stroke can connect eight adjacent gates without shorting', () => {
+  const names = (k) => Array.from({ length: 8 }, (_, i) => k + i)
+  const s = { ins: names('A'), outs: names('B') }
+  let d = initial(s)
+  for (let i = 0; i < 8; i++) d.nodes.push({ id: 'n' + i, type: 'NOT', x: 0, y: i - 4 })
+  for (const [a, b] of [
+    [-5, 0],
+    [0, 5],
+  ])
+    d = paint(d, layout(s, d, {}), lanes([p(a, -4), p(b, -4)], 8))
+  d.wires = layout(s, d, {}).wires
   const vm = compile(s, d, {})
   for (let x = 0; x < 256; x++) assert.equal(vm.run(x), 255 - x)
+})
+test('occupied cells block routing and overlapping placements', () => {
+  const s = levels[0],
+    d = initial(s)
+  d.nodes.push({ id: 'n', type: 'NOT', x: 0, y: 0 })
+  assert.throws(() => wire(s, d, p(-5, 0), p(5, 0)), /occupied/)
+  assert.throws(() => wire(s, d, p(0, 0), p(0, 3)), /edges/)
+  d.ports.A = p(0, 0)
+  assert.throws(() => layout(s, d, {}), /occupied/)
+})
+test('folded components expose live signals inside nested copies', () => {
+  const s = levels[1],
+    d = initial(s)
+  d.nodes.push({ id: 'g', type: 'NOT', x: 1, y: 0 })
+  let e = wire(s, d, p(-5, -1), p(-1, -1), p(-1, 0), p(1, 0))
+  e = wire(s, e, p(-5, 0), p(-1, 0))
+  e = wire(s, e, p(1, 0), p(5, 0))
+  const lib = { nor: verify(s, e, {}) }
+  const top = {
+    ...empty(),
+    nodes: [{ type: 'nor', id: 'nested', x: 0, y: -1 }],
+    ports: { A: p(-7, -1), B: p(-7, 0), Y: p(7, 0) },
+  }
+  let t = top
+  for (const [a, b] of [
+    [p(-7, -1), p(-5, -1)],
+    [p(-7, 0), p(-5, 0)],
+    [p(5, 0), p(7, 0)],
+  ])
+    t = paint(t, layout(s, t, lib), lanes([a, b], 1))
+  const l = layout(s, t, lib)
+  t.wires = l.wires
+  lib.twice = verify(s, t, lib)
+  const parent = {
+    ...empty(),
+    ports: { A: p(-9, -1), B: p(-9, 0), Y: p(9, 0) },
+    nodes: [{ type: 'twice', id: 'outer', x: 0, y: -1 }],
+    wires: { 'outer.A': 'A', 'outer.B': 'B', Y: 'outer.Y' },
+  }
+  const vm = compile(s, parent, lib)
+  const world = layout(s, parent, lib)
+  assert.equal(world.frames.length, 2)
+  const gate = world.cells.get('1,0')
+  assert.equal(gate.kind, 'gate')
+  for (const i of [0, 1, 2, 3, 0]) {
+    vm.run(i)
+    assert.equal(value(gate, vm), !i)
+    assert.equal(value(gate, vm, true), !!i)
+  }
+  assert.throws(() => paint(parent, world, lanes([p(1, 3), p(1, 0)], 1)), /exposed/)
+  assert.equal(footprint(s, t, lib).w, 15)
+})
+test('moving a selection rotates its edges and detaches external wires', () => {
+  const s = levels[0],
+    d = initial(s, true)
+  const { part, rest } = patch(d, layout(s, d, {}), new Set(['-5,-2', '-4,-2', '-3,-2']))
+  const moved = place(rest, part, { x: 5, y: 1, r: 1 })
+  assert.deepEqual(moved.ports.A, p(7, -4))
+  assert.equal(moved.tiles['7,-3'], 10)
+  assert.equal(layout(s, moved, {}).wires.Y, undefined)
+})
+import { migrate, route } from './routing.mjs'
+test('old wired OR saves import only when their netlist survives', () => {
+  const old = {
+    ports: { A: p(-8, -3), B: p(0, 4), Y: p(8, -3) },
+    nodes: [],
+    wires: { Y: ['A', 'B'] },
+    traces: [{}, {}, {}],
+  }
+  const save = {
+    grid: true,
+    level: 0,
+    drafts: { 0: old },
+    lib: { c1: { ...levels[0], design: old, table: [0, 1, 1, 1] } },
+    wins: { OR: 'c1' },
+    serial: 1,
+  }
+  const { db, skipped } = migrate(save, levels)
+  assert.equal(skipped, 0)
+  assert.deepEqual(verify(levels[0], db.drafts[0], {}).table, [0, 1, 1, 1])
+  assert.equal(db.lib.c1.shape.w, 17)
+  assert.equal(old.tiles, undefined)
+})
+test('automatic gate approach avoids occupied tiles', () => {
+  const d = initial(levels[1])
+  d.nodes.push({ type: 'NOT', id: 'g', x: 0, y: 0 })
+  const board = layout(levels[1], d, {})
+  const path = route(board, d.ports.A, p(0, 0))
+  assert.equal(path.at(-2).y, 0)
+  const e = paint(d, board, [path])
+  assert.equal(layout(levels[1], e, {}).wires['g.A'], 'A')
+})
+test('erasing an approach to a crossing leaves the other lane isolated', () => {
+  const s = levels[0]
+  const d = wire(s, initial(s, true), p(0, 2), p(0, -4))
+  erase(d, ['0,-1'])
+  assert.equal(d.tiles['0,-2'], 5)
+  assert.deepEqual(layout(s, d, {}).wires, { Y: 'A' })
+})
+import { bankRoute } from './grid.mjs'
+test('brush aligns offset eight-bit banks in one gesture', () => {
+  const names = (k) => Array.from({ length: 8 }, (_, i) => k + i)
+  const s = { ins: names('A'), outs: names('B') },
+    d = initial(s)
+  for (const v of s.outs) d.ports[v].y += 3
+  const board = layout(s, d, {})
+  const e = paint(d, board, bankRoute(board, d.ports.A0, d.ports.B0, 8))
+  e.wires = layout(s, e, {}).wires
+  const vm = compile(s, e, {})
+  for (let x = 0; x < 256; x++) assert.equal(vm.run(x), x)
 })

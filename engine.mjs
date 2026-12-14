@@ -13,6 +13,7 @@ export function compile(spec, design, library, strict = true) {
     delays = [],
     missing = []
   let size = 2
+  const folded = new Map()
   const inputs = spec.ins.map((x) => (ids.set(x, size), size++))
   const stack = [['', spec, design]]
   while (stack.length) {
@@ -55,6 +56,7 @@ export function compile(spec, design, library, strict = true) {
         c.ins.forEach((x, i) => aliases.set(p + x, a[i]))
         stack.push([p, c, c.design])
       } else {
+        if (c.table && c.design) folded.set(p, { c, a })
         const o = c.outs.map((x) => (ids.set(p + x, size), size++))
         if (n.type === 'DELAY') delays.push([o[0], a[0]])
         else ops.push({ a, o, table: c.table })
@@ -85,7 +87,7 @@ export function compile(spec, design, library, strict = true) {
     pending = new Uint32Array(ops.length)
   for (const op of ops) for (const x of op.o) users[x] = []
   ops.forEach((op, i) => {
-    op.a = op.a.map(resolve)
+    for (let i = 0; i < op.a.length; i++) op.a[i] = resolve(op.a[i])
     for (const x of op.a)
       if (users[x]) {
         users[x].push(i)
@@ -106,9 +108,15 @@ export function compile(spec, design, library, strict = true) {
     if (lines.length) blocks.push({ at: end, code: new Function('v', 't', lines.join('\n')) })
     lines = []
   }
+  const depthAt = new Uint32Array(size)
+  let depth = 0
   for (let j = 0; j < ready.length; j++) {
     const { a, o, table } = ops[ready[j]],
       ref = (i) => 'v[' + i + ']'
+    let level = 1
+    for (const x of a) level = Math.max(level, depthAt[x] + 1)
+    for (const x of o) depthAt[x] = level
+    depth = Math.max(depth, level)
     const invert =
       a.length === 1 &&
       (!table || (o.length === 1 && table.length === 2 && table[0] === 1 && table[1] === 0))
@@ -152,12 +160,31 @@ export function compile(spec, design, library, strict = true) {
     }
     return result >>> 0
   }
+  // Reconstruct the interior of a folded, stateless instance only when a
+  // probe or the viewport requests it. Cache until its input word changes.
+  function read(key) {
+    if (ids.has(key) || aliases.has(key)) return v[resolve(key)]
+    for (let i = key.indexOf('.'); i >= 0; i = key.indexOf('.', i + 1)) {
+      const instance = folded.get(key.slice(0, i + 1))
+      if (!instance) continue
+      const { c, a } = instance
+      const word = a.reduce((bits, k, j) => bits | (v[k] << j), 0)
+      instance.vm ??= compile(c, c.design, library)
+      if (instance.word !== word) {
+        instance.vm.run(word)
+        instance.word = word
+      }
+      return instance.vm.read(key.slice(i + 1))
+    }
+    throw Error('Unknown signal ' + key)
+  }
   return {
     run,
-    read: (key) => v[resolve(key)],
+    read,
     missing,
     state: next.length,
     operations: ops.length,
+    depth,
     reset() {
       v.fill(0)
       v[1] = 1

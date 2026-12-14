@@ -1,229 +1,343 @@
 import { primitives } from './engine.mjs'
-
 export const point = (x, y) => ({ x, y })
-export const same = (a, b) => a.x === b.x && a.y === b.y
-export const coord = (p) => (typeof p === 'string' ? p : p.x + ',' + p.y)
-export const snap = (p) => point(Math.round(p.x), Math.round(p.y))
-const rotate = (p, r) => [p, point(-p.y, p.x), point(-p.x, -p.y), point(p.y, -p.x)][r || 0]
-export const at = (p, pins) => (typeof p === 'string' ? pins[p] : p)
-export const trace = (a, b, bends = []) => ({ a, b, bends })
+export const key = (p) => p.x + ',' + p.y
+export const unpack = (k) => {
+  const [x, y] = k.split(',').map(Number)
+  return point(x, y)
+}
+export const equal = (a, b) => a.x === b.x && a.y === b.y
+export const dirs = [point(1, 0), point(0, 1), point(-1, 0), point(0, -1)]
+export const step = (p, i) => point(p.x + dirs[i].x, p.y + dirs[i].y)
+export const bridge = 16
+export const empty = () => ({ ports: {}, nodes: [], tiles: {}, wires: {} })
 export function initial(s, starter = false) {
-  const ports = {}
+  const d = empty()
   for (const list of [s.ins, s.outs])
     list.forEach((k, i) => {
-      ports[k] = point(list === s.ins ? -8 : 8, i * 2 - list.length + 1)
+      d.ports[k] = point(list === s.ins ? -5 : 5, i - Math.floor(list.length / 2))
     })
-  if (s.name === 'TEXT') {
+  if (s.name === 'TEXT')
     s.outs.forEach(
-      (k, i) => (ports[k] = point(6 + 14 * (i >> 4), 2 * (i % 8) - 7 + ((i >> 3) % 2 ? 10 : -10))),
+      (k, i) => (d.ports[k] = point(3 + 8 * (i >> 4), (i % 8) - 4 + ((i >> 3) % 2 ? 5 : -5))),
     )
-    s.ins.forEach((k, i) => (ports[k] = point(-19, i * 2 - 4)))
-  }
-  if (['ALU', 'ADD4'].includes(s.name)) {
-    for (let i = 0; i < 4; i++) {
-      ports['A' + i] = point(-10, i * 2 - 8)
-      ports['B' + i] = point(-10, i * 2 + 2)
-    }
-    if (s.name === 'ALU') {
-      ports.Op0 = point(-1, 10)
-      ports.Op1 = point(-1, 12)
-    }
-  }
-  const d = { ports, nodes: [], traces: [], wires: {} }
   if (starter) {
-    Object.assign(ports, { A: point(-8, -3), B: point(0, 4), Y: point(8, -3) })
-    d.traces.push(trace('A', 'Y'))
+    d.ports = { A: point(-5, -2), Y: point(5, -2), B: point(0, 2) }
+    for (let x = -5; x <= 5; x++) d.tiles[x + ',-2'] = x === -5 ? 1 : x === 5 ? 4 : 5
   }
   return d
 }
-export function shape(n, lib) {
-  const c = lib[n.type]
-  if (c) return c.shape
-  if (n.type === '1' || n.type === '0') return { w: 2, h: 2, ports: { Y: point(1, 0) } }
-  const gate = primitives[n.type]
-  return { w: 4, h: 2, ports: { [gate.ins[0]]: point(-2, 0), [gate.outs[0]]: point(2, 0) } }
+// Cell edges use bits E S W N. A bridge splits one four-way cell into two nets.
+export function transform(p, t) {
+  let x = t.flip ? -p.x : p.x,
+    y = p.y
+  for (let i = 0; i < (t.r || 0); i++) [x, y] = [-y, x]
+  return point(x + t.x, y + t.y)
 }
-export function pinMap(s, d, lib) {
-  const pins = {}
-  for (const [k, p] of Object.entries(d.ports))
-    pins[k] = { ...p, source: s.ins.includes(k), owner: '', name: k }
-  for (const n of d.nodes) {
-    const c = lib[n.type] || primitives[n.type]
-    for (const [name, p] of Object.entries(shape(n, lib).ports)) {
-      const v = rotate(p, n.r)
-      pins[n.id + '.' + name] = {
-        x: n.x + v.x,
-        y: n.y + v.y,
-        source: !c?.ins.includes(name),
-        owner: n.id,
-        name,
-      }
-    }
-  }
-  return pins
+function direction(i, t) {
+  return ((t.flip ? 2 - i : i) + (t.r || 0) + 4) % 4
 }
-export function box(n, lib) {
-  const { w, h } = shape(n, lib)
-  const [a, b] = n.r % 2 ? [h, w] : [w, h]
-  return { left: n.x - a / 2, right: n.x + a / 2, top: n.y - b / 2, bottom: n.y + b / 2 }
+function turn(mask, t) {
+  let m = mask & bridge
+  for (let i = 0; i < 4; i++) if (mask & (1 << i)) m |= 1 << direction(i, t)
+  return m
 }
-export function footprint(s, d, lib) {
+export function bounds(points) {
   let left = Infinity,
     right = -Infinity,
     top = Infinity,
     bottom = -Infinity
-  const include = (x, y) => {
+  for (const { x, y } of points) {
     left = Math.min(left, x)
     right = Math.max(right, x)
     top = Math.min(top, y)
     bottom = Math.max(bottom, y)
   }
+  return {
+    left,
+    right,
+    top,
+    bottom,
+    x: Math.floor((left + right) / 2),
+    y: Math.floor((top + bottom) / 2),
+    w: right - left + 1,
+    h: bottom - top + 1,
+  }
+}
+const cache = new WeakMap()
+export function blueprint(c, lib) {
+  if (!cache.has(c)) cache.set(c, layout(c, c.design, lib))
+  return cache.get(c)
+}
+// A layout contains only occupied tiles. Nested cells retain their path into
+// the simulator and their internal wire edges, separate from external pins.
+export function layout(s, d, lib) {
+  const cells = new Map(),
+    frames = [],
+    pins = []
+  function put(cell) {
+    const k = key(cell)
+    if (cells.has(k)) throw Error('That tile is occupied.')
+    cells.set(k, cell)
+  }
   for (const [name, p] of Object.entries(d.ports)) {
-    const a = s.ins.includes(name) ? -4 : 4
-    include(p.x, p.y - 1)
-    include(p.x + a, p.y + 1)
+    const source = s.ins.includes(name)
+    put({ ...p, kind: 'port', name, source, pin: name, owner: name })
+    pins.push([name, source])
   }
   for (const n of d.nodes) {
-    const b = box(n, lib)
-    include(b.left, b.top)
-    include(b.right, b.bottom)
-  }
-  for (const t of d.traces)
-    for (const p of [t.a, ...t.bends, t.b]) if (typeof p !== 'string') include(p.x, p.y)
-  const x = Math.floor((left + right) / 2),
-    y = Math.floor((top + bottom) / 2)
-  const ports = Object.fromEntries(Object.entries(d.ports).map(([k, p]) => [k, point(p.x - x, p.y - y)]))
-  return { x, y, w: 2 * Math.max(right - x, x - left), h: 2 * Math.max(bottom - y, y - top), ports }
-}
-// Keep the player's turns, with an orthogonal lead when an attached part moves.
-export function path(t, pins) {
-  const pts = [at(t.a, pins)]
-  for (const p of [...t.bends, at(t.b, pins)]) {
-    const last = pts.at(-1)
-    if (same(last, p)) continue
-    if (last.x !== p.x && last.y !== p.y) pts.push(point(p.x, last.y))
-    pts.push(p)
-  }
-  return pts
-}
-const between = (x, a, b) => x >= Math.min(a, b) && x <= Math.max(a, b)
-export function hit(pts, p) {
-  for (let i = 1; i < pts.length; i++) {
-    const a = pts[i - 1],
-      b = pts[i]
-    if (between(p.x, a.x, b.x) && between(p.y, a.y, b.y)) return i
-  }
-  return 0
-}
-// Only endpoints make electrical connections. Crossing a wire mid-stroke is safe.
-function attach(d, pins, key) {
-  const p = at(key, pins)
-  for (let i = d.traces.length - 1; i >= 0; i--) {
-    const t = d.traces[i],
-      pts = path(t, pins),
-      j = hit(pts, p)
-    if (!j) continue
-    if (same(pts[0], p) || same(pts.at(-1), p)) {
-      const end = same(pts[0], p) ? t.a : t.b
-      if (typeof key !== 'string') return end
-      if (coord(key) !== coord(end)) d.traces.push(trace(key, end))
-      return key
+    const c = lib[n.type]
+    if (!c) {
+      const g = primitives[n.type]
+      const out = n.id + '.' + (g?.outs[0] || 'Y'),
+        input = g ? n.id + '.' + g.ins[0] : null
+      put({ ...n, owner: n.id, kind: 'gate', dir: direction(0, n), out, input })
+      pins.push([out, true])
+      if (input) pins.push([input, false])
+      continue
     }
-    d.traces.splice(i, 1, trace(t.a, key, pts.slice(1, j)), trace(key, t.b, pts.slice(j, -1)))
-    break
+    const sub = blueprint(c, lib),
+      f = sub.shape
+    const pos = (p) => transform(point(p.x - f.x, p.y - f.y), n)
+    const frame = (b) => bounds([pos(point(b.left, b.top)), pos(point(b.right, b.bottom))])
+    frames.push({ ...frame(f), owner: n.id, name: c.name, depth: 1 })
+    for (const b of sub.frames)
+      frames.push({ ...frame(b), owner: n.id, name: b.name, depth: b.depth + 1 })
+    for (const v of sub.cells.values()) {
+      const cell = {
+        ...v,
+        ...pos(v),
+        owner: n.id,
+        inside: true,
+        prefix: n.id + '.' + (v.prefix || ''),
+        pin: null,
+        dir: direction(v.dir || 0, n),
+        internal: turn(v.internal || 0, n) | turn(v.mask, n),
+        mask: 0,
+      }
+      if (v.kind === 'port' && !v.inside) {
+        cell.pin = n.id + '.' + v.name
+        pins.push([cell.pin, !v.source])
+      }
+      if (v.kind === 'wire' && n.r % 2) [cell.h, cell.v] = [v.v, v.h]
+      put(cell)
+    }
   }
-  return key
-}
-export function paint(d, pins, strokes) {
-  // Resolve all ends against existing copper before adding the new parallel lanes.
-  const wires = strokes.map((t) => trace(attach(d, pins, t.a), attach(d, pins, t.b), t.bends))
-  for (const t of wires) if (coord(t.a) !== coord(t.b)) d.traces.push(t)
-}
-export function network(d, pins) {
+  for (const [k, mask] of Object.entries(d.tiles)) {
+    if (!cells.has(k)) put({ ...unpack(k), kind: 'wire' })
+    const v = cells.get(k)
+    if (v.inside && (!v.pin || mask & v.internal)) throw Error('A saved chip occupies that tile.')
+    v.mask = mask
+  }
   const parents = new Map(),
-    degree = new Map(),
-    sources = new Map()
-  function find(x) {
-    let root = x
+    drivers = new Map()
+  function find(k) {
+    let root = k
     while (parents.has(root)) root = parents.get(root)
-    if (root !== x) parents.set(x, root)
+    if (k !== root) parents.set(k, root)
     return root
   }
-  for (const t of d.traces) {
-    const a = coord(t.a),
-      b = coord(t.b),
-      u = find(a),
-      v = find(b)
-    if (u !== v) parents.set(v, u)
-    for (const k of [a, b]) degree.set(k, (degree.get(k) || 0) + 1)
+  function channel(cell, i) {
+    if (cell.pin) return cell.pin
+    if (cell.kind === 'gate') {
+      if (!cell.input || cell.dir === i) return cell.out
+      if ((i + 2) % 4 === cell.dir) return cell.input
+      throw Error('Connect the left or right edge of the gate, or rotate it.')
+    }
+    return '@' + key(cell) + (cell.mask & bridge && i % 2 ? 'v' : '')
   }
-  for (const [k, p] of Object.entries(pins)) {
-    if (!p.source) continue
-    const root = find(k)
-    if (!sources.has(root)) sources.set(root, [])
-    sources.get(root).push(k)
+  for (const cell of cells.values()) {
+    if (!cell.mask) continue
+    for (let i = 0; i < 4; i++)
+      if (cell.mask & (1 << i)) {
+        const neighbor = cells.get(key(step(cell, i)))
+        if (!(neighbor?.mask & (1 << ((i + 2) % 4)))) throw Error('Unpaired tile edge')
+        const a = find(channel(cell, i)),
+          b = find(channel(neighbor, (i + 2) % 4))
+        if (a !== b) parents.set(b, a)
+      }
   }
-  const drivers = (k) => sources.get(find(coord(k))) || []
-  d.wires = {}
-  for (const [k, p] of Object.entries(pins)) {
-    if (p.source) continue
-    const list = drivers(k)
-    if (list.length) d.wires[k] = list.length === 1 ? list[0] : list
+  for (const [name, source] of pins)
+    if (source) {
+      const k = find(name)
+      if (!drivers.has(k)) drivers.set(k, [])
+      drivers.get(k).push(name)
+    }
+  const signals = (k) => drivers.get(find(k)) || []
+  const wires = {}
+  for (const [name, source] of pins)
+    if (!source) {
+      const a = signals(name)
+      if (a.length) wires[name] = a.length === 1 ? a[0] : a
+    }
+  for (const v of cells.values()) {
+    if (v.inside) continue
+    if (v.kind === 'wire') {
+      v.h = signals(channel(v, 0))
+      v.v = signals(channel(v, 1))
+    } else if (v.kind === 'gate') {
+      v.h = [v.out]
+      v.v = signals(v.input)
+    } else v.h = v.source ? [v.name] : signals(v.name)
   }
-  return { drivers, degree }
+  return { cells, frames, wires, shape: bounds(cells.values()) }
 }
-// Match a row or column from the first pin, respecting irregular saved pin spacing.
-function bank(start, pins, count, vertical) {
-  if (typeof start !== 'string') return []
-  const first = pins[start],
-    axis = vertical ? 'y' : 'x',
-    fixed = vertical ? 'x' : 'y'
-  const aligned = Object.keys(pins)
-    .filter((k) => {
-      const p = pins[k]
-      return p.source === first.source && p[fixed] === first[fixed]
-    })
-    .sort((a, b) => pins[a][axis] - pins[b][axis])
-  const own = aligned.filter((k) => pins[k].owner === first.owner)
-  // An array of individual gates can form a bank too.
-  const keys =
-    own.length === 1 && first.owner
-      ? aligned.filter((k) => pins[k].owner && pins[k].name === first.name)
-      : own
-  const i = keys.indexOf(start)
-  const forward = keys.slice(i, i + count),
-    back = keys
-      .slice(0, i + 1)
-      .reverse()
-      .slice(0, count)
-  return forward.length >= back.length ? forward : back
+export const footprint = (s, d, lib) => layout(s, d, lib).shape
+export function segment(a, b) {
+  const dx = Math.sign(b.x - a.x),
+    dy = Math.sign(b.y - a.y)
+  if (dx && dy) throw Error('Expected a straight segment')
+  return Array.from({ length: 1 + Math.abs(b.x - a.x) + Math.abs(b.y - a.y) }, (_, i) =>
+    point(a.x + dx * i, a.y + dy * i),
+  )
 }
-export function bundle(a, b, pins, count, bends = []) {
-  if (count === 1) return [trace(a, b, bends)]
-  const p = at(a, pins),
-    q = at(b, pins)
-  const vertical = Math.abs(q.x - p.x) >= Math.abs(q.y - p.y)
-  function ends(k) {
-    const main = bank(k, pins, count, vertical),
-      other = bank(k, pins, count, !vertical)
-    const row = main.length >= other.length ? main : other
-    const dir = row.length >= 2 ? pins[row[1]].x === pins[row[0]].x : vertical
-    const start = at(k, pins)
-    return Array.from({ length: count }, (_, i) => {
-      if (!i) return k
-      if (row[i]) return row[i]
-      return point(start.x + (dir ? 0 : 2 * i), start.y + (dir ? 2 * i : 0))
+export function expand(turns) {
+  const path = [turns[0]]
+  for (const p of turns.slice(1)) path.push(...segment(path.at(-1), p).slice(1))
+  return path
+}
+// Offset each straight leg of the brush and intersect consecutive legs at
+// their corners. Lanes retain their ordering through both left and right turns.
+export function lanes(turns, width) {
+  if (turns.length < 2) return []
+  const horizontal = turns[0].y === turns[1].y
+  const sign = horizontal ? Math.sign(turns[1].x - turns[0].x) : -Math.sign(turns[1].y - turns[0].y)
+  return Array.from({ length: width }, (_, i) => {
+    const offset = i * sign
+    const path = turns.map((p, j) => {
+      let { x, y } = p
+      for (const k of [j - 1, j])
+        if (k >= 0 && k < turns.length - 1) {
+          const a = turns[k],
+            b = turns[k + 1]
+          if (a.x === b.x) x -= offset * Math.sign(b.y - a.y)
+          else y += offset * Math.sign(b.x - a.x)
+        }
+      return point(x, y)
     })
-  }
-  const left = ends(a),
-    right = ends(b)
-  return left.map((k, i) => {
-    const v = at(k, pins),
-      w = at(right[i], pins)
-    const shift = i - Math.floor(count / 2)
-    const x = Math.round((v.x + w.x) / 2) + shift,
-      y = Math.round((v.y + w.y) / 2) + shift
-    const turns = vertical ? [point(x, v.y), point(x, w.y)] : [point(v.x, y), point(w.x, y)]
-    return trace(k, right[i], v.x === w.x || v.y === w.y ? [] : turns)
+    return expand(path)
   })
+}
+export function paint(d, board, paths) {
+  const tiles = { ...d.tiles }
+  for (const path of paths) {
+    for (let j = 0; j < path.length; j++) {
+      const p = path[j],
+        k = key(p),
+        cell = board.cells.get(k)
+      let mask = 0
+      for (const q of [path[j - 1], path[j + 1]])
+        if (q) {
+          const i = dirs.findIndex((v) => v.x === q.x - p.x && v.y === q.y - p.y)
+          if (i < 0) throw Error('Wire tiles must share an edge.')
+          mask |= 1 << i
+        }
+      if (!mask) continue
+      const existing = tiles[k] || 0
+      if ((cell && cell.kind !== 'wire') || cell?.inside) {
+        if (j && j < path.length - 1) throw Error('Route around occupied tiles.')
+        if (cell.inside && (!cell.pin || mask & cell.internal))
+          throw Error('Use an exposed edge of a chip terminal.')
+        if (!cell.inside && cell.input && mask & ~(cell.dir % 2 ? 10 : 5))
+          throw Error('Use the marked gate edges or rotate the gate.')
+      } else if ((mask === 5 && existing === 10) || (mask === 10 && existing === 5)) mask |= bridge
+      else if (existing & bridge && mask !== 5 && mask !== 10 && j && j < path.length - 1)
+        throw Error('A bridge must stay straight.')
+      tiles[k] = existing | mask
+    }
+  }
+  return { ...d, tiles }
+}
+// Removing one arm of a bridge must never short its remaining channels.
+export function erase(d, keys, axes = new Map()) {
+  const pending = [...keys].map((k) => [k, axes.get(k) ?? 15])
+  while (pending.length) {
+    const [k, bits] = pending.pop(),
+      p = unpack(k)
+    const removed = d.tiles[k] & bits
+    for (let i = 0; i < 4; i++)
+      if (removed & (1 << i)) {
+        const q = key(step(p, i))
+        if (d.tiles[q] & bridge) pending.push([q, i % 2 ? 10 : 5])
+        d.tiles[q] &= 15 ^ (1 << ((i + 2) % 4))
+        if (!d.tiles[q]) delete d.tiles[q]
+      }
+    d.tiles[k] &= 15 ^ bits
+    if (!d.tiles[k]) delete d.tiles[k]
+  }
+}
+// A copied patch owns complete selected chips and internal edges only.
+export function patch(d, board, keys, ports = true) {
+  const part = empty(),
+    owners = new Set()
+  for (const k of keys) {
+    const v = board.cells.get(k)
+    if (v?.owner) owners.add(v.owner)
+  }
+  const chosen = new Set()
+  for (const [k, v] of board.cells) if (v.owner ? owners.has(v.owner) : keys.has(k)) chosen.add(k)
+  if (ports) for (const name of owners) if (d.ports[name]) part.ports[name] = d.ports[name]
+  part.nodes = d.nodes.filter((n) => owners.has(n.id))
+  for (const k of chosen) {
+    const p = unpack(k)
+    let m = 0
+    for (let i = 0; i < 4; i++) if (d.tiles[k] & (1 << i) && chosen.has(key(step(p, i)))) m |= 1 << i
+    if (m) part.tiles[k] = m | (d.tiles[k] & bridge)
+    else if (board.cells.get(k)?.kind === 'wire' && !board.cells.get(k).inside) part.tiles[k] = 0
+  }
+  const rest = structuredClone(d)
+  erase(rest, chosen)
+  for (const name of Object.keys(part.ports)) delete rest.ports[name]
+  rest.nodes = rest.nodes.filter((n) => !owners.has(n.id))
+  return { part, rest, chosen }
+}
+export function place(base, part, t) {
+  const d = { ...base, nodes: [...base.nodes], ports: { ...base.ports }, tiles: { ...base.tiles } }
+  for (const [name, p] of Object.entries(part.ports)) d.ports[name] = transform(p, t)
+  const ids = new Set(d.nodes.map((n) => n.id))
+  let serial = 1
+  for (const n of part.nodes) {
+    while (ids.has('g' + serial)) serial++
+    const id = 'g' + serial++
+    ids.add(id)
+    d.nodes.push({
+      ...n,
+      ...transform(n, t),
+      id,
+      r: ((t.r || 0) + (t.flip ? -(n.r || 0) : n.r || 0) + 4) % 4,
+      flip: !!n.flip !== !!t.flip,
+    })
+  }
+  for (const [k, m] of Object.entries(part.tiles)) {
+    const target = key(transform(unpack(k), t))
+    if (Object.hasOwn(base.tiles, target)) throw Error('Wire tile occupied.')
+    d.tiles[target] = turn(m, t)
+  }
+  return d
+}
+// When both ends land on parallel banks, stagger the elbows across the
+// available gap so every lane still ends at the corresponding terminal.
+export function bankRoute(board, a, b, width) {
+  if (width === 1 || a.x === b.x || a.y === b.y) return null
+  for (const vertical of [true, false]) {
+    const axis = vertical ? 'x' : 'y',
+      across = vertical ? 'y' : 'x'
+    const delta = b[axis] - a[axis],
+      sign = Math.sign(delta)
+    if (Math.abs(delta) <= width) continue
+    const rows = []
+    for (let i = 0; i < width; i++) {
+      const start = { ...a, [across]: a[across] + i },
+        end = { ...b, [across]: b[across] + i }
+      const valid = (p) => {
+        const v = board.cells.get(key(p))
+        return v?.pin || (v?.kind === 'gate' && !v.inside && v.dir % 2 === (vertical ? 0 : 1))
+      }
+      if (!valid(start) || !valid(end)) break
+      const shift = b[across] > a[across] ? width - i - 1 : i
+      const middle = a[axis] + sign * (Math.floor((Math.abs(delta) - width + 1) / 2) + shift)
+      rows.push(expand([start, { ...start, [axis]: middle }, { ...end, [axis]: middle }, end]))
+    }
+    if (rows.length === width) return rows
+  }
+  return null
 }
