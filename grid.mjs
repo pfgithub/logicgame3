@@ -40,6 +40,7 @@ export function transform(p, t) {
     y = p.y
   for (let i = 0; i < (t.r || 0); i++) [x, y] = [-y, x]
   const moved = point(x + t.x, y + t.y)
+  if (p.tint) moved.tint = p.tint
   if (p.zone) moved.zone = turnZone(p.zone, t)
   return moved
 }

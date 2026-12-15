@@ -1,5 +1,6 @@
 import { dirs, bridge, key, unpack } from './grid.mjs'
-const blue = '#245ffd',
+let dark,
+  blue = '#245ffd',
   ink = '#203353',
   off = '#879bb8'
 const tau = Math.PI * 2
@@ -54,13 +55,28 @@ function drawCell(g, v, vm, size, mini) {
     col = high ? blue : off
   g.save()
   g.translate(v.x, v.y)
+  if (size < 5 && !v.lamp && v.kind !== 'wire') {
+    g.fillStyle = high ? blue : v.kind === 'gate' ? off : '#9872cd'
+    g.fillRect(-0.36, -0.36, 0.72, 0.72)
+    g.restore()
+    return
+  }
   if (v.lamp) {
     leads(g, m, col)
-    lamp(g, high, size, v.kind === 'lamp')
+    lamp(g, high, size, v.kind === 'lamp', v.tint)
   } else if (v.kind === 'wire') {
     const split = m & bridge,
       vertical = value(v, vm, true)
-    if (size >= 10) rect(g, -0.475, -0.475, 0.95, 0.95, 0.09, high || vertical ? '#dce8ff' : '#e8edf5')
+    if (size >= 10)
+      rect(
+        g,
+        -0.475,
+        -0.475,
+        0.95,
+        0.95,
+        0.09,
+        dark ? (high || vertical ? '#163446' : '#202b3b') : high || vertical ? '#dce8ff' : '#e8edf5',
+      )
     if (split) {
       leads(g, 10, vertical ? blue : off)
       g.beginPath()
@@ -68,7 +84,7 @@ function drawCell(g, v, vm, size, mini) {
       g.lineTo(-0.23, 0)
       g.arc(0, 0, 0.23, Math.PI, 0)
       g.lineTo(0.505, 0)
-      g.strokeStyle = '#f8fbff'
+      g.strokeStyle = dark ? '#10151e' : '#f8fbff'
       g.lineWidth = 0.29
       g.stroke()
       g.strokeStyle = col
@@ -90,21 +106,31 @@ function drawCell(g, v, vm, size, mini) {
       exposed = !v.inside || v.pin
     const color = v.inside ? '#7956c9' : high ? blue : '#7b8ba5'
     rect(g, -0.445, -0.425, 0.89, 0.89, 0.16, exposed ? color : '#9c94b9')
-    rect(g, -0.445, -0.46, 0.89, 0.85, 0.15, high && input && !v.inside ? blue : '#fff', color, 0.035)
-    const foreground = high && input && !v.inside ? 'white' : ink
+    rect(
+      g,
+      -0.445,
+      -0.46,
+      0.89,
+      0.85,
+      0.15,
+      high && input && !v.inside ? blue : dark ? '#1d2a3e' : '#fff',
+      color,
+      0.035,
+    )
+    const foreground = high && input && !v.inside ? (dark ? '#102131' : 'white') : ink
     if (size >= 14 && !mini) {
       text(g, v.name, 0, -0.155, Math.min(0.34, 1.2 / v.name.length), foreground, 750)
       if (input && !v.inside) {
         rect(g, -0.25, 0.075, 0.5, 0.235, 0.117, high ? '#b9d1ff' : '#c2cee0')
         dot(g, high ? 0.13 : -0.13, 0.19, 0.09, high ? blue : 'white')
       } else {
-        dot(g, 0, 0.17, 0.155, high ? blue : '#d8e1f0')
-        text(g, +high, 0, 0.18, 0.193, high ? 'white' : ink, 750)
+        dot(g, 0, 0.17, 0.155, high ? blue : dark ? '#405170' : '#d8e1f0')
+        text(g, +high, 0, 0.18, 0.193, high ? (dark ? '#0c1c2d' : 'white') : ink, 750)
       }
     } else rect(g, -0.26, -0.26, 0.52, 0.52, 0.04, col)
   } else {
     const gate = !!v.input
-    if (gate && m && size >= 10) rect(g, -0.475, -0.475, 0.95, 0.95, 0.09, '#dce8ff')
+    if (gate && m && size >= 10) rect(g, -0.475, -0.475, 0.95, 0.95, 0.09, dark ? '#163446' : '#dce8ff')
     if (gate) {
       leads(g, m & (1 << v.dir), col)
       leads(g, m & (1 << ((v.dir + 2) % 4)), value(v, vm, true) ? blue : off)
@@ -116,7 +142,7 @@ function drawCell(g, v, vm, size, mini) {
       0.86,
       0.86,
       0.12,
-      v.type === 'DELAY' ? '#fff2d9' : '#f2f6ff',
+      dark ? (v.type === 'DELAY' ? '#644d2d' : '#253754') : v.type === 'DELAY' ? '#fff2d9' : '#f2f6ff',
       high ? blue : ink,
       0.035,
     )
@@ -129,13 +155,13 @@ function drawCell(g, v, vm, size, mini) {
         g.lineTo(0.15, 0)
         g.lineTo(-0.245, 0.26)
         g.closePath()
-        g.fillStyle = '#dce8ff'
+        g.fillStyle = dark ? '#4887bf' : '#dce8ff'
         g.fill()
         g.stroke()
         dot(g, 0.22, 0, 0.094, ink)
         dot(g, 0.22, 0, 0.048, 'white')
       } else {
-        rect(g, -0.22, -0.23, 0.44, 0.46, 0.04, '#fff7e7', ink, 0.04)
+        rect(g, -0.22, -0.23, 0.44, 0.46, 0.04, dark ? '#644d2d' : '#fff7e7', ink, 0.04)
         text(g, 'D', 0, 0.015, 0.29, ink)
       }
       dot(g, 0.405, 0, 0.067, col)
@@ -144,7 +170,7 @@ function drawCell(g, v, vm, size, mini) {
   }
   g.restore()
 }
-function lamp(g, high, size, probe) {
+function lamp(g, high, size, probe, tint = '#60f5bb') {
   const width = 0.9
   const z = width / 2
   rect(g, -z, -z, width, width, 0.12, '#14283e', probe ? '#e5a735' : '#365670', 0.045)
@@ -153,7 +179,7 @@ function lamp(g, high, size, probe) {
     g.shadowColor = '#37dca5'
     g.shadowBlur = Math.min(9, size * 0.22)
   }
-  rect(g, -z + edge, -z + edge, width - 2 * edge, width - 2 * edge, 0.065, high ? '#60f5bb' : '#38536e')
+  rect(g, -z + edge, -z + edge, width - 2 * edge, width - 2 * edge, 0.065, high ? tint : '#38536e')
   g.shadowBlur = 0
   if (size > 22) rect(g, -0.24, -0.24, 0.48, 0.065, 0.03, high ? '#ceffeb' : '#57718a')
 }
@@ -194,6 +220,10 @@ export function render(
     selection,
     marquee,
     guide,
+    failures,
+    box,
+    handles = [],
+    bank,
     display = false,
     areaTool = false,
     areaLamp,
@@ -207,6 +237,10 @@ export function render(
     h = canvas.clientHeight,
     ratio = devicePixelRatio || 1
   if (!w || !h) return
+  dark = !document.documentElement.classList.contains('light')
+  blue = dark ? '#46d7ff' : '#245ffd'
+  ink = dark ? '#e0ebfa' : '#203353'
+  off = dark ? '#7587a0' : '#879bb8'
   const g = canvas.getContext('2d')
   if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
     canvas.width = Math.round(w * ratio)
@@ -229,7 +263,13 @@ export function render(
         i += stride
       ) {
         const x = Math.round((origin + i * size) * ratio) / ratio
-        g.fillStyle = i % (stride * 8) ? '#e1e7f0' : '#c5d1e2'
+        g.fillStyle = dark
+          ? i % (stride * 8)
+            ? '#1e2734'
+            : '#293447'
+          : i % (stride * 8)
+            ? '#e1e7f0'
+            : '#c5d1e2'
         if (axis) g.fillRect(0, x, w, 1)
         else g.fillRect(x, 0, 1, h)
       }
@@ -287,7 +327,7 @@ export function render(
       if (value(v, vm)) active.push(v)
       else fillArea(a, '#17345110')
     }
-    for (const v of active) fillArea(v.area, '#20d99d48')
+    for (const v of active) fillArea(v.area, (v.tint || '#20d99d') + '48')
   }
   for (const v of board.cells.values()) if (visible(v)) drawCell(g, v, vm, size, mini)
   g.globalAlpha = 1
@@ -295,7 +335,7 @@ export function render(
   else if (fade) {
     g.globalAlpha = fade
     for (const v of board.lamps) fillArea(v.area, '#203952')
-    for (const v of active) fillArea(v.area, '#60f5bb')
+    for (const v of active) fillArea(v.area, v.tint || '#60f5bb')
     g.globalAlpha = 1
   }
   function outline(a, color, width) {
@@ -320,6 +360,30 @@ export function render(
       rect(g, target.x - 0.48, target.y - 0.48, 0.96, 0.96, 0.1, null, color, 3 / size)
     }
   }
+  if (failures)
+    for (const k of failures) {
+      const p = unpack(k)
+      rect(g, p.x - 0.54, p.y - 0.54, 1.08, 1.08, 0.13, '#fa574624', '#ff6e61', 3 / size)
+    }
+  if (bank)
+    for (const p of bank)
+      rect(g, p.x - 0.48, p.y - 0.48, 0.96, 0.96, 0.07, '#22e1b828', '#36e3bf', 2 / size)
+  if (box) outline(box, '#539fff', 1.5)
+  for (const [i, p] of handles.entries()) {
+    const add = i === handles.length - 1
+    const r = (add ? 9 : 5) / size
+    rect(g, p.x - r, p.y - r, 2 * r, 2 * r, 2 / size, add ? '#3278ee' : 'white', '#4688ff', 1 / size)
+    if (add) text(g, '+', p.x, p.y, 15 / size, 'white')
+  }
+  if (hover && !preview && !mini) {
+    const v = board.cells.get(key(hover))
+    if (v && (v.pin || (v.kind === 'gate' && !v.inside)) && size >= 20)
+      dirs.forEach((a, i) => {
+        if ((v.input && i % 2 !== v.dir % 2) || v.internal & (1 << i)) return
+        dot(g, v.x + a.x * 0.46, v.y + a.y * 0.46, 3.6 / size, '#298aff')
+        dot(g, v.x + a.x * 0.46, v.y + a.y * 0.46, 1.8 / size, 'white')
+      })
+  }
   if (guide && !display && !fade) {
     g.setLineDash([0.12, 0.11])
     g.strokeStyle = '#85a8ff'
@@ -335,7 +399,11 @@ export function render(
   }
   const tint = (p, color) =>
     rect(g, p.x - 0.47, p.y - 0.47, 0.94, 0.94, 0.07, color + '27', color, 0.035)
-  if (selection) for (const k of selection) tint(unpack(k), blue)
+  if (selection)
+    for (const k of selection) {
+      const p = unpack(k)
+      if (visible(p)) rect(g, p.x - 0.48, p.y - 0.48, 0.96, 0.96, 0.05, '#4985ff25')
+    }
   if (marquee)
     rect(
       g,

@@ -90,7 +90,7 @@ export function softwareReport(s, make) {
           (want ?? 'halt') +
           ', got ' +
           (got ?? 'no value')
-      rows.push({ bits, want, got, bad })
+      rows.push({ bits, want, got, bad, emission: i })
     }
     if (m && !m.state.halted) {
       error ||= 'Input ' + bits + ' · program must halt within 512 clocks.'
@@ -116,8 +116,7 @@ export function mountConsole(root, s, db, save, bindLevels, byName) {
   }
   let op = m.fetch(0) >> 4,
     arg = m.fetch(0) & 15,
-    input = 0,
-    timer
+    input = 0
   const buttons = (a, k) =>
     a.map((v, i) => '<button data-' + k + '="' + i + '">' + v + '</button>').join('')
   root.innerHTML += `<div class="consoleGrid"><div id="words"></div><div>
@@ -129,7 +128,7 @@ export function mountConsole(root, s, db, save, bindLevels, byName) {
  )}</div>
  <div><button id="prev">←</button><button id="next">→</button><button id="home">Home</button><button id="enter" class="primary">Write ↵</button><button id="back">⌫</button></div>
  <p>Type a mnemonic, a hex digit and Enter. Arrows browse memory. Backspace clears the previous word to HLT. Writes save immediately.</p>
- <div id="cpuinfo"></div><button id="input">Input 0</button><button id="step">Step</button><button id="run">Run</button><button id="restart">Reset</button><p id="stream"></p><div id="outputLights"></div>
+ <div id="cpuinfo"></div><button id="input">Input 0</button><p id="stream"></p><div id="outputLights"></div>
  </div></div><p>JMP jumps · JZ jumps if zero · LDI loads a constant · ADD and XOR use the operand · IN reads Input · OUT emits Q · ST stores Q at address D · LD loads from D · ADM adds from D · HLT stops.</p>`
   const el = (id) => root.querySelector('#' + id)
   const lights = (w) =>
@@ -165,14 +164,9 @@ export function mountConsole(root, s, db, save, bindLevels, byName) {
       'PC ' + H(pc) + ' · Q ' + H(q) + ' · ' + cycles + ' clocks' + (halted ? ' · halted' : '')
     el('outputLights').innerHTML = lights(output.at(-1) ?? 0)
     el('stream').textContent = 'Output · ' + output.map(H).join(' ')
-    el('run').textContent = timer ? 'Pause' : 'Run'
-  }
-  function stop() {
-    clearInterval(timer)
-    timer = null
+    document.getElementById('time').textContent = 'T = ' + cycles
   }
   function edit(k) {
-    stop()
     awaitDigit = false
     keys = ''
     if (k === -1) {
@@ -210,25 +204,22 @@ export function mountConsole(root, s, db, save, bindLevels, byName) {
     input = (input + 1) % 16
     el('input').textContent = 'Input ' + H(input)
   }
-  el('restart').onclick = () => {
-    stop()
-    m.reset()
-    show()
-  }
-  el('step').onclick = () => {
-    m.tick(input)
-    if (m.state.halted || m.state.cycles >= 512) stop()
-    show()
-  }
-  el('run').onclick = () => {
-    if (timer) stop()
-    else timer = setInterval(el('step').onclick, 100)
-    show()
-  }
   show()
   return {
-    stop: () => {
-      stop()
+    step() {
+      m.tick(input)
+      show()
+      return m.state.halted || m.state.cycles >= 512
+    },
+    reset() {
+      m.reset()
+      show()
+    },
+    inspect(bits, index) {
+      input = bits
+      el('input').textContent = 'Input ' + H(input)
+      m.reset()
+      while (m.state.output.length <= index && !m.state.halted && m.state.cycles < 512) m.tick(input)
       show()
     },
     report: () => softwareReport(s, make),

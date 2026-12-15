@@ -1,7 +1,7 @@
 import { panelFor, lampLabel } from './panels.mjs'
 import { bitAt } from './engine.mjs'
 
-export function timeline(s, { rows, error }, modal, replay) {
+export function timeline(s, { rows, error }, replay, probes = [], position) {
   const $ = (id) => document.getElementById(id)
   const pixels = s.panel ? panelFor(s, ...s.panel) : null
   const outputs = pixels
@@ -11,23 +11,19 @@ export function timeline(s, { rows, error }, modal, replay) {
       }))
     : s.outs.map((label, bit) => ({ bit, label }))
   const failures = rows.flatMap((r, i) => (r.bad ? [i] : []))
-  let at = failures[0] ?? 0
+  let at = position ?? failures[0] ?? 0
   const unit = s.program ? 'Emission' : s.step ? 'Clock' : 'Case'
-  modal(
-    s.name + ' · Test timeline',
-    `
- <div id="result" class="${error ? 'failed' : 'passed'}"></div>
+  ;(($('trace').innerHTML = `<div class="row"><strong>${s.name}</strong>
+ <div id="result" class="${error ? 'failed' : 'passed'}"></div><span class="spacer"></span>${/loop/i.test(error || '') ? '<button id="faultLink">Focus loop</button>' : ''}<button id="closeTrace" title="Close timeline">✕</button></div>
  <div class="traceNav">
  <button id="before">‹</button><strong id="position"></strong><button id="after">›</button>
  <input id="seek" aria-label="Select test" type="range" min="0" max="${rows.length - 1}">
  <button id="lastError">‹ Failure</button><button id="nextError">Failure ›</button>
- ${replay ? '<button id="probe" class="primary">Inspect on grid</button>' : ''}</div>
- <div id="overview"></div><p id="numbers"></p>
+
+ </div><div id="overview"></div><p id="numbers"></p>
  <div id="sampleLamps"></div><div class="signals"><div id="waves"></div></div>
- <small>${s.step ? 'Samples immediately before the clock edge. ' : s.program ? 'Each input starts with a fresh reset. ' : ''}Select a column to inspect it. Red marks a mismatch. A dash means no reading.</small>`,
-  )
-  document.querySelector('dialog').classList.add('traceDialog')
-  $('result').textContent = error || 'All ' + rows.length + ' samples match.'
+ <small>${s.step ? 'Samples immediately before the clock edge. ' : s.program ? 'Each input starts with a fresh reset. ' : ''}Select a column to inspect it. Red marks a mismatch. A dash means no reading.</small>`),
+    ($('result').textContent = error || 'All ' + rows.length + ' samples match.'))
   $('overview').innerHTML = rows.map((r) => '<i class="' + (r.bad ? 'wrong' : '') + '"></i>').join('')
   $('overview').onclick = (e) => go(Math.floor((rows.length * e.offsetX) / e.currentTarget.clientWidth))
   $('before').onclick = () => go(at - 1)
@@ -36,7 +32,7 @@ export function timeline(s, { rows, error }, modal, replay) {
   $('nextError').onclick = () => go(failures.find((i) => i > at) ?? failures[0])
   $('nextError').disabled = $('lastError').disabled = !failures.length
   $('seek').oninput = (e) => go(+e.target.value)
-  if (replay) $('probe').onclick = () => replay(rows, at)
+
   $('waves').onclick = (e) => {
     if (e.target.dataset.i) go(+e.target.dataset.i)
   }
@@ -46,6 +42,7 @@ export function timeline(s, { rows, error }, modal, replay) {
     $('seek').value = at
     $('position').textContent = unit + ' ' + at + ' / ' + (rows.length - 1)
     const sample = rows[at]
+    replay(rows, at)
     $('numbers').textContent =
       'Input ' + sample.bits + '   ·   Expected ' + val(sample.want) + '   ·   Actual ' + val(sample.got)
     if (pixels) {
@@ -86,7 +83,14 @@ export function timeline(s, { rows, error }, modal, replay) {
         visible
           .map((r, j) => {
             const i = start + j
-            const value = field ? (r[field] === undefined ? '—' : bitAt(r[field], bit)) : i
+            const value =
+              field === 'probe'
+                ? (r.probes?.[bit] ?? '—')
+                : field
+                  ? r[field] === undefined
+                    ? '—'
+                    : bitAt(r[field], bit)
+                  : i
             const wrong =
               r.bad &&
               (!field ||
@@ -111,6 +115,15 @@ export function timeline(s, { rows, error }, modal, replay) {
     $('waves').innerHTML =
       line(unit) +
       s.ins.map((k, i) => line(k + ' · in', 'bits', i)).join('') +
+      probes
+        .map((p, i) =>
+          line(
+            '<button data-probe="' + i + '" title="Remove probe">× ' + p.label + '</button>',
+            'probe',
+            i,
+          ),
+        )
+        .join('') +
       outputs
         .map(
           ({ label, bit }) =>
@@ -119,5 +132,12 @@ export function timeline(s, { rows, error }, modal, replay) {
         .join('')
   }
   go(at)
-  if (failures.length) $('waves').querySelector('.got .wrong')?.scrollIntoView({ block: 'nearest' })
+  if (failures.length) {
+    const bad = $('waves').querySelector('.got .wrong')
+    if (bad)
+      $('waves').parentElement.scrollTop = Math.max(
+        0,
+        bad.parentElement.offsetTop - $('waves').offsetTop - 90,
+      )
+  }
 }

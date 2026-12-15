@@ -95,6 +95,7 @@ export function arrangeLamps(s, d, x = 3, y = 0, pitch = 3) {
   panelFor(s, w, h).cells.forEach((name, i) => {
     const z = d.ports[name]?.zone
     next.ports[name] = {
+      tint: d.ports[name]?.tint,
       zone: z && !z.auto ? z : pixelZone(pitch),
       x: x + (i % w) * pitch,
       y: y + Math.floor(i / w) * pitch - Math.floor(((h - 1) * pitch) / 2),

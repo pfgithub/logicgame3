@@ -4,7 +4,7 @@ Run `npm start` with Python 3 and npm available, then open [the workbench](http:
 
 ## Course map
 
-Open **Levels** to see the 55 challenges. Each connection points from an earlier build to one that can use it. A challenge becomes Ready when all its suggested predecessors are complete. You can open any challenge at any time. After passing a level, choose from all ready builds, with direct successors first. Existing solutions keep their chip revisions and progress.
+Open **Levels** to see the 55 challenges. Each connection points from an earlier build to one that can use it. A challenge becomes Ready when all its suggested predecessors are complete. You can open any challenge at any time. Drag the map to pan, scroll to zoom and click a level to see its examples, prerequisites, draft and personal bests. Double-click to open it. The header dropdown switches levels directly.
 
 ## Playing
 
@@ -12,46 +12,58 @@ Drag from B to the wire between A and Y. A dot marks the junction, which combine
 
 **Crossing wires** is a single stroke. Drag straight through an existing wire to make an insulated bridge. Stop on a wire to join it. Click a bridge or a four-way junction to switch between them. Hover over a bridge to inspect both signals. Erasing along one lane leaves the other connected.
 
-Choose a component in the Build dock, then click a tile to place it. NOT and Delay take input on the left and drive the right edge. Drop either gate on a straight wire or draw the wire through the gate. Press R to align it with a vertical wire. A bend, junction or bridge cannot hold an inline gate.
+Choose a component from the sidebar, then click a tile to place it. NOT and Delay take input on the left and drive the right edge. Drop either gate on a straight wire or draw the wire through the gate. Press R to align it with a vertical wire. A bend, junction or bridge cannot hold an inline gate.
 
-Select moves terminals and parts. Moving or deleting a gate leaves the wire underneath connected. Erasing the wire leaves the gate in place. Box-select the wire tiles too if you want to move them together. Saved chips keep their physical cells, including nested chips. You can build in the empty spaces. Connect to violet terminals on an unused edge.
+Drag a part by its center to move it. Drag a terminal edge or wire to start wiring. Shift-click a terminal before moving it by its center. Click an input to toggle it. Box-select on empty space and use Shift to extend or reduce the selection. The layer filter isolates components or wires. Moving or deleting a gate leaves the wire underneath connected. Erasing the wire leaves the gate in place. Box-select the wire tiles too if you want to move them together. Saved chips keep their physical cells, including nested chips. You can build in the empty spaces. Connect to violet terminals on an unused edge.
 
 | Control | Action |
 | --- | --- |
-| W | Paint wires |
-| 1, 2, 4, 8 | Set the number of parallel wires |
-| E or right-drag | Erase wires |
-| V | Select a tile or chip, or drag a rectangle from empty space |
-| R / F | Rotate or mirror the selection or preview |
+| V / W / E | Select, wire or erase |
+| Tab | Find a component or change the bend while wiring |
+| 1–9 | Place a starred component |
+| R / X / Y | Rotate or mirror across either axis |
 | I | Pick a component from the board |
-| Shift | Constrain a wire to one axis or repeat a placement |
-| Ctrl C / Ctrl V / Ctrl D | Copy, paste or duplicate parts and wires |
-| Delete | Remove selection |
-| Ctrl Z / Ctrl Shift Z | Undo / redo |
+| A | Repeat the selection |
+| Alt-drag | Duplicate with an offset |
+| Arrow keys | Move a selection one tile |
+| Shift | Constrain a wire or repeat a placement |
+| Ctrl C / Ctrl V / Ctrl D | Copy, paste or repeat a duplication |
+| Ctrl A / Delete | Select all or remove the selection |
+| Ctrl Z / Ctrl Shift Z | Undo or redo |
 | Esc | Cancel the current gesture |
-| H or middle-drag | Pan |
+| H, Space-drag or middle-drag | Pan |
 | Scroll | Zoom around the pointer |
-| Space | Advance one tick |
+| F / Shift F | Fit the board or selection |
+| Space / . | Play or pause, single step |
+| T / Ctrl Enter | Toggle the timeline or run tests |
+| Z | Draw a lamp area |
+| Right-click | Open local actions and add probes |
 
-Toggle the switches to try inputs. Tick advances every delay simultaneously. Shift-click Tick to advance 1,000 cycles with the same inputs. Reset clears all stored bits. Editing the wiring also resets simulation time.
+Settings provides dark and light themes, a minimap toggle and keyboard bindings. Game controls take priority during playback. In a software challenge, letters enter mnemonics and Ctrl+T opens the timeline.
 
-Run tests to save a solution to your palette. My chips can also save an intermediate design using the current level's pin interface. Each placement keeps the version used when it was placed. Progress is stored in IndexedDB for the current browser and origin.
+The bottom bar controls the simulation speed. Step advances every delay simultaneously. Shift-click Step for 1,000 ticks. Reset clears stored bits. Wiring changes reset simulation time.
+
+Run tests to save a passing design to your component library. Use **+** beside Components to save an intermediate design with the current level’s pin interface. Each placement keeps its original revision. Double-click a chip to inspect it, pin its live signals or use the breadcrumb to return. Switch between binary, hexadecimal, signed and unsigned values in the inspector.
 
 ## Wiring multiple bits
 
-Choose 8 and start on the first pin of a column. Drag to the first pin of a second column. Check the preview and release to connect the eight pairs. The brush also recognizes rows. Extra lanes start below a horizontal stroke or to the right of a vertical stroke. Leave room for the whole bus to turn. The toolbar includes a 16-lane brush. A single undo reverses the whole stroke. Switch back to 1 for branches and individual connections.
+Choose **Wire** and set the lane count to 8. Start on the first pin of a column. Drag to the first pin of a second column. Check the preview and release to connect the eight pairs. The brush also recognizes rows. Extra lanes start below a horizontal stroke or to the right of a vertical stroke. Leave room for the whole bus to turn. Enter any lane count from 1 to 128 in the numeric field. A single undo reverses the whole stroke. Switch back to 1 for branches and individual connections.
+
+At width 1, drag along a row or column of terminals and release. Drag from the highlighted bank to the first destination terminal. The editor follows the pin spacing and previews the bends. Shift constrains a normal wire instead of selecting a bank.
+
+Click a start tile in **Wire**, then click empty tiles to add bends. Finish on a terminal or wire. Backspace removes a corner and Escape cancels the route.
 
 Use **Pitch** to space lanes 1–128 tiles apart. A pitch of 3 leaves two free tiles between tracks. Set pitch before drawing. The hover preview, bends and offset bank connections all use this distance.
 
 ## Building with copies
 
-Choose a chip or select a region, then open **Array**. Set rows, columns and gaps. Click **Preview array** and place the whole group in one edit. With no gap, an output on one chip’s boundary connects to a facing input on its neighbor. Level terminals can also dock with matching chip pins. Moving the parts apart breaks the contact.
+Drag the blue plus handle on a selection to repeat it in either direction or in two dimensions. Hold Shift to adjust gaps or type a count. For precise control, choose a chip or select a region, then open **Array**. Set rows, columns and gaps. Click **Preview array** and place the whole group in one edit. With no gap, an output on one chip’s boundary connects to a facing input on its neighbor. Level terminals can also dock with matching chip pins. Moving the parts apart breaks the contact.
 
 For a ripple adder, build **FULL** with A and B on the left, Sum on the right, Cin on top and Cout directly below on the bottom edge. **Align pins** attempts to extend existing connections to those edges without changing the netlist. Verify FULL and choose **Stack FULL** in SLICE4. Verify the slice and choose **Stack SLICE4** in ADD32. Stack replaces the workbench in one undoable edit. The original ADD4 still has no carry input.
 
 ## Reading test results
 
-Open **Test timeline** before building or run tests to jump to the first mismatch. Each column represents a test case, a pre-edge clock sample or an emitted program value. Select a column or use the failure buttons. **Inspect on grid** replays prior clocks from reset and applies the selected input. For display levels, expected and actual traces follow the physical lamp positions and show both images at the selected sample.
+Open **Timeline** before building or run tests to jump to the first mismatch. Each column represents a test case, a pre-edge clock sample or an emitted program value. Select a column or use the failure buttons. The grid follows the selected sample immediately, outlining incorrect outputs. Drag the top of the drawer to resize it. Right-click a wire to add a probe. Editing with the timeline open refreshes the tests. Run tests explicitly to save a passing solution. For display levels, expected and actual traces follow the physical lamp positions and show both images at the selected sample.
 
 On clocked levels use **Play** to run continuously. Try COURT with A and D for the top paddle and left and right arrows for the bottom one.
 
@@ -65,13 +77,13 @@ Type a mnemonic and optional hexadecimal digit or click the keys. Enter writes t
 
 Display levels start with square lamps on the grid. Wire them directly and move them with Select. The default pitch of three leaves two routing tiles between lamps. Pitch 1 places lamps side by side. **Arrange lamps** changes the pitch and moves the level lamps while leaving the wire layer in place. Undo restores the previous layout.
 
-Choose **Lamp area** (Z), click a lamp and drag a rectangle that includes its tile. You can also drag directly from a lamp to use it as one corner. The area can cover wires and other components. Press Delete with a lamp chosen to reset it to a single tile. Press Escape to return to wiring.
+Select a lamp and drag a corner of its rectangle to resize it. Choose **Lamp area** (Z), click a lamp and drag a rectangle that includes its tile. You can also drag directly from a lamp to use it as one corner. The area can cover wires and other components. Press Delete with a lamp chosen to reset it to a single tile. Press Escape to return to wiring.
 
 Zoom out or turn on **Display view** to see solid rectangles. Overlapping areas light up whenever any covering lamp is on. For a seven-segment digit, give three lamps horizontal strips and four lamps vertical strips. For a screen, **Arrange lamps** gives each pixel a square matching the pitch and preserves manually drawn areas. Rectangles move, rotate and mirror with their lamps, including inside saved chips.
 
 The verifier reads the actual positions, from left to right and top to bottom. **Use chip lamps** replaces the level lamps with the visible output lamps of your placed chips. For example, line up four GLYPH chips to supply the 12 × 5 screen. Each row must align, and you can leave extra room between letters.
 
-For debugging, place a **Lamp** from the dock over a wire. Its gold rim distinguishes it from a level lamp. It observes the signal without interrupting it. **Display view** fades the circuitry so you can see lamps inside nested chips. Older wired display drafts retain their output pins until you choose **Arrange lamps**. Existing saved revisions retain their original connections.
+For debugging, place a **Lamp** from the dock over a wire. Its gold rim distinguishes it from a level lamp. It observes the signal without interrupting it. **Display view** fades the circuitry so you can see lamps inside nested chips.
 
 ## Finding feedback
 
@@ -79,7 +91,7 @@ A red path traces a combinational cycle, including the affected lanes of bridges
 
 ## Browser saves
 
-The tile editor uses its own record in the same IndexedDB database. On first use it attempts to route previous grid designs onto tiles and checks the resulting connections. Designs that cannot be routed, or contain more than 500 top-level parts, stay in the original record. The original save is preserved.
+The redesigned workbench starts fresh. It stores drafts, chip revisions, progress, programs, and settings in the browser’s IndexedDB under `workbench-v2`. Previous save records remain untouched and are not imported.
 
 ## Execution and checking
 

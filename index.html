@@ -8,7 +8,7 @@
   </head>
   <body>
     <header>
-      <div class="brand">
+      <button class="brand" id="brand" title="Level map">
         <svg width="36" height="36" viewBox="0 0 36 36">
           <rect width="36" height="36" rx="10" fill="#245efa" />
           <g fill="none" stroke="white" stroke-width="2.6" stroke-linecap="round">
@@ -17,125 +17,134 @@
             <circle cx="27" cy="24" r="1.6" />
           </g></svg
         >Relay
-      </div>
-      <nav>
-        <button id="bench" class="active" data-icon="workflow">Workbench</button
-        ><button id="course" data-icon="layers">Levels</button
-        ><button id="library" data-icon="cpu">My chips</button>
-      </nav>
-      <div class="spacer"></div>
-      <span id="saved"><i></i>Saved locally</span><button id="help" data-icon="circle-help">Help</button>
+      </button>
+
+      <button id="course" data-icon="git-fork">Levels</button><span class="slash">/</span
+      ><select id="level" aria-label="Choose level"></select>
+      <b></b><button id="undo" title="Undo" data-icon="undo-2"></button
+      ><button id="redo" title="Redo" data-icon="redo-2"></button> <span class="spacer"></span
+      ><span id="saved"><i></i>Saved locally</span
+      ><button id="settings" title="Settings" data-icon="settings-2"></button
+      ><button id="help" title="Help" data-icon="circle-help"></button>
     </header>
     <main>
       <aside>
-        <section id="mission"></section>
-
-        <section class="tips">
-          <h2>
-            <svg class="icon"><use href="icons.svg#workflow" /></svg> Wiring
-          </h2>
-          <div>
-            <svg viewBox="0 0 48 48">
-              <path d="M4 24H44M24 44V24" />
-              <circle cx="24" cy="24" r="5" fill="white" />
-            </svg>
-            <p><strong>Join</strong>End on a wire to combine signals.</p>
+        <details open id="objective">
+          <summary>Objective<span class="spacer"></span><span id="badge"></span></summary>
+          <section id="mission"></section>
+        </details>
+        <section id="libraryPane">
+          <div class="row">
+            <h2>Components</h2>
+            <span class="spacer"></span
+            ><button id="library" title="Save a custom chip" data-icon="plus"></button>
           </div>
-          <div>
-            <svg viewBox="0 0 48 48">
-              <path stroke="#899ab4" d="M24 4V44" />
-              <path d="M4 24H16a8 8 0 0 1 16 0H44" />
-            </svg>
-            <p><strong>Cross</strong>Drag through a wire to bridge over it.</p>
-          </div>
+          <label class="search"
+            ><svg class="icon"><use href="icons.svg#search" /></svg
+            ><input id="search" placeholder="Search components" aria-label="Search components" /><kbd
+              >Tab</kbd
+            ></label
+          >
+          <div id="parts"></div>
         </section>
-        <section class="stats">
-          <details>
-            <summary>
-              <svg class="icon"><use href="icons.svg#circuit-board" /></svg> Circuit stats<span
-                class="spacer"
-              ></span
-              ><svg class="icon"><use href="icons.svg#chevron-down" /></svg>
-            </summary>
-            <div id="stats"></div>
-          </details>
-        </section>
+        <details id="statistics">
+          <summary>Circuit stats</summary>
+          <div id="stats"></div>
+        </details>
       </aside>
       <section class="board">
-        <div class="toolbar">
-          <button id="paint" class="active" title="Paint wires (W)" data-icon="pen-line">
-            <span>Wire</span>
-          </button>
-          <div id="widths" aria-label="Parallel wires">
-            <button class="active" data-width="1" title="One wire (1)">1</button
-            ><button data-width="2" title="Two wires (2)">2</button
-            ><button data-width="4" title="Four wires (4)">4</button
-            ><button data-width="8" title="Eight wires (8)">8</button
-            ><button data-width="16" title="Sixteen wires">16</button>
-          </div>
-          <label class="spacing" title="Distance between parallel wires in tiles"
-            >Pitch <input type="number" min="1" max="128" value="1" id="spacing"
-          /></label>
-          <button id="array" title="Repeat a part or selection in rows and columns">Array</button>
-          <button id="erase" title="Erase strokes (E)" data-icon="eraser"></button><b></b>
-          <button id="select" title="Select (V)" data-icon="mouse-pointer-2"></button>
-          <button id="pan" title="Pan (H)" data-icon="hand"></button><b></b>
-          <button id="undo" title="Undo (Ctrl Z)" data-icon="undo-2"></button>
-          <button id="redo" title="Redo (Ctrl Shift Z)" data-icon="redo-2"></button>
-          <button id="remove" title="Delete selected (Delete)" data-icon="trash-2"></button>
-          <div class="spacer"></div>
-          <button id="copy" title="Copy selection (Ctrl C)" data-icon="copy"></button
-          ><button id="mirror" title="Mirror (F)" data-icon="flip-horizontal"></button
-          ><button id="rotate" title="Rotate chip (R)" data-icon="rotate-cw"></button><b></b>
-          <button id="test" class="primary" data-icon="play">Run tests</button>
-        </div>
+        <button id="collapse" data-icon="panel-left" title="Toggle sidebar"></button>
         <section id="console" hidden></section>
         <div id="stage">
           <canvas id="canvas" aria-label="Tile workbench"></canvas>
-
+          <div class="toolbar cluster">
+            <button id="select" data-icon="mouse-pointer-2" title="Select">Select</button>
+            <button id="paint" data-icon="pen-line" title="Wire">Wire</button>
+            <button id="erase" data-icon="eraser" title="Erase wires"></button>
+            <button id="pan" data-icon="hand" title="Pan"></button>
+            <button id="pick" data-icon="pipette" title="Pick component"></button>
+            <b></b
+            ><select id="filter" aria-label="Selection filter">
+              <option value="all">All layers</option>
+              <option value="parts">Parts only</option>
+              <option value="wires">Wires only</option>
+            </select>
+          </div>
+          <div class="cluster" id="wireTools" hidden>
+            <span>Lanes</span>
+            <div id="widths">
+              <button data-width="1">1</button><button data-width="2">2</button
+              ><button data-width="4">4</button><button data-width="8">8</button
+              ><button data-width="16">16</button>
+            </div>
+            <input
+              id="lanes"
+              aria-label="Custom width"
+              type="number"
+              min="1"
+              max="128"
+              value="1"
+            /><label>Pitch <input id="spacing" type="number" min="1" max="128" value="1" /></label
+            ><button id="turn" data-icon="rotate-cw" title="Turn brush"></button>
+          </div>
+          <div id="actions" class="cluster" hidden>
+            <button id="duplicate" data-icon="copy" title="Duplicate"></button
+            ><button id="copy" title="Copy">Copy</button
+            ><button id="rotate" data-icon="rotate-cw" title="Rotate"></button
+            ><button id="mirror" data-icon="flip-horizontal" title="Mirror horizontally"></button
+            ><button id="flipY" data-icon="flip-vertical" title="Mirror vertically"></button
+            ><button id="array" data-icon="grid-2x2" title="Array with exact dimensions">Array</button
+            ><button id="remove" title="Delete" data-icon="trash-2"></button>
+          </div>
+          <div id="crumbs" hidden></div>
+          <div id="inspectors"></div>
+          <canvas id="mini" width="156" height="100" hidden></canvas>
           <div id="fault" hidden>
-            Feedback loop · Add a delay or break the red path.
+            Feedback loop · Break the red path or add a delay.
             <button id="findLoop">Zoom to loop</button>
           </div>
           <div id="toast" hidden></div>
           <div class="bottom">
-            <div class="cluster">
-              <button id="minus" data-icon="minus" title="Zoom out"></button
-              ><button id="zoom" title="Reset zoom">100%</button
-              ><button id="plus" data-icon="plus" title="Zoom in"></button><b></b
-              ><button id="fit" data-icon="scan" title="Fit circuit"></button>
+            <div id="viewTools" class="cluster" hidden>
+              <button id="zone">Lamp area</button><button id="clearArea" hidden>1 × 1</button
+              ><button id="display">Display view</button>
             </div>
-            <div class="cluster" id="viewTools" hidden>
-              <button id="zone" aria-pressed="false" title="Select a lamp, then drag its rectangle (Z)">
-                Lamp area
-              </button>
-              <button id="clearArea" hidden title="Reset the chosen lamp to one tile (Delete)">
-                1 × 1
-              </button>
-              <b></b>
-              <button id="display" aria-pressed="false">Display view</button>
-            </div>
+            <div class="spacer"></div>
             <div class="cluster">
-              <span id="time"></span><b></b
-              ><button
-                id="tick"
-                data-icon="step-forward"
-                title="Advance one tick (Space) · Shift-click for 1,000"
-              >
-                Tick</button
-              ><button id="reset" title="Reset clock" data-icon="rotate-ccw"></button>
+              <button id="minus" title="Zoom out" data-icon="minus"></button
+              ><button id="zoom">100%</button><button id="plus" title="Zoom in" data-icon="plus"></button
+              ><b></b><button id="fit" title="Fit circuit" data-icon="scan"></button>
             </div>
           </div>
-        </div>
-        <div id="dock">
-          <div id="parts"></div>
-          <button id="pick" title="Pick a tile (I)" data-icon="pipette"></button>
         </div>
         <div class="status">
           <span id="guide"></span><span class="spacer"></span><span id="count"></span>
         </div>
+        <section id="drawer" hidden>
+          <div id="grip"></div>
+          <div id="trace"></div>
+        </section>
       </section>
     </main>
+    <footer>
+      <button id="reset" data-icon="rotate-ccw" title="Reset clock"></button
+      ><button id="playClock" title="Play"></button
+      ><button id="tick" data-icon="step-forward" title="Single step · Shift for 1000"></button>
+      <select id="speed" aria-label="Clock speed">
+        <option value="1">1 Hz</option>
+        <option value="2">2 Hz</option>
+        <option value="4" selected>4 Hz</option>
+        <option value="8">8 Hz</option>
+        <option value="16">16 Hz</option>
+        <option value="30">30 Hz</option>
+        <option value="60">60 Hz</option></select
+      ><b></b><span id="time"></span><span class="spacer"></span><span id="verdict"></span
+      ><button id="timeline" data-icon="activity">Timeline</button
+      ><button id="test" class="primary" data-icon="play">Run tests</button>
+    </footer>
+    <div id="popover" hidden></div>
+    <div id="tip" hidden></div>
+    <div id="map" hidden></div>
     <dialog>
       <div class="dialogtop">
         <h2></h2>
