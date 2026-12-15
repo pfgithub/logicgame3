@@ -1,4 +1,6 @@
 import {
+  containsLamp,
+  setLampArea,
   repeatPart,
   stackSlices,
   point,
@@ -71,6 +73,7 @@ const available = () =>
   Object.fromEntries(Object.entries({ ...db.extra, ...db.wins }).filter(([, id]) => lib[id]))
 let consoleUI,
   playing,
+  areaLamp,
   display = false,
   loop = [],
   animation
@@ -228,7 +231,7 @@ function setupLamps() {
     ? 'Legacy layout kept. Arrange lamps to move the output terminals onto a spaced grid.'
     : nested
       ? 'Reading the lamps inside your chips.'
-      : 'Leave a routing tile between lamps. Arranging moves the lamps and leaves tracks in place.'
+      : 'Pitch 1 packs lamps together. Arrange moves lamps and leaves wires in place. Draw custom rectangles with Lamp area.'
   if (!old)
     try {
       physicalPanel(s, d)
@@ -236,7 +239,7 @@ function setupLamps() {
       message = e.message
     }
   $('lampTools').innerHTML =
-    `<div></div><label>Pitch <input type="number" min="2" max="128" id="lampPitch" value="${d.lampPitch || 3}"></label>
+    `<div></div><label>Pitch <input type="number" min="1" max="128" id="lampPitch" value="${d.lampPitch || 3}"></label>
  <button id="arrange">Arrange lamps</button><button id="nested" ${nested ? 'disabled' : ''} title="Use the lamps inside display chips instead of the level terminals">Use chip lamps</button>`
   $('lampTools').querySelector('div').textContent = message
   function apply(next) {
@@ -583,7 +586,7 @@ on('help', () =>
 <p><strong>Parallel lanes.</strong> Choose a width and set Pitch to the distance between neighboring wires in tiles. Start at the first tile. R turns the hover preview. Dragging sets the stroke direction. Extra lanes extend down for a horizontal stroke or right for a vertical stroke. Leave room for the entire bus to turn.</p>
 <p><strong>Arrays.</strong> Choose a part or select a patch. Array repeats it in both directions. Opposite pins on touching chip edges connect automatically. Align pins on FULL or SLICE4 before saving to use Stack in the next level.</p>
 <p><strong>Test timeline.</strong> Review expected signals at any time. Jump between failures and inspect the selected sample on the grid.</p>
-<p><strong>Displays.</strong> Wire the square lamps directly. Keep at least one tile between lamps. Use chip lamps reads the grid inside your saved components. Place a Lamp from the dock over a wire to probe it. Display view fades the wiring.</p>
+<p><strong>Displays.</strong> Wire the square lamps directly. Choose Lamp area (Z), click a lamp and drag a rectangle that includes its tile. Delete resets the selected lamp to one tile. The area follows the lamp when you move it. Zoom out or choose Display view to see solid pixels. Use chip lamps reads the grid inside your saved components. Place a Lamp from the dock over a wire to probe it. Display view fades the wiring.</p>
 <p><strong>Build.</strong> Click a part, then click a compatible tile. Hold Shift for repeated placement. R rotates and F mirrors. I picks a tile. Esc cancels. Right-drag or E erases wire tiles.</p>
 <p><strong>Move.</strong> Choose Select (V) to drag terminals or chips, or box-select a region. Box-select wires to move them with components. Ctrl C and Ctrl V copy and paste parts and wires. Delete removes them. Level terminals stay unique. Ctrl Z undoes edits.</p>
 <p><strong>Inspect.</strong> Scroll to zoom. Pan with H or middle-drag. The clock samples all delays together. Space ticks once. Shift-click Tick runs 1,000 cycles. A saved chip keeps its original layout and internal signals. Connect its violet terminals from an open edge.</p>`,
@@ -598,11 +601,12 @@ on('array', () => {
     return notice('Choose a chip or select circuitry, then click Array.')
   const view = layout(s, part, lib)
   const f = view.shape
-  const gap = view.lamps.length ? 2 : 0
+  const gapX = view.extent.w - f.w,
+    gapY = view.extent.h - f.h
   modal(
     'Repeat circuitry',
     `<p>Each copy is ${f.w} × ${f.h} tiles. With zero gap, facing input and output pins on touching chip edges connect. Place the array as a single stamp.</p>
- <div class="repeatFields">${['Columns', 'Rows', 'Column gap', 'Row gap'].map((name, i) => `<label>${name}<input type="number" id="repeat${i}" min="${i < 2 ? 1 : 0}" max="128" value="${[1, 4, gap, gap][i]}"></label>`).join('')}</div>
+ <div class="repeatFields">${['Columns', 'Rows', 'Column gap', 'Row gap'].map((name, i) => `<label>${name}<input type="number" id="repeat${i}" min="${i < 2 ? 1 : 0}" max="128" value="${[1, 4, Math.min(128, gapX), Math.min(128, gapY)][i]}"></label>`).join('')}</div>
  <p id="extent"></p><button id="buildArray" class="primary">Preview array</button>`,
   )
   const fields = [0, 1, 2, 3].map((i) => $('repeat' + i))
@@ -638,6 +642,7 @@ function single(type) {
 }
 function resetTool(t) {
   tool = t
+  areaLamp = null
   drag = stamp = marquee = preview = pending = null
   selection.clear()
 }
@@ -652,10 +657,15 @@ function add(type) {
   if (hover) placement(hover)
   draw()
 }
-function update() {
+function update(visualOnly = false) {
   board = layout(s, d, lib)
   d.wires = board.wires
   if (d.lampGrid === 'nested') d.lampError = board.lampError
+  if (visualOnly) {
+    save()
+    draw()
+    return
+  }
   setupLamps()
   loop = []
   $('viewTools').hidden = !board.lamps.length
@@ -689,14 +699,14 @@ function update() {
   truth()
   draw()
 }
-function commit(next) {
+function commit(next, visualOnly = false) {
   undo.push(d)
   if (undo.length > 80) undo.shift()
   redo = []
   d = next
   selection.clear()
   drag = preview = marquee = pending = null
-  update()
+  update(visualOnly)
 }
 function historyMove(a, b) {
   if (!a.length) return
@@ -709,7 +719,7 @@ on('undo', () => historyMove(undo, redo))
 on('redo', () => historyMove(redo, undo))
 function fit() {
   if (!board) return
-  fitRegion(board.shape)
+  fitRegion(board.extent)
 }
 function fitRegion(f, maxSize = pitch) {
   cx = (f.left + f.right) / 2
@@ -736,7 +746,29 @@ function scale(z, p = point(0, 0)) {
   size = z
   draw()
 }
+on('zone', () => {
+  if (tool === 'zone') return choose('paint')
+  const selected = board.lamps.filter((v) => !v.inside && selection.has(key(v)))
+  resetTool('zone')
+  display = false
+  if (selected.length === 1) areaLamp = selected[0]
+  draw()
+})
+function assignArea(area) {
+  if (!containsLamp(area, areaLamp)) {
+    notice('Include the lamp tile in the rectangle. The previous area is unchanged.')
+    return draw()
+  }
+  const next = setLampArea(d, areaLamp, area)
+  areaLamp = null
+  commit(next, true)
+}
+on('clearArea', () => {
+  if (areaLamp) assignArea(bounds([areaLamp]))
+})
 on('display', () => {
+  notice()
+  if (tool === 'zone') resetTool('paint')
   display = !display
   draw()
 })
@@ -794,6 +826,8 @@ function draw() {
     tool === 'paint' && hover && !preview && !drag?.pan
       ? brushCells(hover, width, verticalBrush, spacing())
       : null
+  const areaPreview = drag?.zone && hover ? bounds([drag.zone, hover]) : null
+  const invalidArea = areaPreview && !containsLamp(areaPreview, areaLamp)
   render(canvas, {
     board,
     vm,
@@ -808,7 +842,13 @@ function draw() {
     guide,
     loop,
     display,
+    areaTool: tool === 'zone',
+    areaLamp,
+    areaPreview,
+    invalidArea,
   })
+  $('zone').setAttribute('aria-pressed', String(tool === 'zone'))
+  $('clearArea').hidden = !areaLamp
   $('display').setAttribute('aria-pressed', String(display))
   if (loop.length && !animation && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     animation = setTimeout(() => {
@@ -836,6 +876,16 @@ function draw() {
   $('count').textContent = f.w + ' × ' + f.h + ' · ' + board.cells.size + ' tiles'
   const msg =
     preview?.error ||
+    (tool === 'zone'
+      ? areaPreview
+        ? (invalidArea ? 'Include the lamp tile · ' : 'Lamp area · ') +
+          areaPreview.w +
+          ' × ' +
+          areaPreview.h
+        : areaLamp
+          ? 'Drag a rectangle around the lamp · Delete resets to one tile'
+          : 'Click a lamp, then drag around it · Esc exits'
+      : '') ||
     (hover && detail(board.cells.get(key(hover)))) ||
     (pending
       ? 'Click an endpoint · Esc to cancel'
@@ -853,7 +903,7 @@ function draw() {
             pick: 'Click a tile to pick it up',
           }[tool])
   $('guide').textContent = msg
-  $('guide').style.color = preview?.error ? '#c54126' : ''
+  $('guide').style.color = invalidArea || preview?.error ? '#c54126' : ''
 }
 function placement(p) {
   const item = stamp || drag
@@ -1038,6 +1088,21 @@ canvas.onpointerdown = (e) => {
     drag = { pan: mouse(e), cx, cy }
     return
   }
+  if (tool === 'zone') {
+    if (e.button === 2) {
+      areaLamp = null
+      draw()
+      return
+    }
+    if (!areaLamp) {
+      if (!v?.lamp) return notice('Click a lamp first, then drag a rectangle.')
+      if (v.inside) return notice('Edit this lamp in its original chip.')
+      areaLamp = v
+      drag = { zone: p, selecting: true }
+    } else drag = { zone: p }
+    draw()
+    return
+  }
   if (e.button === 2 || tool === 'erase') {
     if (stamp || pending) {
       choose('paint')
@@ -1077,6 +1142,7 @@ canvas.onpointermove = (e) => {
   }
   if (hover && equal(hover, p) && !e.shiftKey) return
   hover = p
+  if (drag?.zone) return draw()
   if (drag?.erase) sweep(p)
   else if (stamp || drag?.part) placement(p)
   else if (drag?.box) marquee = bounds([drag.box, p])
@@ -1090,6 +1156,10 @@ canvas.onpointerup = (e) => {
   const p = (hover = tile(e))
   if (a.part && !equal(p, a.p)) placement(p)
   drag = null
+  if (a.zone) {
+    if (a.selecting && equal(a.zone, p)) return draw()
+    return assignArea(bounds([a.zone, p]))
+  }
   if (a.erase && a.keys.size) {
     const next = structuredClone(d)
     erase(next, a.keys, a.axes)
@@ -1155,7 +1225,8 @@ window.onkeydown = (e) => {
     if (k === 'v' || k === 'd') paste()
     return
   }
-  if (k === 'delete' || k === 'backspace') $('remove').click()
+  if (k === 'z' && board.lamps.length) return $('zone').click()
+  if (k === 'delete' || k === 'backspace') $(areaLamp ? 'clearArea' : 'remove').click()
   if (e.code === 'Space') {
     e.preventDefault()
     $('tick').click()

@@ -56,7 +56,7 @@ function drawCell(g, v, vm, size, mini) {
   g.translate(v.x, v.y)
   if (v.lamp) {
     leads(g, m, col)
-    lamp(g, high, size, v.kind === 'lamp', false)
+    lamp(g, high, size, v.kind === 'lamp')
   } else if (v.kind === 'wire') {
     const split = m & bridge,
       vertical = value(v, vm, true)
@@ -144,18 +144,18 @@ function drawCell(g, v, vm, size, mini) {
   }
   g.restore()
 }
-function lamp(g, high, size, probe, display) {
-  const width = display ? 1.54 : Math.min(1.42, Math.max(0.9, 14 / size))
+function lamp(g, high, size, probe) {
+  const width = 0.9
   const z = width / 2
   rect(g, -z, -z, width, width, 0.12, '#14283e', probe ? '#e5a735' : '#365670', 0.045)
-  const edge = size > 20 && !display ? 0.11 : 0.055
+  const edge = size > 20 ? 0.11 : 0.055
   if (high) {
     g.shadowColor = '#37dca5'
     g.shadowBlur = Math.min(9, size * 0.22)
   }
   rect(g, -z + edge, -z + edge, width - 2 * edge, width - 2 * edge, 0.065, high ? '#60f5bb' : '#38536e')
   g.shadowBlur = 0
-  if (size > 22 && !display) rect(g, -0.24, -0.24, 0.48, 0.065, 0.03, high ? '#ceffeb' : '#57718a')
+  if (size > 22) rect(g, -0.24, -0.24, 0.48, 0.065, 0.03, high ? '#ceffeb' : '#57718a')
 }
 function feedback(g, path, size) {
   g.save()
@@ -195,6 +195,10 @@ export function render(
     marquee,
     guide,
     display = false,
+    areaTool = false,
+    areaLamp,
+    areaPreview,
+    invalidArea,
     loop = [],
     mini = false,
   },
@@ -256,18 +260,67 @@ export function render(
   }
   const visible = (p) =>
     Math.abs((p.x - cx) * size) <= w / 2 + size && Math.abs((p.y - cy) * size) <= h / 2 + size
+  // Snap shared boundaries once in device pixels so adjacent rectangles
+  // tile without antialiasing seams even at fractional zoom or pixel ratio.
+  const snap = (n, origin) => Math.round((origin + (n - 0.5) * size) * ratio)
+  function fillArea(a, color) {
+    const left = snap(a.left, ox),
+      top = snap(a.top, oy)
+    g.setTransform(1, 0, 0, 1, 0, 0)
+    g.fillStyle = color
+    g.fillRect(left, top, snap(a.right + 1, ox) - left, snap(a.bottom + 1, oy) - top)
+    g.setTransform(size * ratio, 0, 0, size * ratio, ox * ratio, oy * ratio)
+  }
+  const fade = display ? 1 : areaTool || mini ? 0 : Math.min(1, Math.max(0, (28 - size) / 16))
+  const active = []
+  if (!loop.length && !mini) {
+    // A lit rectangle always wins an overlap with a dark rectangle.
+    for (const v of board.lamps) {
+      const a = v.area
+      if (
+        a.right + 0.5 < cx - w / (2 * size) ||
+        a.left - 0.5 > cx + w / (2 * size) ||
+        a.bottom + 0.5 < cy - h / (2 * size) ||
+        a.top - 0.5 > cy + h / (2 * size)
+      )
+        continue
+      if (value(v, vm)) active.push(v)
+      else fillArea(a, '#17345110')
+    }
+    for (const v of active) fillArea(v.area, '#20d99d48')
+  }
   for (const v of board.cells.values()) if (visible(v)) drawCell(g, v, vm, size, mini)
   g.globalAlpha = 1
   if (loop.length) feedback(g, loop, size)
-  else if (display || size < 16)
-    for (const v of board.lamps)
-      if (visible(v)) {
-        g.save()
-        g.translate(v.x, v.y)
-        lamp(g, value(v, vm), size, v.kind === 'lamp', display)
-        g.restore()
-      }
-  if (guide) {
+  else if (fade) {
+    g.globalAlpha = fade
+    for (const v of board.lamps) fillArea(v.area, '#203952')
+    for (const v of active) fillArea(v.area, '#60f5bb')
+    g.globalAlpha = 1
+  }
+  function outline(a, color, width) {
+    g.strokeStyle = color
+    g.lineWidth = width / size
+    g.strokeRect(a.left - 0.5, a.top - 0.5, a.w, a.h)
+  }
+  if (areaTool) {
+    for (const v of board.lamps) if (!v.inside) outline(v.area, '#245efa77', 1.5)
+    const target = areaLamp || (hover && board.cells.get(key(hover)))
+    if (target?.lamp) {
+      const a = areaPreview || target.area
+      const color = invalidArea ? '#ce3728' : blue
+      fillArea(a, color + '2b')
+      outline(a, color, 2.5)
+      g.setLineDash([5 / size, 4 / size])
+      g.beginPath()
+      g.moveTo(target.x, target.y)
+      g.lineTo((a.left + a.right) / 2, (a.top + a.bottom) / 2)
+      g.stroke()
+      g.setLineDash([])
+      rect(g, target.x - 0.48, target.y - 0.48, 0.96, 0.96, 0.1, null, color, 3 / size)
+    }
+  }
+  if (guide && !display && !fade) {
     g.setLineDash([0.12, 0.11])
     g.strokeStyle = '#85a8ff'
     g.lineWidth = 0.045
@@ -297,6 +350,7 @@ export function render(
     )
   if (preview) {
     for (const p of preview.cells) {
+      if (preview.ghost && p.lamp && p.area) outline(p.area, preview.error ? '#e34242' : blue, 1.5)
       if (preview.ghost && !preview.error && visible(p)) drawCell(g, p, null, size, false)
       tint(p, preview.error ? '#e34242' : '#2663ff')
     }

@@ -63,7 +63,11 @@ Type a mnemonic and optional hexadecimal digit or click the keys. Enter writes t
 
 ## Building displays
 
-Display levels start with square lamps on the grid. Wire them directly and move them with Select. The default pitch of three leaves two routing tiles between lamps. Keep at least one tile between any two lamps, including diagonally. **Arrange lamps** changes the pitch and moves the level lamps while leaving the wire layer in place. Undo restores the previous layout.
+Display levels start with square lamps on the grid. Wire them directly and move them with Select. The default pitch of three leaves two routing tiles between lamps. Pitch 1 places lamps side by side. **Arrange lamps** changes the pitch and moves the level lamps while leaving the wire layer in place. Undo restores the previous layout.
+
+Choose **Lamp area** (Z), click a lamp and drag a rectangle that includes its tile. You can also drag directly from a lamp to use it as one corner. The area can cover wires and other components. Press Delete with a lamp chosen to reset it to a single tile. Press Escape to return to wiring.
+
+Zoom out or turn on **Display view** to see solid rectangles. Overlapping areas light up whenever any covering lamp is on. For a seven-segment digit, give three lamps horizontal strips and four lamps vertical strips. For a screen, **Arrange lamps** gives each pixel a square matching the pitch and preserves manually drawn areas. Rectangles move, rotate and mirror with their lamps, including inside saved chips.
 
 The verifier reads the actual positions, from left to right and top to bottom. **Use chip lamps** replaces the level lamps with the visible output lamps of your placed chips. For example, line up four GLYPH chips to supply the 12 × 5 screen. Each row must align, and you can leave extra room between letters.
 

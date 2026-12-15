@@ -1,4 +1,4 @@
-import { arrangeLamps, orderedLamps, panelFor } from './panels.mjs'
+import { pixelZone, arrangeLamps, orderedLamps, panelFor } from './panels.mjs'
 import { primitives } from './engine.mjs'
 export const point = (x, y) => ({ x, y })
 export const key = (p) => p.x + ',' + p.y
@@ -39,7 +39,35 @@ export function transform(p, t) {
   let x = t.flip ? -p.x : p.x,
     y = p.y
   for (let i = 0; i < (t.r || 0); i++) [x, y] = [-y, x]
-  return point(x + t.x, y + t.y)
+  const moved = point(x + t.x, y + t.y)
+  if (p.zone) moved.zone = turnZone(p.zone, t)
+  return moved
+}
+// Areas are inclusive offsets from the lamp, independent of its wire and
+// the chip's physical footprint. Transform offsets without translating them.
+function turnZone(z, t) {
+  const orientation = { r: t.r, flip: t.flip, x: 0, y: 0 }
+  return {
+    ...bounds([
+      transform(point(z.left, z.top), orientation),
+      transform(point(z.right, z.bottom), orientation),
+    ]),
+    auto: z.auto,
+  }
+}
+export function containsLamp(area, lamp) {
+  return area.left <= lamp.x && lamp.x <= area.right && area.top <= lamp.y && lamp.y <= area.bottom
+}
+export function setLampArea(d, lamp, area) {
+  if (!lamp?.lamp || lamp.inside) throw Error('Choose a lamp on the current board.')
+  if (!containsLamp(area, lamp)) throw Error('The area must include the lamp tile.')
+  const zone = bounds([
+    point(area.left - lamp.x, area.top - lamp.y),
+    point(area.right - lamp.x, area.bottom - lamp.y),
+  ])
+  if (lamp.kind === 'port')
+    return { ...d, ports: { ...d.ports, [lamp.name]: { ...d.ports[lamp.name], zone } } }
+  return { ...d, nodes: d.nodes.map((n) => (n.id === lamp.owner ? { ...n, zone } : n)) }
 }
 function direction(i, t) {
   return ((t.flip ? 2 - i : i) + (t.r || 0) + 4) % 4
@@ -95,10 +123,12 @@ export function layout(s, d, lib) {
   const lamps = []
   function put(cell) {
     if (cell.lamp) {
-      for (let dx = -1; dx <= 1; dx++)
-        for (let dy = -1; dy <= 1; dy++)
-          if (cells.get(key(point(cell.x + dx, cell.y + dy)))?.lamp)
-            throw Error('Leave at least one routing tile between lamps.')
+      if (!cell.zone && cell.kind === 'port' && !cell.inside && d.lampPitch)
+        cell.zone = pixelZone(d.lampPitch)
+      const z = cell.zone
+      cell.area = z
+        ? bounds([point(cell.x + z.left, cell.y + z.top), point(cell.x + z.right, cell.y + z.bottom)])
+        : bounds([cell])
       lamps.push(cell)
     }
     const k = key(cell)
@@ -145,6 +175,7 @@ export function layout(s, d, lib) {
         inward: v.kind === 'port' ? turn(v.inside ? v.inward : v.mask, n) : 0,
         mask: 0,
       }
+      if (v.zone) cell.zone = turnZone(v.zone, n)
       if ((v.kind === 'port' && !v.inside) || v.exportAs) {
         cell.faces = turn(
           (v.x === f.right ? 1 : 0) |
@@ -249,7 +280,15 @@ export function layout(s, d, lib) {
       lampError = e.message
     }
   }
-  return { cells, frames, lamps, lampError, wires, shape: bounds(cells.values()) }
+  const shape = bounds(cells.values())
+  const extent = lamps.length
+    ? bounds([
+        point(shape.left, shape.top),
+        point(shape.right, shape.bottom),
+        ...lamps.flatMap(({ area: a }) => [point(a.left, a.top), point(a.right, a.bottom)]),
+      ])
+    : shape
+  return { cells, frames, lamps, lampError, wires, shape, extent }
 }
 export const footprint = (s, d, lib) => layout(s, d, lib).shape
 export function segment(a, b) {

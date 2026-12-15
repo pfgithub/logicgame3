@@ -52,8 +52,8 @@ export function orderedLamps(spec, points) {
     if (
       p.x !== sorted[col].x ||
       p.y !== sorted[i - col].y ||
-      (col && p.x - sorted[i - 1].x < 2) ||
-      (i >= w && p.y - sorted[i - w].y < 2)
+      (col && p.x - sorted[i - 1].x < 1) ||
+      (i >= w && p.y - sorted[i - w].y < 1)
     )
       throw Error(
         'Align the lamps in ' +
@@ -64,7 +64,7 @@ export function orderedLamps(spec, points) {
           w +
           ' column' +
           (w === 1 ? '' : 's') +
-          ' with room for wiring.',
+          '.',
       )
   }
   return sorted
@@ -82,13 +82,20 @@ export function physicalPanel(s, d) {
   ).map((p) => p.name)
   return order
 }
+export function pixelZone(pitch) {
+  const start = -Math.floor(pitch / 2),
+    end = start + pitch - 1
+  return { left: start, top: start, right: end, bottom: end, auto: true }
+}
 export function arrangeLamps(s, d, x = 3, y = 0, pitch = 3) {
   const [w, h] = s.panel
   const next = { ...d, ports: { ...d.ports }, lampGrid: true, lampPitch: pitch }
   delete next.panel
   delete next.lampError
   panelFor(s, w, h).cells.forEach((name, i) => {
+    const z = d.ports[name]?.zone
     next.ports[name] = {
+      zone: z && !z.auto ? z : pixelZone(pitch),
       x: x + (i % w) * pitch,
       y: y + Math.floor(i / w) * pitch - Math.floor(((h - 1) * pitch) / 2),
     }

@@ -1,11 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { compile, verify, analyze } from './engine.mjs'
-import { point as p, initial, layout, empty, key, paint, expand } from './grid.mjs'
+import {
+  setLampArea,
+  bounds,
+  repeatPart,
+  place,
+  point as p,
+  initial,
+  layout,
+  empty,
+  key,
+  paint,
+  expand,
+} from './grid.mjs'
 import { traceFeedback } from './diagnostics.mjs'
 import { byName } from './levels.mjs'
 import { value } from './render.mjs'
-import { physicalPanel } from './panels.mjs'
+import { arrangeLamps, physicalPanel } from './panels.mjs'
 
 const simple = { ins: ['A'], outs: ['Y'], fn: (x) => 1 - x, name: 'INV' }
 function wire(s, d, lib, ...turns) {
@@ -87,8 +99,8 @@ test('a passive lamp reads an existing track and stays live in a folded copy', (
     vm.run(bit)
     assert.equal(value(board.lamps[0], vm), !!bit)
   }
-  d.nodes.push(gate('LAMP', 1, 1, 'b'))
-  assert.throws(() => layout(spec, d, {}), /routing tile/)
+  d.nodes.push(gate('LAMP', 1, 0, 'b'))
+  assert.equal(layout(spec, d, {}).lamps.length, 2)
 })
 test('objective lamps are spaced, ordered physically and can be supplied by chips', () => {
   const s = byName.BAR,
@@ -124,4 +136,44 @@ test('objective lamps are spaced, ordered physically and can be supplied by chip
     outer.lamps.map((v) => v.pin),
     ['g.L', 'g.R'],
   )
+})
+
+test('areas contain their lamp, leave wires alone and transform with the circuit', () => {
+  const d = { ...empty(), nodes: [gate('LAMP')] }
+  const lamp = layout(simple, d, {}).lamps[0]
+  const a = bounds([p(-1, 0), p(3, 0)])
+  const strip = setLampArea(d, lamp, a)
+  const view = layout(simple, strip, {})
+  assert.equal(view.shape.w, 1)
+  assert.equal(view.extent.w, 5)
+  assert.deepEqual(view.lamps[0].area, a)
+  for (const offset of [p(1, 0), p(0, -1), p(-1, 0), p(0, 1)])
+    assert.throws(() => setLampArea(strip, lamp, bounds([offset])), /include the lamp/)
+  const rotate = { x: 4, y: -2, r: 1, flip: true }
+  const expected = bounds([p(4, -5), p(4, -1)])
+  const moved = place(empty(), strip, rotate)
+  assert.deepEqual(layout(simple, moved, {}).lamps[0].area, expected)
+  const lib = { strip: { ...simple, design: strip, name: 'strip' } }
+  const nested = { ...empty(), nodes: [{ ...gate('strip'), ...rotate }] }
+  assert.deepEqual(layout(simple, nested, lib).lamps[0].area, expected)
+  const copies = repeatPart(simple, strip, {}, 2, 1, 4, 0)
+  assert.deepEqual(
+    layout(simple, copies, {}).lamps.map((v) => v.area.left),
+    [-1, 4],
+  )
+})
+
+test('dense display grids verify in row order and preserve custom areas after arranging', () => {
+  const s = byName.DIGIT
+  const d = arrangeLamps(s, initial(s), 0, 0, 1)
+  assert.deepEqual(physicalPanel(s, d).cells, s.outs)
+  const v = layout(s, d, {}).lamps[0]
+  const custom = setLampArea(d, v, bounds([p(0, -2), p(4, -2)]))
+  const wide = arrangeLamps(s, custom, 2, 3, 8)
+  const lamps = layout(s, wide, {}).lamps
+  assert.equal(lamps[0].area.w, 5)
+  assert.equal(lamps[1].area.w, 8)
+  assert.equal(lamps[1].area.right + 1, lamps[2].area.left)
+  const flipped = place(empty(), custom, { x: 0, y: 0, r: 1 })
+  assert.equal(layout(s, flipped, {}).lamps[0].area.h, 5)
 })

@@ -1261,3 +1261,20 @@ dialog.traceDialog {
 #sampleLamps .lights {
   width: calc(12px + var(--cols) * 14px);
 }
+#zone[aria-pressed='true'] {
+  background: var(--soft);
+  color: var(--blue);
+}
+#clearArea[hidden] {
+  display: none;
+}
+#canvas[data-tool='zone'] {
+  cursor: crosshair;
+}
+@media (max-width: 1140px) {
+  #viewTools {
+    position: absolute;
+    bottom: 52px;
+    left: 0;
+  }
+}
