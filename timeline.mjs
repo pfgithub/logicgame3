@@ -22,7 +22,7 @@ export function timeline(s, { rows, error }, replay, probes = [], position) {
 
  </div><div id="overview"></div><p id="numbers"></p>
  <div id="sampleLamps"></div><div class="signals"><div id="waves"></div></div>
- <small>${s.step ? 'Samples immediately before the clock edge. ' : s.program ? 'Each input starts with a fresh reset. ' : ''}Select a column to inspect it. Red marks a mismatch. A dash means no reading.</small>`),
+ <small>${s.step ? 'Samples immediately before the clock edge. ' : s.program ? 'Each input starts from the saved state, with one tick of Run low. ' : ''}Select a column to inspect it. Red marks a mismatch. A dash means no reading.</small>`),
     ($('result').textContent = error || 'All ' + rows.length + ' samples match.'))
   $('overview').innerHTML = rows.map((r) => '<i class="' + (r.bad ? 'wrong' : '') + '"></i>').join('')
   $('overview').onclick = (e) => go(Math.floor((rows.length * e.offsetX) / e.currentTarget.clientWidth))

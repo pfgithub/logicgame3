@@ -46,6 +46,7 @@ export function atlas(db, current, load) {
     ['Computer · assembly tools', 'TRIPLE CPU CURSOR ASM'],
     ['', 'MAC EDITOR'],
     ['', 'CONTROL'],
+    ['', 'COMPUTER'],
     ['Software', 'ECHO'],
     ['', 'BLINK FORMULA DOWN'],
     ['', 'CHASE SQUARE FIB'],

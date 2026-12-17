@@ -82,9 +82,11 @@ On clocked levels use **Play** to run continuously. Try COURT with A and D for t
 
 ## Programming
 
-Build the CPU, instruction control, 16-word BANK, PANEL and EDITOR. The editor combines CURSOR, HEX and ASM with two banks for instructions. Software levels use these saved circuits in fixed sockets. A program can change only the sixteen instruction words. Each level keeps its own program.
+Build the CPU, instruction control, 16-word BANK and EDITOR. The editor combines CURSOR, HEX and ASM with two banks for instructions. Then wire them together by hand in **Stored-program computer** (COMPUTER). With Run low, its keypad pins edit memory and each tick returns PC to 0. With Run high, each tick executes the instruction at PC, Out is high while an OUT runs, and on HLT nothing changes, so Halt stays high. Its outputs also show Q, PC, the code word, the cursor address and the assembled key.
 
-Type a mnemonic and optional hexadecimal digit or click the keys. Enter writes through the editor at the cursor. Left and right browse words, Home returns to zero and Backspace replaces the previous word with HLT. Step or Run executes with the selected input. Reset clears the processor and data memory. The checker starts fresh for each input from 0 to F, compares all emitted values in order and requires a halt within 512 clocks.
+Software levels have the same pins as COMPUTER. Place your computer, connect its pins and program it. Memory is nothing special: it is the state of the Delay parts inside your computer, saved with the design like any other state, so two different programs are two different designs.
+
+The assembly console beside the board drives the keypad, Run and In pins and shows the output pins. Click it, then type a mnemonic and optional hexadecimal digit or click the keys. Enter writes through the editor at the cursor. Left and right browse words, Home returns to zero and Backspace replaces the previous word with HLT. Turn on Run and use Step or Play to execute; the clock stops when the computer halts. Restart gives one tick with Run low. The checker starts each input from 0 to F from the saved state, gives one tick with Run low, then runs with Run high. It reads only Out and Halt, compares all emitted values in order and requires a halt within 512 clocks.
 
 ## Building displays
 

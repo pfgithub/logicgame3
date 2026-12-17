@@ -24,7 +24,7 @@ The map is a directed acyclic graph. Follow any ready branch or jump ahead. Comp
 
 6. Tiling — put a full adder's carry pins on opposite edges, place four touching copies as a carry slice, then eight slices as a 32-bit adder. Repeat arbitrary patches with Array. Set brush pitch to route widely spaced buses.
 7. Dedicated machines — make a stopwatch, sequencer, drawing tablet and two-player lamp court. Play them directly on the bench.
-8. Programming tools — build memory banks, a keypad, an instruction encoder, a cursor and an assembly editor. Supply the editor, processor, control and monitor for a fixed machine.
+8. Programming tools — build memory banks, a keypad, an instruction encoder, a cursor and an assembly editor. Wire the editor, processor, control and memory into a stored-program computer, then place it in each software level and program it.
 9. Software — write programs for seven challenges, then return to hardware to optimize multiplication.
 
 Every challenge exposes a timeline of expected inputs and outputs. Compare results, jump between errors and replay a sample on the circuit grid. The software bench compares emitted values in order.

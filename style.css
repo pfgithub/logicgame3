@@ -896,28 +896,24 @@ article input {
   width: 100%;
   margin: 16px 0;
 }
-.software #stage,
-.software #libraryPane,
-.software #statistics,
-.software .status {
-  display: none;
-}
 #console {
-  padding: 24px;
+  flex: none;
+  width: 330px;
+  padding: 16px;
   overflow: auto;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+#console:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 #console h2 {
   font-size: 20px;
 }
-.consoleGrid {
-  display: grid;
-  grid-template-columns: 245px 1fr;
-  gap: 22px;
-}
 #console button {
   margin: 3px;
 }
-#words,
 #monitor {
   background: #15233c;
   color: #c2d2ec;
@@ -926,15 +922,9 @@ article input {
   border-radius: 10px;
   padding: 10px;
 }
-#words {
-  align-self: start;
-}
-#words .cursor {
-  background: #335c9d;
-  color: white;
-}
 #monitor {
   margin: 10px 0;
+  white-space: pre-wrap;
 }
 #console i {
   display: inline-block;
@@ -957,11 +947,6 @@ article input {
 #cpuinfo {
   margin: 12px 0;
 }
-@media (max-width: 950px) {
-  .consoleGrid {
-    grid-template-columns: 1fr;
-  }
-}
 #console button {
   display: inline-flex;
 }
@@ -972,20 +957,8 @@ article input {
 #console #opkeys {
   max-width: 360px;
 }
-#console #words {
-  line-height: 2.2;
-}
 #console #stream {
   overflow-wrap: anywhere;
-}
-#outputLights {
-  background: #15233c;
-  padding: 8px;
-  border-radius: 8px;
-  width: fit-content;
-}
-#console {
-  padding-left: 62px;
 }
 #console button {
   background: var(--raised);

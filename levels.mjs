@@ -1,4 +1,4 @@
-import { projects, counterStart } from './projects.mjs'
+import { projects, counterStart, computerLevel, alu, cpuStep } from './projects.mjs'
 const bits = (x, n = 4) => Array.from({ length: n }, (_, i) => x + i)
 const A = bits('A'),
   B = bits('B'),
@@ -8,7 +8,6 @@ const A = bits('A'),
 const abc = ['A', 'B', 'Cin'],
   ab = abc.slice(0, 2),
   carry = ['Sum', 'Cout']
-export const alu = (a, b, op) => [a, b, a + b, a ^ b][op] & 15
 const ascii = (x) => [32, 65, 66, 67][x]
 export const levels = [
   [
@@ -130,7 +129,7 @@ export const levels = [
     'Execute one instruction per tick. 0 jumps to address D. 1 loads D, 2 adds D, 3 XORs D. Show accumulator Q and program counter PC. Increment PC unless jumping.',
     'Feed Q back to ALU input A and D to B. Store the ALU result. Use a second register for PC, selecting D or PC + 1.',
     null,
-    (s, x) => alu(s & 15, x & 15, x >> 4) | ((x >> 4 ? ((s >> 4) + 1) & 15 : x & 15) << 4),
+    cpuStep,
   ],
   [
     'CHAR',
@@ -301,6 +300,9 @@ levels.push({
   hint: 'Wire A straight across to Z and B across to Y. Then branch down from the A wire into a diode that faces the B wire. Joining the two wires directly would send B to Z as well.',
   fn: (x) => ((x & 1) | (x >> 1)) | ((x & 1) << 1),
 })
+// The computer comes just before the first program level.
+graph.COMPUTER = [graph.ECHO[0] - 0.5, graph.ECHO[1], 'CPU', 'CONTROL', 'EDITOR', 'BANK']
+levels.push(computerLevel)
 levels.forEach((level, index) => {
   const [x, y, ...needs] = graph[level.name]
   Object.assign(level, { index, x, y, needs })

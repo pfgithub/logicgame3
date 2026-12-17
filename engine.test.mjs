@@ -5,8 +5,8 @@ import { compile, verify, primitives } from './engine.mjs'
 import { levels, byName, courseOrder, ready } from './levels.mjs'
 
 import { initial, layout, repeatPart, blueprint, empty, point } from './grid.mjs'
-import { computer, softwareReport } from './machine.mjs'
-import { hardware } from './projects.mjs'
+import { programReport } from './machine.mjs'
+import { contacts, keypad, pin } from './projects.mjs'
 import { analyze } from './engine.mjs'
 test('compose the original course, tile to 32 bits and program the resulting computer', () => {
   const library = {}
@@ -18,7 +18,7 @@ test('compose the original course, tile to 32 bits and program the resulting com
   for (const s of courseOrder.filter(
     (l) =>
       l.index < 21 ||
-      hardware.includes(l.name) ||
+      ['CPU', 'CONTROL', 'PANEL', 'EDITOR', 'COMPUTER'].includes(l.name) ||
       byName.EDITOR.needs.includes(l.name) ||
       l.name === 'BANK',
   )) {
@@ -136,6 +136,28 @@ test('compose the original course, tile to 32 bits and program the resulting com
       case 'PANEL':
         out = s.ins.toReversed()
         break
+      case 'COMPUTER': {
+        // The CPU comes first so the EDITOR can read its PC; its inputs are
+        // filled in once the data path exists.
+        const cpu = gate('CPU', ...range.map(low), low(), low()),
+          id = cpu[0].split('.')[0]
+        const ed = gate('EDITOR', ...keypad, 'Run', ...cpu.slice(4))
+        const code = ed.slice(0, 8),
+          arg = code.slice(0, 4),
+          q = cpu.slice(0, 4)
+        const [c0, c1, imm, input, memory, store, emit, stop] = gate('CONTROL', ...code.slice(4), not(q))
+        const bank = gate('BANK', ...q, ...arg, and(store, 'Run'))
+        const halt = and(stop, 'Run'),
+          active = and('Run', not(stop))
+        range.forEach((i) => {
+          const data = [and(imm, arg[i]), and(input, 'In' + i), and(memory, bank[i])]
+          wires[id + '.D' + i] = [and(data, active), and(cpu[4 + i], halt)]
+        })
+        wires[id + '.Op0'] = and(c0, active)
+        wires[id + '.Op1'] = and(c1, active)
+        out = [...cpu, ...ed, and(emit, 'Run'), halt]
+        break
+      }
       case 'ASM':
       case 'HEX':
         out = range.map((i) => s.ins.filter((k, j) => s.fn(1 << j) & (1 << i)))
@@ -222,16 +244,26 @@ test('compose the original course, tile to 32 bits and program the resulting com
       assert.equal(compile(s, d, library).run((1n << 64n) | 0xffffffffn), 1n << 32n)
     }
   }
-  const wins = Object.fromEntries([...hardware, 'BANK'].map((k) => [k, k]))
-  const build = (words) => computer(library, wins, [...words, ...Array(16 - words.length).fill(160)])
-  const m = build([])
-  assert.deepEqual(m.lamps(0x81), [1, 0, 0, 0, 0, 0, 0, 1])
-  for (let i = 0; i < 16; i++) assert.equal(m.preview(0, i), i)
-  for (const i of [5, 6, 10]) m.key(8, m.preview(i, 0))
-  assert.equal(m.addr, 3)
-  for (let i = 0; i < 3; i++) m.tick(13)
-  assert.deepEqual(m.state.output, [13])
-  assert.equal(m.state.halted, true)
+  // A program level holds one computer; its memory is the state of the
+  // Delay parts inside, typed in through the keypad pins.
+  const computer = (words) => {
+    const s = byName.ECHO,
+      d = { nodes: [{ id: 'm', type: 'COMPUTER' }], wires: {} }
+    for (const k of s.ins) d.wires['m.' + k] = k
+    for (const k of s.outs) d.wires[k] = 'm.' + k
+    const vm = compile(s, d, library)
+    vm.run(4, true)
+    for (const w of [...words, ...Array(16 - words.length).fill(160)]) vm.run(contacts(w >> 4, w & 15) | 8, true)
+    vm.run(4, true)
+    d.state = vm.held()
+    return { d, vm }
+  }
+  const { vm } = computer([0x50, 0x60, 0xa0])
+  // The keypad shows the assembled key, and Code the word at the cursor.
+  assert.equal((vm.run(contacts(5, 0)) >> 20) & 255, 0x50)
+  assert.equal((vm.run(0) >> 8) & 255, 0x50)
+  vm.run(1, true)
+  assert.equal((vm.run(0) >> 16) & 15, 1)
   const programs = {
     CHASE: [0x11, 0x60, 0x12, 0x60, 0x14, 0x60, 0x18, 0x60, 0x14, 0x60, 0x12, 0x60, 0x11, 0x60],
     ECHO: [0x50, 0x60],
@@ -241,9 +273,14 @@ test('compose the original course, tile to 32 bits and program the resulting com
     FIB: [0x11, 0x71, 0x80, 0x60, 0x91, 0x70, 0x81, 0x60, 0x90, 0x71, 0x39, 0x4d, 0x02],
     SQUARE: [0x50, 0x70, 0x71, 0x4b, 0x82, 0x90, 0x72, 0x81, 0x2f, 0x71, 0x03, 0x82, 0x60],
   }
-  for (const [name, words] of Object.entries(programs))
-    assert.equal(softwareReport(byName[name], () => build(words)).error, '', name)
-  assert.match(softwareReport(byName.ECHO, () => build([0x50, 0x60, 0x02])).error, /halt/)
+  for (const [name, words] of Object.entries(programs)) {
+    const report = programReport(byName[name], computer(words).d, library)
+    assert.equal(report.error, '', name)
+    assert.ok(report.cycles > 0)
+  }
+  assert.match(programReport(byName.ECHO, computer([0x50, 0x60, 0x02]).d, library).error, /halt/)
+  // Out and Halt are the only signals the checker reads.
+  assert.ok(pin('Halt') > pin('Out'))
   const screen = compile(byName.SCREEN, library.SCREEN.design, library)
   screen.run(16 + 12 + 1, true)
   assert.equal(screen.run(0), BigInt(library.GLYPH.table[1]) << 45n)
@@ -381,7 +418,7 @@ test('a display must drive the correct physical lamps, not just matching output 
 
 test('every challenge exposes expected samples before construction', () => {
   for (const s of levels) {
-    const { rows, error } = s.program ? softwareReport(s, null) : analyze(s, initial(s), {})
+    const { rows, error } = s.program ? programReport(s, initial(s), {}) : analyze(s, initial(s), {})
     assert.ok(error, s.name)
     assert.ok(
       rows.length &&

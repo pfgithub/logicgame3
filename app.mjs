@@ -40,7 +40,7 @@ import { createGpu } from './gpu.mjs'
 import { arrangeLamps, physicalPanel, lampLabel, panelFor } from './panels.mjs'
 import { traceFeedback } from './diagnostics.mjs'
 import { timeline } from './timeline.mjs'
-import { mountConsole } from './machine.mjs'
+import { mountConsole, programReport } from './machine.mjs'
 import { compile, verify, analyze, bitAt } from './engine.mjs'
 import { levels, byName, ready, missing, courseOrder } from './levels.mjs'
 const $ = (id) => document.getElementById(id),
@@ -221,31 +221,24 @@ function load(i) {
   hover = null
   dialog.close()
   resetTool('select')
-  document.body.classList.toggle('software', !!s.program)
   $('console').hidden = !s.program
-  $('library').disabled = !!s.program
   sidebar()
-  if (s.program) {
-    vm = board = null
-    consoleUI = mountConsole(
-      $('console'),
-      s,
-      db,
-      () => {
-        stopClock()
-        save()
-        queueTrace()
-      },
-      bindLevels,
-      byName,
-    )
-    for (const k of ['playClock', 'tick', 'reset']) $(k).disabled = !consoleUI.step
-    save()
-    return
-  }
-  for (const k of ['playClock', 'tick', 'reset']) $(k).disabled = false
   update()
   fit()
+  // The console drives the pins of the computer placed on the board.
+  if (s.program)
+    consoleUI = mountConsole($('console'), {
+      read: () => (vm && !vm.missing.length ? vm.run(bits) : undefined),
+      drive(next, tick) {
+        bits = next
+        if (tick && vm) {
+          vm.run(bits, true)
+          time++
+          hold()
+        }
+        draw()
+      },
+    })
   if (reset)
     notice('This design no longer fits the rules, since chips are now solid rectangles. It was reset.')
 }
@@ -254,8 +247,6 @@ function sidebar() {
   $('badge').textContent = s.name + (db.wins[s.name] ? ' ✓' : '')
   bindLevels($('mission'))
   truth()
-
-  if (s.program) return
   setupLamps()
   palette()
 }
@@ -317,7 +308,8 @@ function targetGuide() {
 
 function truth() {
   if (s.program) {
-    $('truth').innerHTML = '<span class="label">Software · fixed hardware</span>'
+    $('truth').innerHTML =
+      '<span class="label">Place your COMPUTER and connect its pins. Program it with the console.</span>'
     return
   }
   if (s.panel && (!s.step || s.examples)) return targetGuide()
@@ -388,15 +380,20 @@ $('speed').onchange = () => {
   }
 }
 on('tick', (e) => {
-  if (s.program) {
-    if (consoleUI?.step?.()) stopClock()
-    return
-  }
   if (!$('drawer').hidden) closeTrace()
   if (vm) {
     const n = e.shiftKey ? 1000 : 1
-    for (let i = 0; i < n; i++) vm.run(bits, true)
-    time += n
+    let i = 0
+    while (i < n) {
+      const r = vm.run(bits, true)
+      i++
+      // A program stops the clock where the computer halts.
+      if (consoleUI?.ticked(r)) {
+        stopClock()
+        break
+      }
+    }
+    time += i
     hold()
     draw()
   }
@@ -404,7 +401,6 @@ on('tick', (e) => {
 on('reset', () => {
   stopClock()
   closeTrace()
-  if (s.program) return consoleUI?.reset?.()
   vm?.clear()
   time = 0
   hold()
@@ -424,7 +420,7 @@ function hold() {
 
 function report() {
   stopClock()
-  return s.program ? consoleUI.report() : analyze(s, d, lib)
+  return s.program ? programReport(s, d, lib) : analyze(s, d, lib)
 }
 function closeTrace() {
   clearTimeout(refresh)
@@ -452,7 +448,7 @@ function showTrace(result, keep = false) {
     result,
     (rows, i) => {
       selectedSample = i
-      if (s.program) return consoleUI?.inspect?.(rows[i].bits, rows[i].emission)
+      if (s.program) return vm && consoleUI.inspect(vm, rows[i].bits, rows[i].emission)
       vm?.reset()
       if (s.step) for (let j = 0; j < i; j++) vm?.run(rows[j].bits, true)
       time = s.step ? i : 0
@@ -1472,7 +1468,6 @@ document.addEventListener('pointerdown', (e) => {
   if (!e.target.closest('#popover')) hideMenu()
 })
 function picker() {
-  if (s.program) return
   const r = canvas.getBoundingClientRect()
   const pos = screenPoint(hover || point(cx, cy))
   pop(
@@ -2191,7 +2186,7 @@ function settings() {
     db.light = e.target.value === 'light'
     theme()
     save()
-    if (!s.program) palette()
+    palette()
     draw()
   }
   $('miniToggle').onchange = (e) => {
@@ -2325,7 +2320,7 @@ window.onkeyup = (e) => {
     spaceHeld = false
     if (!panMoved && !dialog.open && $('map').hidden) $('playClock').click()
   }
-  if (!s.program) contact(e, false)
+  contact(e, false)
 }
 window.onblur = () => {
   spaceHeld = false
@@ -2355,14 +2350,6 @@ window.onkeydown = (e) => {
   if (ctrl && k === 'enter') {
     e.preventDefault()
     $('test').click()
-    return
-  }
-  if (s.program && ctrl && k === 't') {
-    e.preventDefault()
-    return $('timeline').click()
-  }
-  if (s.program && k !== 'space' && k !== '.') {
-    if (!ctrl && !e.altKey) consoleUI?.keydown?.(e)
     return
   }
   if (!ctrl && contact(e, true)) return

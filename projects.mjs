@@ -325,14 +325,84 @@ add(
       }),
   },
 )
-export const hardware = ['CPU', 'CONTROL', 'PANEL', 'EDITOR', 'BANK']
+// The stored-program computer, wired by hand from the CPU, CONTROL,
+// EDITOR and BANK chips. With Run low the keypad edits memory and the next
+// tick returns PC to 0. With Run high each tick executes the instruction at
+// PC. On HLT nothing changes, so the machine stays halted until Run drops.
+export const keypad = ['Next', 'Back', 'Home', 'Enter', ...bus('Row'), ...bus('Col'), ...ops]
+export const machinePins = {
+  ins: [...keypad, 'Run', ...bus('In')],
+  outs: [...Q, ...bus('PC'), ...bus('Code', 8), ...bus('Addr'), ...bus('Key', 8), 'Out', 'Halt'],
+}
+export const pin = (name) => 1 << machinePins.outs.indexOf(name)
+const level = (name) => projects.find((s) => s.name === name)
+export const alu = (a, b, op) => [a, b, a + b, a ^ b][op] & 15
+// Mode 0 jumps to D; the others put the ALU result in Q and advance PC.
+export const cpuStep = (s, x) => alu(s & 15, x & 15, x >> 4) | ((x >> 4 ? ((s >> 4) + 1) & 15 : x & 15) << 4)
+function machine(st, x) {
+  const { ed = 0, bank = 0, cpu = 0 } = st || {},
+    run = (x >> 23) & 1,
+    pc = cpu >> 4,
+    q = cpu & 15
+  const edIn = (x & 0x7fffff) | (run << 23) | (pc << 24),
+    shown = level('EDITOR').view(ed, edIn)
+  const c = run ? level('CONTROL').fn((shown >> 4) & 15 | (q === 0 ? 16 : 0)) : 0
+  return { ed, bank, cpu, run, q, edIn, shown, c }
+}
+// Appended to the course after the other levels, so saved indices stay put.
+export const computerLevel = {
+  name: 'COMPUTER',
+  title: 'Stored-program computer',
+  ins: machinePins.ins,
+  outs: machinePins.outs,
+  desc: 'With Run low, the keypad edits memory through the EDITOR and each tick returns PC to 0. With Run high, execute the instruction at PC on each tick, reading In for IN. Out is high while an OUT runs. On HLT change nothing and keep Halt high. Show Q, PC, Code, Addr and Key.',
+  hint: 'Feed Code to CONTROL and Run to the EDITOR as Read. Select the CPU data from the operand, In or the BANK. While Run is low, or on HLT, make the CPU jump: to 0, or to PC itself.',
+  step(st, x) {
+    const m = machine(st, x)
+    if (!m.run) return { ed: level('EDITOR').step(m.ed, m.edIn), bank: m.bank, cpu: m.q }
+    if (m.c & 128) return { ed: m.ed, bank: m.bank, cpu: m.cpu }
+    const arg = m.shown & 15,
+      memory = level('BANK').view(m.bank, arg << 4)
+    const d = (m.c & 4 ? arg : 0) | (m.c & 8 ? (x >> 24) & 15 : 0) | (m.c & 16 ? memory : 0)
+    return {
+      ed: m.ed,
+      bank: m.c & 32 ? level('BANK').step(m.bank, m.q | (arg << 4) | 256) : m.bank,
+      cpu: cpuStep(m.cpu, d | ((m.c & 3) << 4)),
+    }
+  },
+  view(st, x) {
+    const m = machine(st, x)
+    return (m.cpu | ((m.shown & 0xfffff) << 8) | (m.c & 64 ? 1 << 28 : 0) | (m.c & 128 ? 1 << 29 : 0)) >>> 0
+  },
+  // Type random programs, then run each from PC 0 with a random input,
+  // pressing keys while running to show they are ignored.
+  vectors() {
+    let seed = 4242
+    const rnd = (n) => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 16) % n
+    const list = []
+    while (list.length < 2048) {
+      list.push(4)
+      for (let i = 3 + rnd(10); i--; ) {
+        const r = rnd(10)
+        list.push(r < 8 ? contacts(rnd(11), rnd(16)) | 8 : r === 8 ? 1 : 2)
+      }
+      const input = rnd(16) << 24
+      list.push(input | contacts(rnd(11), rnd(16)))
+      for (let i = 4 + rnd(40); i--; ) list.push(input | (1 << 23) | (rnd(4) ? 0 : contacts(rnd(11), rnd(16)) | 8))
+    }
+    return list
+  },
+}
+// A program level runs the computer placed on the board, through the same
+// pins. Each input starts from the design's saved state: one tick with Run
+// low returns PC to 0, then the machine runs until Halt.
 function program(name, title, needs, desc, hint, fn) {
-  add(name, title, needs, ['I0', 'I1', 'I2', 'I3'], Q, desc, hint, { program: true, fn })
+  add(name, title, needs, machinePins.ins, machinePins.outs, desc, hint, { program: true, fn })
 }
 program(
   'ECHO',
   'First boot',
-  hardware.join(' '),
+  'COMPUTER',
   'Write a program that emits the input once and halts. The machine restarts for each input.',
   'Enter IN, OUT, HLT. Each instruction takes one clock.',
   (x) => [x],
