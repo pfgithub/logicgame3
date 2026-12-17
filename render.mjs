@@ -50,6 +50,7 @@ export function value(v, vm, vertical = false) {
   return !!vm && !!signals?.some((k) => vm.read((v.prefix || '') + k))
 }
 function drawCell(g, v, vm, size, mini) {
+  if (v.kind === 'fill') return
   const m = (v.internal || 0) | (v.mask || 0),
     high = value(v, vm),
     col = high ? blue : off

@@ -114,6 +114,22 @@ export function side(cell, i) {
   if (!cell.input || i === cell.dir) return 'out'
   return (i + 2) % 4 === cell.dir ? 'in' : null
 }
+// The sides of a tile that face out of a rectangle.
+function outward(p, box) {
+  return (
+    (p.x === box.right ? 1 : 0) |
+    (p.y === box.bottom ? 2 : 0) |
+    (p.x === box.left ? 4 : 0) |
+    (p.y === box.top ? 8 : 0)
+  )
+}
+// Ports that would be buried inside the chip made from this design, where
+// nothing outside could connect to them.
+export function buried(s, d, lib) {
+  if (s.panel) return []
+  const board = layout(s, d, lib)
+  return Object.keys(d.ports).filter((name) => !outward(d.ports[name], board.shape))
+}
 const cache = new WeakMap()
 export function blueprint(c, lib) {
   if (!cache.has(c)) cache.set(c, layout(c, c.design, lib))
@@ -166,9 +182,11 @@ export function layout(s, d, lib) {
       f = sub.shape
     const pos = (p) => transform(point(p.x - f.x, p.y - f.y), n)
     const frame = (b) => bounds([pos(point(b.left, b.top)), pos(point(b.right, b.bottom))])
-    frames.push({ ...frame(f), owner: n.id, name: c.name, depth: 1 })
+    const box = frame(f)
+    frames.push({ ...box, owner: n.id, name: c.name, depth: 1 })
     for (const b of sub.frames)
       frames.push({ ...frame(b), owner: n.id, name: b.name, depth: b.depth + 1 })
+    const own = new Set()
     for (const v of sub.cells.values()) {
       const cell = {
         ...v,
@@ -184,16 +202,22 @@ export function layout(s, d, lib) {
       }
       if (v.zone) cell.zone = turnZone(v.zone, n)
       if ((v.kind === 'port' && !v.inside) || v.exportAs) {
-        // A terminal is open on every side that is not wired inside the chip,
-        // including sides that face an empty notch of the chip's rectangle.
-        cell.faces = 15 & ~cell.internal
+        // A chip is a solid rectangle. A terminal connects only on the sides
+        // that face out of it, so a terminal off the edge cannot be reached.
+        cell.faces = outward(cell, box)
         cell.pin = n.id + '.' + (v.exportAs || v.name)
         delete cell.exportAs
         pins.push([cell.pin, !v.source])
       }
       if (v.kind === 'wire' && n.r % 2) [cell.h, cell.v] = [v.v, v.h]
       put(cell)
+      own.add(key(cell))
     }
+    // Empty tiles inside the rectangle still belong to the chip.
+    for (let y = box.top; y <= box.bottom; y++)
+      for (let x = box.left; x <= box.right; x++)
+        if (!own.has(x + ',' + y))
+          put({ x, y, kind: 'fill', owner: n.id, inside: true, pin: null, mask: 0, internal: 0 })
   }
   // Wires never share a tile with a part. A wire end facing a part's input or
   // output side connects to it, and parts connect where an output touches an

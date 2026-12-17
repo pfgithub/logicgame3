@@ -24,6 +24,7 @@ import {
   patch,
   place,
   side,
+  buried,
 } from './grid.mjs'
 import { route, exposeSlice } from './routing.mjs'
 import { stretcher, isAttached, differences } from './stretch.mjs'
@@ -177,6 +178,16 @@ function load(i) {
   db.level = i
   s = levels[i]
   d = db.drafts[i] || initial(s, !i)
+  // A draft built under older rules, such as a part inside a chip's empty
+  // corner, starts over rather than being repaired.
+  let reset = false
+  try {
+    layout(s, d, lib)
+  } catch {
+    d = initial(s, !i)
+    delete db.drafts[i]
+    reset = true
+  }
   bits = i ? 0 : 1
   undo = []
   redo = []
@@ -210,6 +221,8 @@ function load(i) {
   for (const k of ['playClock', 'tick', 'reset']) $(k).disabled = false
   update()
   fit()
+  if (reset)
+    notice('This design no longer fits the rules, since chips are now solid rectangles. It was reset.')
 }
 function sidebar() {
   $('mission').innerHTML = missionHeader()
@@ -487,6 +500,20 @@ $('grip').onpointerdown = (e) => {
     showTrace(report(), true)
   }
 }
+// A chip is a solid rectangle, so a port off its edge cannot be reached.
+function warnBuried() {
+  const names = buried(s, d, lib)
+  if (names.length)
+    notice(
+      names.join(', ') +
+        (names.length > 1 ? ' are' : ' is') +
+        " not on the edge of this design, so nothing outside the chip can connect to " +
+        (names.length > 1 ? 'them' : 'it') +
+        '. Move ' +
+        (names.length > 1 ? 'them' : 'it') +
+        ' to the edge.',
+    )
+}
 on('test', () => {
   const result = report()
   $('verdict').textContent = ''
@@ -508,6 +535,7 @@ on('test', () => {
   notice()
   showTrace(result)
   $('verdict').textContent = '✓ ' + s.name + ' complete'
+  if (!s.program) warnBuried()
   const next = ready(db.wins, s.name)[0]
   if (next) {
     $('verdict').innerHTML +=
@@ -587,6 +615,7 @@ on('library', () => {
       save()
       sidebar()
       dialog.close()
+      warnBuried()
     } catch (e) {
       $('error').textContent = e.message
     }
@@ -814,6 +843,7 @@ for (const el of document.querySelectorAll('[data-width]'))
 function detail(v) {
   if (!v) return ''
   const label = v.inside ? lib[d.nodes.find((n) => n.id === v.owner).type].name + ' / ' : ''
+  if (v.kind === 'fill') return label.slice(0, -3)
   if ((v.mask | v.internal) & bridge)
     return (
       label + 'Bridge · horizontal ' + Number(value(v, vm)) + ' · vertical ' + Number(value(v, vm, true))
@@ -1151,7 +1181,9 @@ function matches(q) {
   )
 }
 function previewChip(el, t) {
-  miniature(el, lib[t] ? blueprint(lib[t], lib) : layout(s, single(t), lib))
+  try {
+    miniature(el, lib[t] ? blueprint(lib[t], lib) : layout(s, single(t), lib))
+  } catch {}
 }
 function palette() {
   const a = matches($('search').value),

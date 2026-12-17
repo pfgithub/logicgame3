@@ -13,6 +13,7 @@ import {
   key,
   footprint,
   brushCells,
+  buried,
 } from './grid.mjs'
 import { compile, verify } from './engine.mjs'
 import { levels, byName } from './levels.mjs'
@@ -290,9 +291,8 @@ test('aligning old adder pins maintains connected signals', () => {
   assert.equal(aligned.ports.Cin.y, layout(s, aligned, {}).shape.top)
   assert.equal(exposeSlice(s, aligned, {}), aligned)
 })
-test('a chip terminal connects to a part sitting in the empty corner of the chip', () => {
-  // From a reported XOR: Y sits in the lower AND's empty top-right corner,
-  // directly above that chip's Y terminal.
+test('a chip is a solid rectangle whose terminals connect only out of its edges', () => {
+  // An AND whose top-right corner is empty, with Y in the corner below it.
   const and = { name: 'AND', ins: ['A', 'B'], outs: ['Y'], fn: (x) => +(x === 3) }
   const inner = {
     ...empty(),
@@ -307,20 +307,30 @@ test('a chip terminal connects to a part sitting in the empty corner of the chip
   inner.wires = layout(and, inner, {}).wires
   const lib = { c5: verify(and, inner, {}) }
   const s = levels[3]
-  const d = {
-    ...empty(),
-    ports: { A: p(-5, -2), B: p(-5, -1), Y: p(2, 0) },
-    nodes: [
-      { id: 'g1', type: 'c5', x: 0, y: -2 },
-      { id: 'g2', type: 'c5', x: 0, y: 0 },
-      { id: 'g3', type: 'NOT', x: -3, y: 1 },
-      { id: 'g4', type: 'NOT', x: -3, y: -1 },
-    ],
-    tiles: { '-4,-1': 31, '-5,0': 9, '-4,0': 31, '-3,0': 5, '-4,-2': 7, '-3,-2': 5, '-4,1': 9 },
-  }
-  d.wires = layout(s, d, lib).wires
-  assert.deepEqual([d.wires.Y].flat().sort(), ['g1.Y', 'g2.Y'])
-  assert.deepEqual(verify(s, d, lib).table, [0, 1, 1, 0])
+  const chip = { ...empty(), ports: {}, nodes: [{ id: 'c', type: 'c5', x: 0, y: 0 }] }
+  const board = layout(s, chip, lib)
+  const [box] = board.frames
+  for (let y = box.top; y <= box.bottom; y++)
+    for (let x = box.left; x <= box.right; x++) assert.equal(board.cells.get(x + ',' + y)?.owner, 'c')
+  const y = [...board.cells.values()].find((v) => v.pin === 'c.Y')
+  const notch = p(y.x, y.y - 1)
+  assert.equal(board.cells.get(key(notch)).kind, 'fill')
+  // Nothing can go in the empty corner.
+  const not = { id: 'n', type: 'NOT', ...notch }
+  assert.throws(() => layout(s, { ...chip, nodes: [...chip.nodes, not] }, lib), /occupied/)
+  assert.throws(() => layout(s, { ...chip, tiles: { [key(notch)]: 5 } }, lib), /under a part/)
+  // Y connects out of the right edge, and A and B out of the left edge.
+  const ports = { Y: p(y.x + 1, y.y), A: p(box.left - 1, box.top), B: p(box.left - 1, box.bottom) }
+  const wired = layout(s, { ...chip, ports }, lib).wires
+  assert.deepEqual(wired, { 'c.A': 'A', 'c.B': 'B', Y: 'c.Y' })
+  // A terminal off the edge would be buried in the chip.
+  const extra = [
+    { id: 'e1', type: 'NOT', x: 0, y: 0 },
+    { id: 'e2', type: 'NOT', x: -1, y: 1 },
+  ]
+  const deep = { ...inner, nodes: [...inner.nodes, ...extra] }
+  assert.deepEqual(buried(and, deep, {}), ['Y'])
+  assert.deepEqual(buried(and, inner, {}), [])
 })
 
 test('a diode on the board takes input at its back and drives its front', () => {
