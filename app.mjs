@@ -63,7 +63,10 @@ const readSave = (name) =>
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => resolve(null)
   })
-const db = (await readSave('workbench-v4')) || {
+// Raise this whenever a change means earlier saves can no longer be read.
+// Saves under any other key are ignored.
+const SAVE = 'workbench-v5'
+const db = (await readSave(SAVE)) || {
   level: 0,
   drafts: {},
   lib: {},
@@ -172,7 +175,7 @@ function save() {
   tx.oncomplete = () => {
     $('saved').innerHTML = '<i></i>Saved locally'
   }
-  tx.objectStore('game').put(db, 'workbench-v4')
+  tx.objectStore('game').put(db, SAVE)
 }
 function load(i) {
   stopClock()
