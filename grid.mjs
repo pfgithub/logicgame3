@@ -114,6 +114,27 @@ export function side(cell, i) {
   if (!cell.input || i === cell.dir) return 'out'
   return (i + 2) % 4 === cell.dir ? 'in' : null
 }
+// Whether cells laid out on their own could join a board, checked only
+// where they land and at their edges: the same errors a full layout would
+// raise for overlap and for wire edges that do not pair up.
+export function clash(board, cells) {
+  const at = new Map(cells.map((c) => [key(c), c]))
+  const wire = (v) => v?.kind === 'wire' && !v.inside
+  for (const c of cells) {
+    const v = board.cells.get(key(c))
+    if (v) return wire(v) !== wire(c) ? 'A wire cannot run under a part.' : 'That tile is occupied.'
+  }
+  for (const c of cells) {
+    if (!wire(c)) continue
+    for (let i = 0; i < 4; i++) {
+      const n = board.cells.get(key(step(c, i))),
+        o = (i + 2) % 4
+      if (!wire(n) || at.has(key(n))) continue
+      if (!(c.mask & (1 << i)) !== !(n.mask & (1 << o))) return 'Unpaired tile edge'
+    }
+  }
+  return ''
+}
 // The sides of a tile that face out of a rectangle.
 function outward(p, box) {
   return (
@@ -135,13 +156,122 @@ export function blueprint(c, lib) {
   if (!cache.has(c)) cache.set(c, layout(c, c.design, lib))
   return cache.get(c)
 }
+const spot = (x, y) => (x + 1048576) * 2097152 + (y + 1048576)
+// The occupied tiles of a layout, read like a Map keyed by "x,y" but
+// stored by number, so a layout never builds a string per tile.
+class Cells {
+  constructor(list, at) {
+    this.list = list
+    this.at = at
+  }
+  get size() {
+    return this.list.length
+  }
+  get(k) {
+    if (typeof k !== 'string') return undefined
+    const comma = k.indexOf(',')
+    const i = this.at.get(spot(+k.slice(0, comma), +k.slice(comma + 1)))
+    return i === undefined ? undefined : this.list[i]
+  }
+  has(k) {
+    return this.get(k) !== undefined
+  }
+  values() {
+    return this.list.values()
+  }
+  *keys() {
+    for (const v of this.list) yield v.x + ',' + v.y
+  }
+  *entries() {
+    for (const v of this.list) yield [v.x + ',' + v.y, v]
+  }
+  [Symbol.iterator]() {
+    return this.entries()
+  }
+  forEach(f) {
+    for (const v of this.list) f(v, v.x + ',' + v.y, this)
+  }
+}
+// The tiles of one placed chip, positioned and turned. A chip that has not
+// moved keeps the same tiles between layouts, so they are made once. The
+// connection pass never writes to the inner tiles, only to the terminals,
+// which every layout copies.
+const serials = new WeakMap()
+let serial = 0
+const expansions = new Map()
+let expanded = 0
+function placed(n, c, lib) {
+  if (!serials.has(c)) serials.set(c, ++serial)
+  const k = serials.get(c) + '|' + n.id + '|' + n.x + '|' + n.y + '|' + (n.r || 0) + '|' + (n.flip ? 1 : 0)
+  let e = expansions.get(k)
+  if (e) {
+    expansions.delete(k)
+    expansions.set(k, e)
+    return e
+  }
+  const sub = blueprint(c, lib),
+    f = sub.shape
+  const pos = (p) => transform(point(p.x - f.x, p.y - f.y), n)
+  const frame = (b) => bounds([pos(point(b.left, b.top)), pos(point(b.right, b.bottom))])
+  const box = frame(f)
+  const frames = [{ ...box, owner: n.id, name: c.name, depth: 1 }]
+  for (const b of sub.frames) frames.push({ ...frame(b), owner: n.id, name: b.name, depth: b.depth + 1 })
+  const cells = [],
+    terminals = [],
+    own = new Set()
+  const prefix = n.id + '.'
+  for (const v of sub.cells.values()) {
+    const cell = {
+      ...v,
+      ...pos(v),
+      owner: n.id,
+      inside: true,
+      prefix: prefix + (v.prefix || ''),
+      pin: null,
+      dir: direction(v.dir || 0, n),
+      internal: turn(v.internal || 0, n) | turn(v.mask, n),
+      inward: v.kind === 'port' ? turn(v.inside ? v.inward : v.mask, n) : 0,
+      mask: 0,
+    }
+    if (v.zone) cell.zone = turnZone(v.zone, n)
+    if ((v.kind === 'port' && !v.inside) || v.exportAs) {
+      // A chip is a solid rectangle. A terminal connects only on the sides
+      // that face out of it, so a terminal off the edge cannot be reached.
+      cell.faces = outward(cell, box)
+      cell.pin = n.id + '.' + (v.exportAs || v.name)
+      delete cell.exportAs
+      terminals.push(cell)
+    } else cells.push(cell)
+    if (v.kind === 'wire' && n.r % 2) [cell.h, cell.v] = [v.v, v.h]
+    own.add(spot(cell.x, cell.y))
+  }
+  // Empty tiles inside the rectangle still belong to the chip.
+  for (let y = box.top; y <= box.bottom; y++)
+    for (let x = box.left; x <= box.right; x++)
+      if (!own.has(spot(x, y)))
+        cells.push({ x, y, kind: 'fill', owner: n.id, inside: true, pin: null, mask: 0, internal: 0 })
+  e = { frames, cells, terminals }
+  expansions.set(k, e)
+  expanded += cells.length
+  // Keep recent placements only, up to a bounded number of tiles.
+  for (const [old, x] of expansions) {
+    if (expanded <= 400000 || old === k) break
+    expansions.delete(old)
+    expanded -= x.cells.length
+  }
+  return e
+}
 // A layout contains only occupied tiles. Nested cells retain their path into
 // the simulator and their internal wire edges, separate from external pins.
 export function layout(s, d, lib) {
-  const cells = new Map(),
-    frames = [],
+  const frames = [],
     pins = []
   const lamps = []
+  // Cells by number for the connection pass, which looks up every
+  // neighbor; the string-keyed map is what callers read.
+  const list = [],
+    at = new Map(),
+    cells = new Cells(list, at)
   function put(cell) {
     if (cell.lamp) {
       if (!cell.zone && cell.kind === 'port' && !cell.inside && d.lampPitch)
@@ -152,9 +282,10 @@ export function layout(s, d, lib) {
         : bounds([cell])
       lamps.push(cell)
     }
-    const k = key(cell)
-    if (cells.has(k)) throw Error('That tile is occupied.')
-    cells.set(k, cell)
+    const n = spot(cell.x, cell.y)
+    if (at.has(n)) throw Error('That tile is occupied.')
+    at.set(n, list.length)
+    list.push(cell)
   }
   for (const [name, p] of Object.entries(d.ports)) {
     const source = s.ins.includes(name)
@@ -178,119 +309,110 @@ export function layout(s, d, lib) {
       if (input) pins.push([input, false])
       continue
     }
-    const sub = blueprint(c, lib),
-      f = sub.shape
-    const pos = (p) => transform(point(p.x - f.x, p.y - f.y), n)
-    const frame = (b) => bounds([pos(point(b.left, b.top)), pos(point(b.right, b.bottom))])
-    const box = frame(f)
-    frames.push({ ...box, owner: n.id, name: c.name, depth: 1 })
-    for (const b of sub.frames)
-      frames.push({ ...frame(b), owner: n.id, name: b.name, depth: b.depth + 1 })
-    const own = new Set()
-    for (const v of sub.cells.values()) {
-      const cell = {
-        ...v,
-        ...pos(v),
-        owner: n.id,
-        inside: true,
-        prefix: n.id + '.' + (v.prefix || ''),
-        pin: null,
-        dir: direction(v.dir || 0, n),
-        internal: turn(v.internal || 0, n) | turn(v.mask, n),
-        inward: v.kind === 'port' ? turn(v.inside ? v.inward : v.mask, n) : 0,
-        mask: 0,
-      }
-      if (v.zone) cell.zone = turnZone(v.zone, n)
-      if ((v.kind === 'port' && !v.inside) || v.exportAs) {
-        // A chip is a solid rectangle. A terminal connects only on the sides
-        // that face out of it, so a terminal off the edge cannot be reached.
-        cell.faces = outward(cell, box)
-        cell.pin = n.id + '.' + (v.exportAs || v.name)
-        delete cell.exportAs
-        pins.push([cell.pin, !v.source])
-      }
-      if (v.kind === 'wire' && n.r % 2) [cell.h, cell.v] = [v.v, v.h]
+    const e = placed(n, c, lib)
+    for (const b of e.frames) frames.push(b)
+    for (const cell of e.cells) put(cell)
+    // Terminals get their links written below, so each layout has its own.
+    for (const terminal of e.terminals) {
+      const cell = { ...terminal }
       put(cell)
-      own.add(key(cell))
+      pins.push([cell.pin, !cell.source])
     }
-    // Empty tiles inside the rectangle still belong to the chip.
-    for (let y = box.top; y <= box.bottom; y++)
-      for (let x = box.left; x <= box.right; x++)
-        if (!own.has(x + ',' + y))
-          put({ x, y, kind: 'fill', owner: n.id, inside: true, pin: null, mask: 0, internal: 0 })
   }
   // Wires never share a tile with a part. A wire end facing a part's input or
   // output side connects to it, and parts connect where an output touches an
   // input. Anything else that touches stays apart.
-  for (const [k, mask] of Object.entries(d.tiles)) {
-    if (cells.has(k)) throw Error('A wire cannot run under a part.')
-    put({ ...unpack(k), kind: 'wire', mask })
+  for (const k in d.tiles) {
+    const comma = k.indexOf(','),
+      x = +k.slice(0, comma),
+      y = +k.slice(comma + 1)
+    if (at.has(spot(x, y))) throw Error('A wire cannot run under a part.')
+    put({ x, y, kind: 'wire', mask: d.tiles[k] })
   }
-  const parents = new Map(),
-    drivers = new Map()
-  function find(k) {
-    let root = k
-    while (parents.has(root)) root = parents.get(root)
-    if (k !== root) parents.set(k, root)
+  // Union-find over numbered channels: two per cell for the lanes of a
+  // bridge, then one per pin name.
+  const N = list.length,
+    ids = new Map()
+  pins.forEach(([name], j) => ids.set(name, 2 * N + j))
+  const parent = new Int32Array(2 * N + pins.length).map((_, i) => i)
+  function find(i) {
+    let root = i
+    while (parent[root] !== root) root = parent[root]
+    while (parent[i] !== root) {
+      const next = parent[i]
+      parent[i] = root
+      i = next
+    }
     return root
   }
   function join(a, b) {
     a = find(a)
     b = find(b)
-    if (a !== b) parents.set(b, a)
+    if (a !== b) parent[b] = a
   }
-  function channel(cell, i) {
-    if (cell.pin) return cell.pin
-    if (cell.kind === 'gate') return cell.input && i !== cell.dir ? cell.input : cell.out
-    return '@' + key(cell) + (cell.mask & bridge && i % 2 ? 'v' : '')
+  function channel(ci, i) {
+    const cell = list[ci]
+    if (cell.pin) return ids.get(cell.pin)
+    if (cell.kind === 'gate') return ids.get(cell.input && i !== cell.dir ? cell.input : cell.out)
+    return 2 * ci + (cell.mask & bridge && i % 2 ? 1 : 0)
   }
-  const links = new Map()
-  const link = (cell, i) => links.set(cell, (links.get(cell) || 0) | (1 << i))
-  for (const cell of cells.values()) {
+  const links = new Uint8Array(N)
+  const dx = [1, 0, -1, 0],
+    dy = [0, 1, 0, -1]
+  for (let ci = 0; ci < N; ci++) {
+    const cell = list[ci]
     if (cell.inside && !cell.pin) continue
+    const wire = cell.kind === 'wire'
     for (let i = 0; i < 4; i++) {
+      if (wire && !(cell.mask & (1 << i))) continue
+      const ni = at.get(spot(cell.x + dx[i], cell.y + dy[i]))
+      if (ni === undefined) continue
       const o = (i + 2) % 4,
-        n = cells.get(key(step(cell, i)))
-      if (!n) continue
-      if (cell.kind === 'wire') {
-        if (!(cell.mask & (1 << i))) continue
+        n = list[ni]
+      if (wire) {
         if (n.kind === 'wire' && !n.inside) {
           if (!(n.mask & (1 << o))) throw Error('Unpaired tile edge')
-          join(channel(cell, i), channel(n, o))
+          join(channel(ci, i), channel(ni, o))
         } else if (side(n, o)) {
-          join(channel(cell, i), channel(n, o))
-          link(n, o)
+          join(channel(ci, i), channel(ni, o))
+          links[ni] |= 1 << o
         }
       } else if (n.owner !== cell.owner && side(cell, i) === 'out' && side(n, o) === 'in') {
-        join(channel(cell, i), channel(n, o))
-        link(cell, i)
-        link(n, o)
+        join(channel(ci, i), channel(ni, o))
+        links[ci] |= 1 << i
+        links[ni] |= 1 << o
       }
     }
   }
-  for (const [cell, m] of links) cell.mask = m
+  for (let ci = 0; ci < N; ci++) {
+    const cell = list[ci]
+    if (links[ci] || (cell.kind !== 'wire' && !(cell.inside && !cell.pin))) cell.mask = links[ci]
+  }
+  const drivers = new Map()
   for (const [name, source] of pins)
     if (source) {
-      const k = find(name)
+      const k = find(ids.get(name))
       if (!drivers.has(k)) drivers.set(k, [])
       drivers.get(k).push(name)
     }
-  const signals = (k) => drivers.get(find(k)) || []
+  const none = []
+  const signals = (i) => drivers.get(find(i)) || none
   const wires = {}
   for (const [name, source] of pins)
     if (!source) {
-      const a = signals(name)
+      const a = signals(ids.get(name))
       if (a.length) wires[name] = a.length === 1 ? a[0] : a
     }
-  for (const v of cells.values()) {
+  for (let ci = 0; ci < N; ci++) {
+    const v = list[ci]
     if (v.inside) continue
     if (v.kind === 'wire' || v.kind === 'lamp') {
-      v.h = signals(channel(v, 0))
-      v.v = signals(channel(v, 1))
+      v.h = signals(channel(ci, 0))
+      v.v = signals(channel(ci, 1))
     } else if (v.kind === 'gate') {
       v.h = [v.out]
-      v.v = signals(v.input)
-    } else v.h = v.source ? [v.name] : signals(v.name)
+      v.v = signals(ids.get(v.input))
+    } else v.h = v.source ? [v.name] : signals(ids.get(v.name))
   }
   let lampError
   if (d.lampGrid === 'nested') {

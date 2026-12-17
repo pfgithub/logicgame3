@@ -1,6 +1,6 @@
 # Relay
 
-Run `npm start` with Python 3 and npm available, then open [the workbench](http://127.0.0.1:8765/). The server listens on all interfaces at `0.0.0.0:8765`. No dependency install or build is required. Run `npm test` with Node 22 or later to exercise the course and benchmark the executor. The game outline is in [GAME.md](GAME.md).
+Run `npm start` with Python 3 and npm available, then open [the workbench](http://127.0.0.1:8765/). The server listens on all interfaces at `0.0.0.0:8765`. No dependency install or build is required. The board draws with WebGL2, so use a current browser with hardware acceleration on; without WebGL2 the page shows an error instead of the workbench. Run `npm test` with Node 22 or later to exercise the course and benchmark the executor. The game outline is in [GAME.md](GAME.md).
 
 ## Course map
 
@@ -106,6 +106,12 @@ A red path traces a combinational cycle, including the affected lanes of bridges
 The download button in the header saves the current level as a `.relay.json` file. It holds the draft, the input switch settings and every saved chip the draft uses, so the file shows the whole circuit on its own.
 
 The redesigned workbench starts fresh. It stores drafts, chip revisions, progress, programs, and settings in the browser’s IndexedDB under `workbench-v3`. Saves from earlier versions are not loaded, because wires used to run under parts.
+
+## Rendering
+
+The board draws on the GPU. Each kind of tile, such as a wire with a given set of arms, a NOT facing east or a port named A0, is painted once into a sprite texture, at several levels of detail and in each combination of signal values. Every tile on the board is then one instanced quad that picks its sprite, so panning and zooming upload nothing. Signal values live in a small texture with one entry per net, so a simulation step uploads only that texture. A 2D canvas on top draws chip names, the selection, hover marks and drag previews.
+
+A layout looks up tiles by number rather than by string, and keeps the expanded tiles of each placed chip between layouts until the chip moves. Dragging a part or placing one from the sidebar checks only the tiles it would land on and lays out the whole board once, on drop.
 
 ## Execution and checking
 

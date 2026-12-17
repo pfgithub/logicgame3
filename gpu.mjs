@@ -1,0 +1,524 @@
+// WebGL2 board renderer. Every tile is one instanced quad that samples a
+// sprite drawn once by the 2D cell painter, so the look stays identical.
+// Signal values live in a small texture of nets, so a simulation step
+// uploads only that texture and panning uploads nothing at all.
+import { glyph, theme, rgba } from './render.mjs'
+
+// A sprite covers a tile plus a margin, since leads and glows overhang.
+const PAD = 0.125,
+  SPAN = 1 + 2 * PAD
+// Detailed sprites for close zoom, and small ones for four coarser levels
+// of detail, each with four signal states (horizontal and vertical lanes).
+const LEVELS = [4, 6, 9, 12]
+const NET_WIDTH = 2048
+
+const VERTEX = `#version 300 es
+in vec2 corner;
+in vec2 pos;
+in uint sprite;
+in uint hNet;
+in uint vNet;
+uniform vec4 view; // cx, cy, size, unused (CSS pixels)
+uniform vec2 screen; // CSS pixels
+uniform sampler2D nets;
+uniform int level; // 0-3 small, 4 detailed
+uniform int perRow;
+uniform int perLayer;
+out vec3 uv;
+float net(uint i) {
+  return texelFetch(nets, ivec2(int(i) % ${NET_WIDTH}, int(i) / ${NET_WIDTH}), 0).r;
+}
+void main() {
+  vec2 p = (pos - view.xy + (corner - 0.5) * ${SPAN.toFixed(3)}) * view.z + screen * 0.5;
+  gl_Position = vec4(p.x / screen.x * 2.0 - 1.0, 1.0 - p.y / screen.y * 2.0, 0.0, 1.0);
+  int state = (net(hNet) > 0.5 ? 2 : 0) + (net(vNet) > 0.5 ? 1 : 0);
+  int s = level == 4 ? int(sprite) * 4 + state : int(sprite) * 16 + level * 4 + state;
+  int c = s % perLayer;
+  uv = vec3((vec2(c % perRow, c / perRow) + corner) / float(perRow), float(s / perLayer));
+}`
+const FRAGMENT = `#version 300 es
+precision highp float;
+precision highp sampler2DArray;
+in vec3 uv;
+uniform sampler2DArray sprites;
+uniform float alpha;
+out vec4 color;
+void main() {
+  color = texture(sprites, uv) * alpha;
+}`
+
+// Rounded rectangles for chip frames, veils and lamp areas.
+const RECT_VERTEX = `#version 300 es
+in vec2 corner;
+in vec4 box; // left, top, width, height in tiles
+in vec4 fill;
+in vec4 stroke;
+in vec2 shape; // radius, stroke width in tiles
+uniform vec4 view;
+uniform vec2 screen;
+out vec2 local;
+out vec2 half_;
+out vec4 vFill;
+out vec4 vStroke;
+out vec2 vShape;
+void main() {
+  float grow = shape.y + 2.0 / view.z;
+  vec2 size = box.zw + 2.0 * grow;
+  local = (corner - 0.5) * size;
+  half_ = box.zw * 0.5;
+  vec2 p = (box.xy + box.zw * 0.5 + local - view.xy) * view.z + screen * 0.5;
+  gl_Position = vec4(p.x / screen.x * 2.0 - 1.0, 1.0 - p.y / screen.y * 2.0, 0.0, 1.0);
+  vFill = fill;
+  vStroke = stroke;
+  vShape = shape;
+}`
+const RECT_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 local;
+in vec2 half_;
+in vec4 vFill;
+in vec4 vStroke;
+in vec2 vShape;
+uniform float alpha;
+out vec4 color;
+void main() {
+  float r = min(vShape.x, min(half_.x, half_.y));
+  vec2 q = abs(local) - half_ + r;
+  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+  float aa = fwidth(d);
+  float inside = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, d);
+  float w = vShape.y * 0.5;
+  float edge = w > 0.0 ? 1.0 - smoothstep(w - aa * 0.5, w + aa * 0.5, abs(d)) : 0.0;
+  vec4 f = vec4(vFill.rgb * vFill.a, vFill.a) * inside;
+  vec4 s = vec4(vStroke.rgb * vStroke.a, vStroke.a) * edge;
+  color = (s + f * (1.0 - s.a)) * alpha;
+}`
+
+// Grid lines, matching the 2D board: one CSS pixel wide, a heavier line
+// every eighth, and coarser spacing when zoomed out.
+const GRID_VERTEX = `#version 300 es
+in vec2 corner;
+void main() { gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0); }`
+const GRID_FRAGMENT = `#version 300 es
+precision highp float;
+uniform vec4 view;
+uniform vec2 screen;
+uniform float ratio;
+uniform float stride;
+uniform vec4 minor;
+uniform vec4 major;
+uniform float alpha;
+out vec4 color;
+float line(float css, float origin) {
+  float step_ = view.z * stride;
+  float i = floor((css - origin) / step_);
+  float at = origin + i * step_;
+  float n = i * stride;
+  if (css - at >= 1.0) return 0.0;
+  return mod(n, stride * 8.0) < 0.5 ? 2.0 : 1.0;
+}
+void main() {
+  vec2 css = vec2(gl_FragCoord.x, float(screen.y * ratio) - gl_FragCoord.y) / ratio;
+  vec2 origin = screen * 0.5 - view.xy * view.z - view.z * 0.5;
+  float k = max(line(css.x, origin.x), line(css.y, origin.y));
+  if (k == 0.0) discard;
+  vec4 c = k > 1.5 ? major : minor;
+  color = vec4(c.rgb, 1.0) * alpha;
+}`
+
+function compileProgram(gl, vs, fs) {
+  const p = gl.createProgram()
+  for (const [type, src] of [
+    [gl.VERTEX_SHADER, vs],
+    [gl.FRAGMENT_SHADER, fs],
+  ]) {
+    const s = gl.createShader(type)
+    gl.shaderSource(s, src)
+    gl.compileShader(s)
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s))
+    gl.attachShader(p, s)
+  }
+  gl.linkProgram(p)
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p))
+  const u = {}
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS)
+  for (let i = 0; i < n; i++) {
+    const name = gl.getActiveUniform(p, i).name
+    u[name] = gl.getUniformLocation(p, name)
+  }
+  return { p, u, a: (name) => gl.getAttribLocation(p, name) }
+}
+
+// Sprites in a texture array, drawn on demand and uploaded per layer.
+class Atlas {
+  constructor(gl, px, perGlyph, draw) {
+    this.gl = gl
+    this.px = px
+    this.perGlyph = perGlyph
+    this.draw = draw
+    this.layerPx = 2048
+    this.perRow = this.layerPx / px
+    this.perLayer = this.perRow * this.perRow
+    this.reset()
+  }
+  reset() {
+    this.layers = []
+    this.dirty = new Set()
+    this.count = 0
+    this.capacity = 0
+    if (this.texture) this.gl.deleteTexture(this.texture)
+    this.texture = null
+  }
+  add(cell) {
+    const gl = this.gl
+    for (let i = 0; i < this.perGlyph; i++) {
+      const s = this.count * this.perGlyph + i,
+        layer = Math.floor(s / this.perLayer),
+        c = s % this.perLayer
+      if (!this.layers[layer]) {
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = this.layerPx
+        this.layers[layer] = canvas.getContext('2d')
+      }
+      const g = this.layers[layer]
+      const x = (c % this.perRow) * this.px,
+        y = Math.floor(c / this.perRow) * this.px
+      g.save()
+      g.beginPath()
+      g.rect(x, y, this.px, this.px)
+      g.clip()
+      g.clearRect(x, y, this.px, this.px)
+      g.translate(x + this.px / 2, y + this.px / 2)
+      g.scale(this.px / SPAN, this.px / SPAN)
+      this.draw(g, cell, i)
+      g.restore()
+      this.dirty.add(layer)
+    }
+    return this.count++
+  }
+  upload() {
+    const gl = this.gl
+    if (!this.dirty.size) return
+    if (this.layers.length > this.capacity) {
+      if (this.texture) gl.deleteTexture(this.texture)
+      this.capacity = Math.max(1, this.layers.length * 2)
+      this.texture = gl.createTexture()
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texture)
+      const levels = Math.log2(this.layerPx) + 1
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels, gl.RGBA8, this.layerPx, this.layerPx, this.capacity)
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      this.dirty = new Set(this.layers.keys())
+    }
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texture)
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
+    for (const layer of this.dirty)
+      gl.texSubImage3D(
+        gl.TEXTURE_2D_ARRAY,
+        0,
+        0,
+        0,
+        layer,
+        this.layerPx,
+        this.layerPx,
+        1,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        this.layers[layer].canvas,
+      )
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+    gl.generateMipmap(gl.TEXTURE_2D_ARRAY)
+    this.dirty.clear()
+  }
+}
+
+// Everything that changes how a cell looks, apart from its signals.
+function glyphKey(v) {
+  return (
+    v.kind +
+    '|' +
+    ((v.internal || 0) | (v.mask || 0)) +
+    '|' +
+    (v.lamp ? 1 : 0) +
+    (v.inside ? 1 : 0) +
+    (v.pin ? 1 : 0) +
+    (v.source ? 1 : 0) +
+    (v.input ? 1 : 0) +
+    '|' +
+    (v.tint || '') +
+    '|' +
+    (v.kind === 'port' ? v.name : '') +
+    '|' +
+    (v.type || '') +
+    '|' +
+    (v.dir || 0)
+  )
+}
+
+const STRIDE = 20 // x, y as floats; sprite, horizontal net, vertical net as uints
+
+export function createGpu(canvas) {
+  const gl = canvas.getContext('webgl2', { premultipliedAlpha: true, antialias: false })
+  if (!gl) return null
+  const tiles = compileProgram(gl, VERTEX, FRAGMENT)
+  const rects = compileProgram(gl, RECT_VERTEX, RECT_FRAGMENT)
+  const grid = compileProgram(gl, GRID_VERTEX, GRID_FRAGMENT)
+  const quad = gl.createBuffer()
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad)
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW)
+
+  const gridVao = gl.createVertexArray()
+  gl.bindVertexArray(gridVao)
+  gl.enableVertexAttribArray(grid.a('corner'))
+  gl.vertexAttribPointer(grid.a('corner'), 2, gl.FLOAT, false, 0, 0)
+  gl.bindVertexArray(null)
+  const glyphs = new Map()
+  let themeKey = ''
+  const large = new Atlas(gl, 128, 4, (g, v, i) => glyph(g, v, !!(i & 2), !!(i & 1), 64))
+  const small = new Atlas(gl, 32, 16, (g, v, i) =>
+    glyph(g, v, !!(i & 2), !!(i & 1), LEVELS[i >> 2]),
+  )
+  function glyphOf(v) {
+    const k = glyphKey(v)
+    let id = glyphs.get(k)
+    if (id === undefined) {
+      id = large.add(v)
+      small.add(v)
+      glyphs.set(k, id)
+    }
+    return id
+  }
+
+  function layer() {
+    const vao = gl.createVertexArray(),
+      buffer = gl.createBuffer()
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, quad)
+    gl.enableVertexAttribArray(tiles.a('corner'))
+    gl.vertexAttribPointer(tiles.a('corner'), 2, gl.FLOAT, false, 0, 0)
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+    const attr = (name, size, offset, int) => {
+      const at = tiles.a(name)
+      gl.enableVertexAttribArray(at)
+      if (int) gl.vertexAttribIPointer(at, size, gl.UNSIGNED_INT, STRIDE, offset)
+      else gl.vertexAttribPointer(at, size, gl.FLOAT, false, STRIDE, offset)
+      gl.vertexAttribDivisor(at, 1)
+    }
+    attr('pos', 2, 0)
+    attr('sprite', 1, 8, true)
+    attr('hNet', 1, 12, true)
+    attr('vNet', 1, 16, true)
+    gl.bindVertexArray(null)
+    return { vao, buffer, count: 0 }
+  }
+  const under = layer(),
+    over = layer()
+
+  function rectLayer() {
+    const vao = gl.createVertexArray(),
+      buffer = gl.createBuffer()
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, quad)
+    gl.enableVertexAttribArray(rects.a('corner'))
+    gl.vertexAttribPointer(rects.a('corner'), 2, gl.FLOAT, false, 0, 0)
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+    let offset = 0
+    for (const [name, size] of [
+      ['box', 4],
+      ['fill', 4],
+      ['stroke', 4],
+      ['shape', 2],
+    ]) {
+      const at = rects.a(name)
+      gl.enableVertexAttribArray(at)
+      gl.vertexAttribPointer(at, size, gl.FLOAT, false, 14 * 4, offset)
+      gl.vertexAttribDivisor(at, 1)
+      offset += size * 4
+    }
+    gl.bindVertexArray(null)
+    return { vao, buffer, count: 0 }
+  }
+  const below = rectLayer(),
+    veils = rectLayer(),
+    above = rectLayer()
+
+  const netTexture = gl.createTexture()
+  let netRows = 0
+  let built = null,
+    nets = [],
+    netIndex = new Map(),
+    stamped = null
+
+  function netOf(prefix, list) {
+    if (!list?.length) return 0
+    const k = prefix + '\u0001' + list.join(',')
+    let i = netIndex.get(k)
+    if (i === undefined) {
+      i = nets.length
+      nets.push(list.map((n) => prefix + n))
+      netIndex.set(k, i)
+    }
+    return i
+  }
+
+  function build(board) {
+    nets = [[]]
+    netIndex = new Map()
+    const lists = [[], []]
+    for (const v of board.cells.values()) {
+      if (v.kind === 'fill') continue
+      const prefix = v.prefix || ''
+      lists[v.inside && !v.pin ? 0 : 1].push(v.x, v.y, glyphOf(v), netOf(prefix, v.h), netOf(prefix, v.v))
+    }
+    for (const [i, target] of [under, over].entries()) {
+      const list = lists[i],
+        n = list.length / 5
+      const data = new ArrayBuffer(n * STRIDE),
+        f = new Float32Array(data),
+        u = new Uint32Array(data)
+      for (let j = 0; j < n; j++) {
+        f[j * 5] = list[j * 5]
+        f[j * 5 + 1] = list[j * 5 + 1]
+        u[j * 5 + 2] = list[j * 5 + 2]
+        u[j * 5 + 3] = list[j * 5 + 3]
+        u[j * 5 + 4] = list[j * 5 + 4]
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, target.buffer)
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
+      target.count = n
+    }
+    large.upload()
+    small.upload()
+    built = board
+    stamped = null
+  }
+
+  // Read every net's drivers once per simulation state.
+  function signals(vm, stamp) {
+    const key = stamp
+    if (stamped && stamped.vm === vm && stamped.key === key) return
+    const rows = Math.max(1, Math.ceil(nets.length / NET_WIDTH))
+    const values = new Uint8Array(rows * NET_WIDTH)
+    if (vm)
+      for (let i = 1; i < nets.length; i++) {
+        const list = nets[i]
+        for (let j = 0; j < list.length; j++) {
+          let on = 0
+          try {
+            on = vm.read(list[j])
+          } catch {}
+          if (on) {
+            values[i] = 255
+            break
+          }
+        }
+      }
+    gl.bindTexture(gl.TEXTURE_2D, netTexture)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    if (rows !== netRows) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, NET_WIDTH, rows, 0, gl.RED, gl.UNSIGNED_BYTE, values)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+      netRows = rows
+    } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NET_WIDTH, rows, gl.RED, gl.UNSIGNED_BYTE, values)
+    stamped = { vm, key }
+  }
+
+  function fillRects(target, list) {
+    const data = new Float32Array(list.length * 14)
+    list.forEach((r, i) => data.set(r, i * 14))
+    gl.bindBuffer(gl.ARRAY_BUFFER, target.buffer)
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW)
+    target.count = list.length
+  }
+
+  function drawRects(target, view, screen, alpha) {
+    if (!target.count) return
+    gl.useProgram(rects.p)
+    gl.uniform4fv(rects.u.view, view)
+    gl.uniform2fv(rects.u.screen, screen)
+    gl.uniform1f(rects.u.alpha, alpha)
+    gl.bindVertexArray(target.vao)
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, target.count)
+  }
+
+  function drawTiles(target, view, screen, level, alpha) {
+    if (!target.count) return
+    const atlas = level === 4 ? large : small
+    gl.useProgram(tiles.p)
+    gl.uniform4fv(tiles.u.view, view)
+    gl.uniform2fv(tiles.u.screen, screen)
+    gl.uniform1i(tiles.u.level, level)
+    gl.uniform1i(tiles.u.perRow, atlas.perRow)
+    gl.uniform1i(tiles.u.perLayer, atlas.perLayer)
+    gl.uniform1f(tiles.u.alpha, alpha)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, netTexture)
+    gl.uniform1i(tiles.u.nets, 0)
+    gl.activeTexture(gl.TEXTURE1)
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, atlas.texture)
+    gl.uniform1i(tiles.u.sprites, 1)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindVertexArray(target.vao)
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, target.count)
+  }
+
+  return {
+    // rectangles: { below, veils, above } lists of [left, top, w, h, fill4, stroke4, radius, width]
+    draw({ board, vm, stamp, cx, cy, size, rectangles, alpha = 1, gridAlpha = 1 }) {
+      const w = canvas.clientWidth,
+        h = canvas.clientHeight,
+        ratio = devicePixelRatio || 1
+      if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
+        canvas.width = Math.round(w * ratio)
+        canvas.height = Math.round(h * ratio)
+      }
+      const colors = theme()
+      if (colors.key !== themeKey) {
+        themeKey = colors.key
+        glyphs.clear()
+        large.reset()
+        small.reset()
+        built = null
+      }
+      if (board !== built) build(board)
+      signals(vm, stamp)
+      gl.viewport(0, 0, canvas.width, canvas.height)
+      gl.clearColor(0, 0, 0, 0)
+      gl.clear(gl.COLOR_BUFFER_BIT)
+      gl.enable(gl.BLEND)
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      const view = [cx, cy, size, 0],
+        screen = [w, h]
+      // Grid
+      let stride = 1
+      while (size * stride < 7) stride *= 4
+      gl.useProgram(grid.p)
+      gl.uniform4fv(grid.u.view, view)
+      gl.uniform2fv(grid.u.screen, screen)
+      gl.uniform1f(grid.u.ratio, ratio)
+      gl.uniform1f(grid.u.stride, stride)
+      gl.uniform4fv(grid.u.minor, rgba(colors.dark ? '#1e2734' : '#e1e7f0'))
+      gl.uniform4fv(grid.u.major, rgba(colors.dark ? '#293447' : '#c5d1e2'))
+      gl.uniform1f(grid.u.alpha, gridAlpha)
+      gl.bindVertexArray(gridVao)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+
+      fillRects(below, rectangles.below)
+      fillRects(veils, rectangles.veils)
+      fillRects(above, rectangles.above)
+      const level = size >= 14 ? 4 : size >= 10 ? 3 : size >= 8 ? 2 : size >= 5 ? 1 : 0
+      drawRects(below, view, screen, alpha)
+      drawTiles(under, view, screen, level, alpha)
+      drawRects(veils, view, screen, 1)
+      drawTiles(over, view, screen, level, alpha)
+      drawRects(above, view, screen, 1)
+    },
+    // Redraw every sprite, for example once web fonts have loaded.
+    refresh() {
+      themeKey = ''
+    },
+  }
+}

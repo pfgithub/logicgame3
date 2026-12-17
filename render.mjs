@@ -4,6 +4,11 @@ let dark,
   ink = '#203353',
   off = '#879bb8'
 const tau = Math.PI * 2
+export function rgba(hex) {
+  const h = hex.replace('#', '')
+  const n = (i) => parseInt(h.slice(i, i + 2), 16) / 255
+  return [n(0), n(2), n(4), h.length >= 8 ? n(6) : 1]
+}
 function rect(g, x, y, w, h, r, fill, stroke, lw = 0.025) {
   g.beginPath()
   g.roundRect(x, y, w, h, r)
@@ -186,6 +191,20 @@ function drawCell(g, v, vm, size, mini) {
   }
   g.restore()
 }
+// Set the palette from the page theme. The key changes when sprites built
+// for the other theme must be redrawn.
+export function theme() {
+  dark = !document.documentElement.classList.contains('light')
+  blue = dark ? '#46d7ff' : '#245ffd'
+  ink = dark ? '#e0ebfa' : '#203353'
+  off = dark ? '#7587a0' : '#879bb8'
+  return { dark, key: dark ? 'dark' : 'light' }
+}
+// Paint one cell at the origin with chosen signal values, for a sprite.
+export function glyph(g, v, horizontal, vertical, size) {
+  const cell = { ...v, x: 0, y: 0, prefix: '', h: ['h'], v: ['v'] }
+  drawCell(g, cell, { read: (k) => (k === 'h' ? horizontal : vertical) }, size, false)
+}
 function lamp(g, high, size, probe, tint = '#60f5bb') {
   const width = 0.9
   const z = width / 2
@@ -248,16 +267,18 @@ export function render(
     invalidArea,
     loop = [],
     mini = false,
+    gpu = null,
+    stamp = '',
   },
 ) {
   const w = canvas.clientWidth,
     h = canvas.clientHeight,
     ratio = devicePixelRatio || 1
   if (!w || !h) return
-  dark = !document.documentElement.classList.contains('light')
-  blue = dark ? '#46d7ff' : '#245ffd'
-  ink = dark ? '#e0ebfa' : '#203353'
-  off = dark ? '#7587a0' : '#879bb8'
+  theme()
+  // The board itself draws on the GPU. Only small previews such as chip
+  // thumbnails and the minimap paint their cells here.
+  if (!mini && !gpu) throw Error('The board needs the WebGL2 renderer.')
   const g = canvas.getContext('2d')
   if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
     canvas.width = Math.round(w * ratio)
@@ -268,30 +289,6 @@ export function render(
   const ox = w / 2 - cx * size,
     oy = h / 2 - cy * size
   if (display || loop.length) g.globalAlpha = loop.length ? 0.57 : 0.16
-  if (!mini) {
-    let stride = 1
-    while (size * stride < 7) stride *= 4
-    for (let axis = 0; axis < 2; axis++) {
-      const origin = (axis ? oy : ox) - size / 2,
-        limit = axis ? h : w
-      for (
-        let i = Math.floor(-origin / size / stride) * stride;
-        origin + i * size <= limit;
-        i += stride
-      ) {
-        const x = Math.round((origin + i * size) * ratio) / ratio
-        g.fillStyle = dark
-          ? i % (stride * 8)
-            ? '#1e2734'
-            : '#293447'
-          : i % (stride * 8)
-            ? '#e1e7f0'
-            : '#c5d1e2'
-        if (axis) g.fillRect(0, x, w, 1)
-        else g.fillRect(x, 0, 1, h)
-      }
-    }
-  }
   g.translate(ox, oy)
   g.scale(size, size)
   const frameColor = (b) => ['#8462cf', '#079c96', '#d48636'][(b.depth - 1) % 3]
@@ -311,9 +308,10 @@ export function render(
   // A chip's internals sit under a veil. Its terminals, its name and
   // everything outside it draw above, so the outer layer reads first.
   const chips = board.frames.filter((b) => b.depth === 1)
-  for (const b of board.frames) frameRect(b, frameColor(b) + '09')
+  const veilColor = dark ? '#10151ec4' : '#f5f8fcc9'
   const visible = (p) =>
     Math.abs((p.x - cx) * size) <= w / 2 + size && Math.abs((p.y - cy) * size) <= h / 2 + size
+  const fade = display ? 1 : areaTool || mini ? 0 : Math.min(1, Math.max(0, (28 - size) / 16))
   // Snap shared boundaries once in device pixels so adjacent rectangles
   // tile without antialiasing seams even at fractional zoom or pixel ratio.
   const snap = (n, origin) => Math.round((origin + (n - 0.5) * size) * ratio)
@@ -325,50 +323,74 @@ export function render(
     g.fillRect(left, top, snap(a.right + 1, ox) - left, snap(a.bottom + 1, oy) - top)
     g.setTransform(size * ratio, 0, 0, size * ratio, ox * ratio, oy * ratio)
   }
-  const fade = display ? 1 : areaTool || mini ? 0 : Math.min(1, Math.max(0, (28 - size) / 16))
-  const active = []
-  if (!loop.length && !mini) {
-    // A lit rectangle always wins an overlap with a dark rectangle.
-    for (const v of board.lamps) {
-      const a = v.area
-      if (
-        a.right + 0.5 < cx - w / (2 * size) ||
-        a.left - 0.5 > cx + w / (2 * size) ||
-        a.bottom + 0.5 < cy - h / (2 * size) ||
-        a.top - 0.5 > cy + h / (2 * size)
-      )
-        continue
-      if (value(v, vm)) active.push(v)
-      else fillArea(a, '#17345110')
-    }
-    for (const v of active) fillArea(v.area, (v.tint || '#20d99d') + '48')
-  }
   const under = (v) => v.inside && !v.pin
-  function veil(chips, mini) {
+  function names(chips) {
     for (const b of chips) {
-      frameRect(b, dark ? '#10151ec4' : '#f5f8fcc9')
-      if (mini) continue
-    const z = Math.min(0.4, (b.w - 0.3) / (b.name.length * 0.76 + 0.9), (b.h - 0.2) / 1.65)
-    if (z * size < 6) continue
-    const x = b.left - 0.5 + b.w / 2,
-      y = b.top - 0.5 + b.h / 2,
-      wide = z * (b.name.length * 0.76 + 0.9)
-    rect(g, x - wide / 2, y - z * 0.825, wide, z * 1.65, 0.07, frameColor(b))
-    text(g, b.name, x, y, z, 'white')
+      const z = Math.min(0.4, (b.w - 0.3) / (b.name.length * 0.76 + 0.9), (b.h - 0.2) / 1.65)
+      if (z * size < 6) continue
+      const x = b.left - 0.5 + b.w / 2,
+        y = b.top - 0.5 + b.h / 2,
+        wide = z * (b.name.length * 0.76 + 0.9)
+      rect(g, x - wide / 2, y - z * 0.825, wide, z * 1.65, 0.07, frameColor(b))
+      text(g, b.name, x, y, z, 'white')
     }
   }
-  for (const v of board.cells.values()) if (under(v) && visible(v)) drawCell(g, v, vm, size, mini)
-  const alpha = g.globalAlpha
-  veil(chips, mini)
-  g.globalAlpha = alpha
-  for (const v of board.cells.values()) if (!under(v) && visible(v)) drawCell(g, v, vm, size, mini)
-  g.globalAlpha = 1
-  if (loop.length) feedback(g, loop, size)
-  else if (fade) {
-    g.globalAlpha = fade
-    for (const v of board.lamps) fillArea(v.area, '#203952')
-    for (const v of active) fillArea(v.area, v.tint || '#60f5bb')
+  function veil(chips, mini) {
+    for (const b of chips) frameRect(b, veilColor)
+    if (!mini) names(chips)
+  }
+  // Lamps whose rectangle is on screen; a lit one wins an overlap.
+  const shown = board.lamps.filter((v) => {
+    const a = v.area
+    return !(
+      a.right + 0.5 < cx - w / (2 * size) ||
+      a.left - 0.5 > cx + w / (2 * size) ||
+      a.bottom + 0.5 < cy - h / (2 * size) ||
+      a.top - 0.5 > cy + h / (2 * size)
+    )
+  })
+  const active = loop.length || mini ? [] : shown.filter((v) => value(v, vm))
+  if (!mini) {
+    const alpha = display || loop.length ? (loop.length ? 0.57 : 0.16) : 1
+    const none = [0, 0, 0, 0]
+    const box = (x, y, bw, bh, fill, stroke, radius, width, k = 1) => {
+      const f = fill ? rgba(fill) : none
+      f[3] *= k
+      return [x, y, bw, bh, ...f, ...(stroke ? rgba(stroke) : none), radius, width]
+    }
+    const frameBox = (b, fill) =>
+      box(b.left - 0.49, b.top - 0.49, b.w - 0.02, b.h - 0.02, fill, frameColor(b), 0.13, Math.min(0.12, 1.6 / size))
+    const area = (a, color, k) => box(a.left - 0.5, a.top - 0.5, a.w, a.h, color, null, 0, 0, k)
+    const below = board.frames.map((b) => frameBox(b, frameColor(b) + '09'))
+    if (!loop.length) {
+      for (const v of shown) if (!active.includes(v)) below.push(area(v.area, '#17345110'))
+      for (const v of active) below.push(area(v.area, (v.tint || '#20d99d') + '48'))
+    }
+    const above = []
+    if (!loop.length && fade) {
+      for (const v of board.lamps) above.push(area(v.area, '#203952', fade))
+      for (const v of active) above.push(area(v.area, v.tint || '#60f5bb', fade))
+    }
+    gpu.draw({
+      board,
+      vm,
+      stamp,
+      cx,
+      cy,
+      size,
+      alpha,
+      gridAlpha: alpha,
+      rectangles: { below, veils: chips.map((b) => frameBox(b, veilColor)), above },
+    })
     g.globalAlpha = 1
+    names(chips)
+    if (loop.length) feedback(g, loop, size)
+  } else {
+    // Thumbnails: frames, internals under the veil, then the outer layer.
+    for (const b of board.frames) frameRect(b, frameColor(b) + '09')
+    for (const v of board.cells.values()) if (under(v) && visible(v)) drawCell(g, v, vm, size, mini)
+    veil(chips, mini)
+    for (const v of board.cells.values()) if (!under(v) && visible(v)) drawCell(g, v, vm, size, mini)
   }
   function outline(a, color, width) {
     g.strokeStyle = color

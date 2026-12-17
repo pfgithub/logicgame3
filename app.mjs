@@ -25,10 +25,12 @@ import {
   place,
   side,
   buried,
+  clash,
 } from './grid.mjs'
 import { route, exposeSlice } from './routing.mjs'
 import { stretcher, isAttached, differences } from './stretch.mjs'
 import { render, value } from './render.mjs'
+import { createGpu } from './gpu.mjs'
 import { arrangeLamps, physicalPanel, lampLabel, panelFor } from './panels.mjs'
 import { traceFeedback } from './diagnostics.mjs'
 import { timeline } from './timeline.mjs'
@@ -91,6 +93,23 @@ $('level').onchange = (e) => load(+e.target.value)
 const lib = db.lib,
   dialog = document.querySelector('dialog'),
   canvas = $('canvas')
+// The board draws on the GPU. The 2D canvas on top keeps selection, hover
+// and previews. WebGL2 is required.
+let gpu = null
+try {
+  gpu = createGpu($('gl'))
+} catch (e) {
+  console.error(e)
+}
+if (!gpu) {
+  document.body.innerHTML =
+    '<main class="unsupported"><h1>Relay needs WebGL2</h1><p>This browser could not start WebGL2, which Relay uses to draw the board. Try a current version of Chrome, Edge, Firefox or Safari, and check that hardware acceleration is turned on.</p></main>'
+  throw Error('WebGL2 is not available.')
+}
+document.fonts?.ready.then(() => {
+  gpu.refresh()
+  draw()
+})
 const modal = (title, body) => {
   dialog.classList.remove('mapDialog', 'traceDialog')
   dialog.querySelector('h2').textContent = title
@@ -703,10 +722,14 @@ function add(type) {
   if (hover) placement(hover)
   draw()
 }
+// The last layout made for a design about to be committed, so a drop that
+// already laid out its result does not do it twice.
+let laid = null
 function update(visualOnly = false) {
   queueTrace()
   $('verdict').textContent = ''
-  board = layout(s, d, lib)
+  board = laid?.d === d ? laid.board : layout(s, d, lib)
+  laid = null
   d.wires = board.wires
   if (d.lampGrid === 'nested') d.lampError = board.lampError
   if (visualOnly) {
@@ -865,7 +888,14 @@ function detail(v) {
     Number(value(v, vm))
   )
 }
+// Many events can ask for a redraw in one frame; paint once, just before
+// the browser shows it.
+let frame = 0
 function draw() {
+  if (!frame) frame = requestAnimationFrame(redraw)
+}
+function redraw() {
+  frame = 0
   if (!board) return
   vm?.run(bits)
   const guide =
@@ -895,6 +925,8 @@ function draw() {
   }
   render(canvas, {
     board: (stretching && drag.view) || lifted || board,
+    gpu,
+    stamp: bits + ':' + time,
     vm,
     cx,
     cy,
@@ -1000,9 +1032,33 @@ function placement(p) {
   const item = stamp || drag
   const t = { ...p, r: item.r, flip: item.flip }
   const base = item.rest || d
-  const ghost = layout(s, place(empty(), item.part, t), lib)
-  const cells = [...ghost.cells.values()]
-  preview = { cells, ghost: true, frames: ghost.frames }
+  // Lay the part out once per turn and mirror, then shift it to the pointer.
+  const turn = item.r + ':' + item.flip
+  if (item.ghostAt?.turn !== turn)
+    item.ghostAt = { turn, board: layout(s, place(empty(), item.part, { x: 0, y: 0, r: item.r, flip: item.flip }), lib) }
+  const ghost = item.ghostAt.board
+  const move = (b) => ({
+    ...b,
+    left: b.left + p.x,
+    right: b.right + p.x,
+    top: b.top + p.y,
+    bottom: b.bottom + p.y,
+  })
+  const cells = [...ghost.cells.values()].map((c) => ({
+    ...c,
+    x: c.x + p.x,
+    y: c.y + p.y,
+    ...(c.area && { area: move(c.area) }),
+  }))
+  preview = { cells, ghost: true, frames: ghost.frames.map(move) }
+  // A move that may change connections only has to fit where it lands, so
+  // check those tiles and lay out the whole board once, on drop.
+  if (item === stamp || item.copying || item.free) {
+    const rest = item.rest && item.rest !== d ? (item.restView ||= layout(s, item.rest, lib)) : board
+    preview.error = clash(rest, cells) || undefined
+    preview.make = () => place(base, item.part, t)
+    return
+  }
   try {
     const next = place(base, item.part, t)
     const candidate = layout(s, next, lib)
@@ -1081,8 +1137,15 @@ function removeSelection() {
 function finishPlacement(repeat, select = false) {
   notice()
   if (!preview) return
-  const { error, cells, next } = preview
+  let { error, cells, next, make } = preview
   preview = null
+  if (!error && !next && make)
+    try {
+      next = make()
+      laid = { d: next, board: layout(s, next, lib) }
+    } catch (e) {
+      error = e.message
+    }
   if (error) {
     notice(error)
     draw()
@@ -2046,6 +2109,7 @@ canvas.onpointerup = (e) => {
     preview = null
     if (a.view && !a.result) notice('Not moved: that spot would change a connection.')
     if (a.result) {
+      laid = { d: a.result.d, board: a.result.board }
       commit(a.result.d)
       if (!a.fresh) selection = new Set(a.result.keys)
     } else if (!a.moved) {
@@ -2366,6 +2430,7 @@ $('mini').onclick = (e) => {
   cy = (f.top + f.bottom) / 2 + (e.clientY - r.top - r.height / 2) / z
   draw()
 }
+let minimap = null
 function overview() {
   const el = $('mini'),
     f = board.extent
@@ -2375,8 +2440,29 @@ function overview() {
   const z = Math.min(el.clientWidth / f.w, el.clientHeight / f.h),
     x = (f.left + f.right) / 2,
     y = (f.top + f.bottom) / 2
-  render(el, { board, cx: x, cy: y, size: z, mini: true })
+  // Paint the board once per layout and theme, then only move the frame.
+  const ratio = devicePixelRatio || 1
+  const key = [el.clientWidth, el.clientHeight, ratio, document.documentElement.className].join()
+  if (minimap?.board !== board || minimap.key !== key) {
+    const picture = document.createElement('canvas')
+    picture.style.width = el.clientWidth + 'px'
+    picture.style.height = el.clientHeight + 'px'
+    Object.defineProperties(picture, {
+      clientWidth: { value: el.clientWidth },
+      clientHeight: { value: el.clientHeight },
+    })
+    render(picture, { board, cx: x, cy: y, size: z, mini: true })
+    minimap = { board, key, picture }
+  }
   const g = el.getContext('2d')
+  if (el.width !== minimap.picture.width || el.height !== minimap.picture.height) {
+    el.width = minimap.picture.width
+    el.height = minimap.picture.height
+  }
+  g.setTransform(1, 0, 0, 1, 0, 0)
+  g.clearRect(0, 0, el.width, el.height)
+  g.drawImage(minimap.picture, 0, 0)
+  g.setTransform(ratio * z, 0, 0, ratio * z, ratio * (el.clientWidth / 2 - x * z), ratio * (el.clientHeight / 2 - y * z))
   g.strokeStyle = '#3cccfb'
   g.lineWidth = 2 / z
   g.strokeRect(
