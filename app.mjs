@@ -940,7 +940,7 @@ function redraw() {
     }
   }
   render(canvas, {
-    board: (stretching && drag.view) || lifted || board,
+    board: (stretching && drag.view) || (drag?.stroke && preview?.view) || lifted || board,
     gpu,
     stamp: bits + ':' + time,
     vm,
@@ -1181,6 +1181,8 @@ function strokePreview(a, p) {
     const candidate = relayout(board, s, next, lib)
     preview.next = next
     preview.ghost = true
+    // A turn that drops wires shows the board without them.
+    if (paths.trim?.size) preview.view = candidate
     preview.cells = preview.cells.map((q) => candidate.cells.get(key(q))).filter(Boolean)
   } catch (e) {
     preview.error = e.message
