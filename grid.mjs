@@ -978,9 +978,15 @@ function check(board, paths) {
   throw e
 }
 function plan(board, f, pointer, n, spacing, vertical) {
-  const b = brush(board, f, n, spacing, vertical)
   const h = point(Math.round(f.x), Math.round(f.y)),
     to = point(Math.round(pointer.x), Math.round(pointer.y))
+  let b = brush(board, f, n, spacing, vertical)
+  // In empty space the stroke runs whichever way the drag mostly goes; R
+  // only turns the brush shown before a drag.
+  if (!b.along && (to.x !== h.x || to.y !== h.y)) {
+    const v = Math.abs(to.y - h.y) > Math.abs(to.x - h.x)
+    if (v !== b.vertical) b = brush(board, f, n, spacing, v)
+  }
   if (!b.along) {
     const end = b.vertical ? to.y : to.x
     if (end === (b.vertical ? h.y : h.x)) return []

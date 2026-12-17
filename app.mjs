@@ -657,7 +657,7 @@ on(
       `
 <p>Click a switch to toggle it. Drag parts to move them, and right-drag to erase wires. Wires join inputs and outputs they touch.</p>
 <p>Box-select on empty space. Shift adds or removes items. Drag the blue + handle to repeat. Hold Shift to vary gaps or type a count. Alt-drag duplicates. Select a lamp and pull its corners to resize its area.</p>
-<p>Press W for the Wire tool. Drag to draw straight wires from the brush centred on the pointer: 1–9 set how many, Shift+1–9 how far apart, R turns it. Drag across existing wires to take them off in order: the leftmost new wire joins the topmost one. Esc returns to Select. Right-click to probe a signal. Double-click to inspect a chip. Space-drag pans and scrolling zooms.</p>
+<p>Press W for the Wire tool. Drag any way to draw straight wires from the brush centred on the pointer: 1–9 set how many, Shift+1–9 how far apart, and R turns the brush before you drag. Drag across existing wires to take them off in order: the leftmost new wire joins the topmost one. Esc returns to Select. Right-click to probe a signal. Double-click to inspect a chip. Space-drag pans and scrolling zooms.</p>
 <p>Found something wrong? Press the record button at the top, show the problem, and press it again to save a file to attach to your report.</p>
 <p>The timeline follows your edits. Run tests to save a passing design. Open Settings to change keys and themes.</p><button id="showSettings" class="primary">Keyboard settings</button>`,
     ) || on('showSettings', settings),
@@ -1229,6 +1229,10 @@ function strokePreview(a, p) {
 const plural = (n) => (n === 1 ? '1 wire' : n + ' wires')
 // Where a stroke from the pointer would start: side by side in empty space,
 // or on a diagonal across the wires it would take.
+const isWireAt = (q) => {
+  const v = board.cells.get(key(q))
+  return v?.kind === 'wire' && !v.inside
+}
 function brushCells() {
   const b = strokeBrush(board, cursor, width, spacing, strokeVertical)
   const cells = b.starts
@@ -1250,7 +1254,7 @@ function wireGuide() {
     'Drag to draw ' +
     n +
     (width > 1 ? (strokeVertical ? ' side by side' : ' stacked') : '') +
-    ' · R turns · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
+    ' · drag any way · R turns the brush · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
   )
 }
 function selectionAt(p) {
@@ -2119,7 +2123,11 @@ canvas.onpointerup = (e) => {
     if (!equal(a.p, p)) {
       strokePreview(a, exact(e))
       if (preview?.error) notice(preview.error)
-      else if (preview?.next) commit(preview.next)
+      else if (preview?.next) {
+        // The brush shown next follows the way a stroke from empty space went.
+        if (!isWireAt(a.p)) strokeVertical = Math.abs(p.y - a.p.y) > Math.abs(p.x - a.p.x)
+        commit(preview.next)
+      }
     } else {
       // A click on a crossing switches it between a bridge and a junction.
       const v = board.cells.get(key(p))

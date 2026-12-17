@@ -431,12 +431,13 @@ test('a stroke from across a bundle splits it in order, and from its end turns i
   ])
   // Dragging along the bundle carries the taken wires on.
   assert.deepEqual(stroke(board, p(24, 5.3), p(30, 5), 2).map((q) => key(q[0]) + '>' + key(q.at(-1))), ['24,5>30,5', '24,6>30,6'])
-  // In empty space the lanes start side by side.
-  assert.deepEqual(stroke(board, p(0, 1), p(5, 9), 3).map((q) => key(q[0]) + '>' + key(q.at(-1))), [
-    '0,0>5,0',
-    '0,1>5,1',
-    '0,2>5,2',
-  ])
+  // In empty space the lanes start side by side, and run whichever way the
+  // drag mostly goes, whatever way the brush was turned.
+  const ends = (q) => key(q[0]) + '>' + key(q.at(-1))
+  for (const turned of [false, true]) {
+    assert.deepEqual(stroke(board, p(0, 1), p(5, 9), 3, 1, turned).map(ends), ['-1,1>-1,9', '0,1>0,9', '1,1>1,9'])
+    assert.deepEqual(stroke(board, p(0, 1), p(9, 4), 3, 1, turned).map(ends), ['0,0>9,0', '0,1>9,1', '0,2>9,2'])
+  }
 })
 test('a wire touching a part input or output joins it without pointing at it', () => {
   const s = { ins: ['A'], outs: ['Y'] }
