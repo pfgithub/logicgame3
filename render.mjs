@@ -293,8 +293,8 @@ export function render(
   }
   g.translate(ox, oy)
   g.scale(size, size)
-  for (const b of board.frames) {
-    const c = ['#8462cf', '#079c96', '#d48636'][(b.depth - 1) % 3]
+  const frameColor = (b) => ['#8462cf', '#079c96', '#d48636'][(b.depth - 1) % 3]
+  function frameRect(b, fill) {
     rect(
       g,
       b.left - 0.49,
@@ -302,18 +302,15 @@ export function render(
       b.w - 0.02,
       b.h - 0.02,
       0.13,
-      c + '09',
-      c,
+      fill,
+      frameColor(b),
       Math.min(0.12, 1.6 / size),
     )
-    if (!mini && b.w * size > 40 && b.depth < 4) {
-      const z = Math.min(12 / size, 0.43, b.w / (b.name.length + 2))
-      const x = b.left - 0.47,
-        y = b.top - 0.48
-      rect(g, x, y - z * 1.65, z * (b.name.length * 0.76 + 0.9), z * 1.65, 0.07, c)
-      text(g, b.name, x + z * (b.name.length * 0.38 + 0.45), y - z * 0.78, z, 'white')
-    }
   }
+  // A chip's internals sit under a veil. Its terminals, its name and
+  // everything outside it draw above, so the outer layer reads first.
+  const chips = board.frames.filter((b) => b.depth === 1)
+  for (const b of board.frames) frameRect(b, frameColor(b) + '09')
   const visible = (p) =>
     Math.abs((p.x - cx) * size) <= w / 2 + size && Math.abs((p.y - cy) * size) <= h / 2 + size
   // Snap shared boundaries once in device pixels so adjacent rectangles
@@ -345,7 +342,22 @@ export function render(
     }
     for (const v of active) fillArea(v.area, (v.tint || '#20d99d') + '48')
   }
-  for (const v of board.cells.values()) if (visible(v)) drawCell(g, v, vm, size, mini)
+  const under = (v) => v.inside && !v.pin
+  for (const v of board.cells.values()) if (under(v) && visible(v)) drawCell(g, v, vm, size, mini)
+  const alpha = g.globalAlpha
+  for (const b of chips) {
+    frameRect(b, dark ? '#10151ec4' : '#f5f8fcc9')
+    if (mini) continue
+    const z = Math.min(0.4, (b.w - 0.3) / (b.name.length * 0.76 + 0.9), (b.h - 0.2) / 1.65)
+    if (z * size < 6) continue
+    const x = b.left - 0.5 + b.w / 2,
+      y = b.top - 0.5 + b.h / 2,
+      wide = z * (b.name.length * 0.76 + 0.9)
+    rect(g, x - wide / 2, y - z * 0.825, wide, z * 1.65, 0.07, frameColor(b))
+    text(g, b.name, x, y, z, 'white')
+  }
+  g.globalAlpha = alpha
+  for (const v of board.cells.values()) if (!under(v) && visible(v)) drawCell(g, v, vm, size, mini)
   g.globalAlpha = 1
   if (loop.length) feedback(g, loop, size)
   else if (fade) {

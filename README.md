@@ -24,7 +24,7 @@ A part with wires attached keeps them when you drag it. The move locks to one ax
 
 A wire stroke runs straight along one axis, set by the edge you pressed or by your first movement from a wire. The pointer only sets how far it goes. Press R to turn at the current end and continue along the other axis. Move back along an earlier run, or press Backspace, to remove the turns after it. Bends are only added on request, so strokes stay predictable when you are zoomed out.
 
-Right-drag over wire tiles to erase them. The layer filter isolates components or wires. Ctrl-dragging or deleting a part leaves the wires that faced it in place. Erasing a wire leaves the part in place. Box-select the wire tiles too if you want to move them together. Saved chips keep their physical cells, including nested chips. You can build in the empty spaces. Connect to violet terminals on an unused edge.
+Right-drag over wire tiles to erase them. The layer filter isolates components or wires. Ctrl-dragging or deleting a part leaves the wires that faced it in place. Erasing a wire leaves the part in place. Box-select the wire tiles too if you want to move them together. Saved chips keep their physical cells, including nested chips. You can build in the empty spaces. Connect to violet terminals on an unused edge. A placed chip shows its internals faintly under a veil. Its name sits in the middle, and its terminals and anything you build around or inside it draw above the veil.
 
 | Control | Action |
 | --- | --- |
