@@ -842,6 +842,9 @@ export function brush(board, f, n, spacing = 1, vertical = false) {
     const w = board.cells.at(x, y)
     return w?.kind === 'wire' && !w.inside ? (w.mask & 5 ? 1 : 0) | (w.mask & 10 ? 2 : 0) : 0
   }
+  // A stroke across a bridge would join its other channel, a different
+  // wire, so a diagonal never lands on one.
+  const joins = (x, y) => (board.cells.at(x, y)?.mask & bridge ? 0 : ways(x, y))
   // The wires running straight through the cursor, as many as fit around it.
   const m = v.mask & 15
   const horizontal = m & 5 && !(m & 10) ? true : m & 10 && !(m & 5) ? false : vertical
@@ -872,7 +875,7 @@ export function brush(board, f, n, spacing = 1, vertical = false) {
     for (let x0 = h.x - span; x0 <= h.x; x0++)
       for (let y0 = h.y - span; y0 <= h.y; y0++) {
         let w = 3
-        for (let j = 0; j < k && w; j++) w &= ways(x0 + j * spacing, y0 + j * spacing)
+        for (let j = 0; j < k && w; j++) w &= joins(x0 + j * spacing, y0 + j * spacing)
         if (!w) continue
         // Ties go down and right, as centred() rounds. On a corner, the
         // diagonal through it comes first.

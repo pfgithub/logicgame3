@@ -587,3 +587,18 @@ test('a stroke across the end of a bundle is refused, with the ends it would joi
   assert.deepEqual(refused.cells.map(key).sort(), ['22,33', '22,34', '22,35', '22,36'])
   assert.equal(refused.paths.length, 4)
 })
+test('beside an earlier split the brush offers a fresh diagonal, never one on a bridge', () => {
+  // From the recording alu.relay-recording.json: two wires, split upward,
+  // then hovered just to the right of the split.
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(22.06, 42.68), p(32.29, 41.89), 2))
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(26.59, 42.63), p(26.44, 38.91), 2))
+  const board = layout(s, d, {})
+  assert.deepEqual(brush(board, p(27.56, 42.42), 2).starts.map(key), ['28,42', '29,43'])
+  // Each wire now leaves both up and down, and the two stay apart.
+  const nets = tileNets(paint(d, board, stroke(board, p(27.56, 42.42), p(27.38, 47.71), 2)).tiles)
+  assert.equal(nets(26, 39, 1), nets(28, 47, 1))
+  assert.equal(nets(27, 39, 1), nets(29, 47, 1))
+  assert.notEqual(nets(26, 39, 1), nets(27, 39, 1))
+})
