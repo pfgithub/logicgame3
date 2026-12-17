@@ -602,3 +602,26 @@ test('beside an earlier split the brush offers a fresh diagonal, never one on a 
   assert.equal(nets(27, 39, 1), nets(29, 47, 1))
   assert.notEqual(nets(26, 39, 1), nets(27, 39, 1))
 })
+test('a stroke from one bundle to another joins both, turning each end', () => {
+  // From the recording alu.relay-recording1.json: two pairs of wires down
+  // columns 39–40 and 45–46, then a stroke from the end of one to the other.
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(39.93, -0.63), p(39.99, 5.69), 2))
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(45.64, -0.88), p(45.43, 6.33), 2, 1, true))
+  const board = layout(s, d, {})
+  const next = paint(d, board, stroke(board, p(39.57, 5.52), p(45.55, 5.5), 2, 1, true)).tiles
+  // Each wire on the left turns right into the matching wire on the right.
+  const E = 1, S = 2, W = 4, N = 8
+  assert.equal(next.get('39,5'), N | E)
+  assert.equal(next.get('40,6'), N | E)
+  assert.equal(next.get('45,5'), N | W)
+  assert.equal(next.get('46,6'), N | W)
+  // The dead ends past each turn are gone.
+  assert.equal(next.get('39,6'), undefined)
+  assert.equal(next.get('45,6'), E | W)
+  const nets = tileNets(next)
+  assert.equal(nets(39, 0, 1), nets(45, 0, 1))
+  assert.equal(nets(40, 0, 1), nets(46, 0, 1))
+  assert.notEqual(nets(39, 0, 1), nets(40, 0, 1))
+})

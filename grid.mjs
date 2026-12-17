@@ -961,7 +961,7 @@ function check(board, paths) {
         return
       }
       const m = v.mask & 15
-      if (end) return touch(net(p, i), j, p, t === 0 && paths.designed)
+      if (end) return touch(net(p, i), j, p, t === 0 ? !!paths.designed : !!paths.joined)
       if (v.mask & bridge || m === (15 ^ along)) return
       if (!(m & ~along)) return touch(net(p, i), j, p, false)
       conflicts.set(key(p), p)
@@ -1032,7 +1032,17 @@ function plan(board, f, pointer, n, spacing, vertical) {
   const lo = A(b.starts[0]),
     hi = A(b.starts.at(-1)),
     trim = new Set()
-  for (const s of b.starts)
+  // Ending on wires running the same way, with a diagonal on the same
+  // rows, the lanes join those too, turning their end just the same.
+  const far = brush(board, at(A(f), C(pointer)), n, spacing, vertical)
+  const meet =
+    far.turns &&
+    far.starts.length === b.starts.length &&
+    (far.bundle === null || far.bundle === bundle) &&
+    far.starts.every((s, j) => A(s) === A(b.starts[j]) && (dir > 0 ? C(s) > Math.max(...rows) : C(s) < Math.min(...rows)))
+      ? far.starts
+      : null
+  for (const s of meet ? [...b.starts, ...meet] : b.starts)
     for (const step of [-1, 1]) {
       const stub = [],
         runs = (t) => t?.kind === 'wire' && !t.inside && !!(t.mask & arms)
@@ -1046,13 +1056,14 @@ function plan(board, f, pointer, n, spacing, vertical) {
       if (stub.some((t) => t.reach || (t !== last && t.mask !== arms))) continue
       for (const t of stub) trim.add(key(t))
     }
-  const lanes = b.starts.map((s) => expand([s, at(A(s), end)]))
+  const lanes = b.starts.map((s, j) => expand([s, meet ? meet[j] : at(A(s), end)]))
   // A lane may cross wires on bridges, but not end on one or pass the end
   // of one, which would join it.
   for (const lane of lanes) {
     const last = tiles(lane.at(-1))
-    if (last && !trim.has(key(last)) && last.kind === 'wire') throw Error('The wires would end on another wire here.')
-    for (const p of lane.slice(1)) {
+    if (!meet && last && !trim.has(key(last)) && last.kind === 'wire')
+      throw Error('The wires would end on another wire here.')
+    for (const p of lane.slice(1, meet ? -1 : undefined)) {
       const w = tiles(p)
       if (w?.kind !== 'wire' || w.inside || trim.has(key(p))) continue
       const m = w.mask & 15
@@ -1061,6 +1072,7 @@ function plan(board, f, pointer, n, spacing, vertical) {
   }
   lanes.trim = trim
   lanes.designed = true
+  lanes.joined = !!meet
   return lanes
 }
 export function paint(d, board, paths) {
