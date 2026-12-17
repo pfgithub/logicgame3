@@ -36,13 +36,13 @@ function inverter() {
 test('feedback follows the gate through an insulated crossing and ignores downstream branches', () => {
   let d = { ...empty(), ports: { A: p(1, -1), Y: p(1, 1) }, nodes: [gate('NOT')] }
   d = wire(simple, d, {}, p(1, -1), p(1, 1))
-  d = wire(simple, d, {}, p(0, 0), p(2, 0), p(2, 2), p(-2, 2), p(-2, 0), p(0, 0))
-  d = wire(simple, d, {}, p(0, 2), p(0, 4))
+  d = wire(simple, d, {}, p(0, 0), p(3, 0), p(3, 3), p(-2, 3), p(-2, 0), p(0, 0))
+  d = wire(simple, d, {}, p(0, 3), p(0, 5))
   assert.throws(() => compile(simple, d, {}), /Feedback/)
   const path = traceFeedback(layout(simple, d, {})).map(key)
-  assert.equal(path.length, 12)
+  assert.equal(path.length, 16)
   assert.ok(path.includes('1,0'))
-  assert.ok(!path.includes('1,1') && !path.includes('0,3'))
+  assert.ok(!path.includes('1,1') && !path.includes('0,4'))
   d.nodes[0].type = 'DELAY'
   const board = layout(simple, d, {})
   assert.deepEqual(traceFeedback(board), [])

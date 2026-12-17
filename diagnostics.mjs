@@ -31,13 +31,15 @@ export function traceFeedback(board) {
     }
     parts.set(k, sides)
   }
+  // A wire's sides that join: its arms, and the part sides it touches.
+  const conducts = (c) => c.mask | c.internal | (c.reach || 0)
   for (const c of all)
     for (let i = 0; i < 2; i++) {
       const k = key(c)
-      if (!((c.mask | c.internal) & (1 << i))) continue
+      if (!(conducts(c) & (1 << i))) continue
       // Both sides must conduct: a wire can end against a blank side.
       const n = board.cells.get(key(step(c, i)))
-      if (!n || !((n.mask | n.internal) & (1 << (i + 2)))) continue
+      if (!n || !(conducts(n) & (1 << (i + 2)))) continue
       const a = parts.get(k)[i],
         b = parts.get(key(n))?.[i + 2]
       if (b) {

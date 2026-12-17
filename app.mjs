@@ -64,7 +64,7 @@ const readSave = (name) =>
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => resolve(null)
   })
-const db = (await readSave('workbench-v3')) || {
+const db = (await readSave('workbench-v4')) || {
   level: 0,
   drafts: {},
   lib: {},
@@ -177,7 +177,7 @@ function save() {
   tx.oncomplete = () => {
     $('saved').innerHTML = '<i></i>Saved locally'
   }
-  tx.objectStore('game').put(db, 'workbench-v3')
+  tx.objectStore('game').put(db, 'workbench-v4')
 }
 function load(i) {
   stopClock()

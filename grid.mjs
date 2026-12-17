@@ -41,7 +41,8 @@ export function initial(s, starter = false) {
   if (s.name === 'TAP') d.ports = { A: point(-4, -2), Z: point(4, -2), B: point(-4, 2), Y: point(4, 2) }
   if (starter) {
     d.ports = { A: point(-5, -2), Y: point(5, -2), B: point(0, 2) }
-    for (let x = -4; x <= 4; x++) d.tiles.setAt(x, -2, 5)
+    // A bus from A to Y, its ends touching them.
+    for (let x = -4; x <= 4; x++) d.tiles.setAt(x, -2, (x > -4 ? 4 : 0) | (x < 4 ? 1 : 0))
   }
   return d
 }
@@ -631,7 +632,8 @@ export function relayout(prev, s, d, lib) {
           if (n && !isWire(n) && side(n, (i + 2) % 4)) reach |= 1 << i
           continue
         }
-        if (isWire(n) && !(n.mask & (1 << ((i + 2) % 4)))) throw Error('Unpaired tile edge')
+        // Arms run only between wire tiles; a wire joins a part by touching it.
+        if (!isWire(n) || !(n.mask & (1 << ((i + 2) % 4)))) throw Error('Unpaired tile edge')
       }
       // Sides that join a part only by touching it, drawn as short leads.
       if (reach !== (v.reach || 0)) own(v).reach = reach
@@ -1143,23 +1145,43 @@ export function paint(d, board, paths) {
       const p = path[j],
         k = key(p),
         cell = board.cells.get(k)
+      const isPart = (c) => !!c && (c.kind !== 'wire' || !!c.inside)
+      if (isPart(cell)) {
+        // A stroke may start or end at a part, which its neighbour touches.
+        if (j && j < path.length - 1) throw Error('A wire cannot pass through a part.')
+        continue
+      }
+      // Arms run only between wire tiles: a wire joins a part by touching it.
       let mask = 0
       for (const q of [path[j - 1], path[j + 1]])
         if (q) {
           const i = dirs.findIndex((v) => v.x === q.x - p.x && v.y === q.y - p.y)
           if (i < 0) throw Error('Wire tiles must share an edge.')
-          mask |= 1 << i
+          if (!isPart(board.cells.get(key(q)))) mask |= 1 << i
         }
+      const existing = tiles.get(k) || 0
       if (!mask) {
-        if (path.length === 1 && !cell && !tiles.has(k)) tiles.set(k, 0)
+        if (!tiles.has(k)) tiles.set(k, 0)
         continue
       }
-      const existing = tiles.get(k) || 0
-      if ((cell && cell.kind !== 'wire') || cell?.inside) {
-        // A stroke may start or end at a part, where its neighbor's end faces it.
-        if (j && j < path.length - 1) throw Error('A wire cannot pass through a part.')
-        continue
-      } else if ((mask === 5 && existing === 10) || (mask === 10 && existing === 5)) mask |= bridge
+      // A wire end against a part runs straight on into it, so a lane that
+      // crosses another wire right beside a part still crosses on a bridge.
+      // A lone tile between two parts runs between them the same way.
+      const line = (m) => {
+        if (m & bridge) return m
+        let parts = 0
+        for (let i = 0; i < 4; i++) if (isPart(board.cells.get(key(step(p, i))))) parts |= 1 << i
+        for (const axis of [5, 10]) {
+          const own = m & axis,
+            other = m & (15 ^ axis)
+          if (other || (!own && (parts & axis) !== axis)) continue
+          if ((own | (parts & axis)) === axis) return axis
+        }
+        return m
+      }
+      const a = line(mask),
+        b = line(existing)
+      if ((a === 5 && b === 10) || (a === 10 && b === 5)) mask |= bridge
       else if (existing & bridge && mask !== 5 && mask !== 10 && j && j < path.length - 1)
         throw Error('A bridge must stay straight.')
       tiles.set(k, existing | mask)
@@ -1184,7 +1206,8 @@ export function erase(d, keys, axes = new Map()) {
       if (removed & (1 << i)) {
         const q = key(step(p, i))
         if (d.tiles.get(q) & bridge) pending.push([q, i % 2 ? 10 : 5])
-        keep(d.tiles, q, 15 ^ (1 << ((i + 2) % 4)))
+        // A neighbour left with no arms stays: it still touches any part beside it.
+        else d.tiles.set(q, d.tiles.get(q) & (15 ^ (1 << ((i + 2) % 4))))
       }
     keep(d.tiles, k, 15 ^ bits)
   }

@@ -157,31 +157,10 @@ test('moving a selection rotates its edges and detaches external wires', () => {
   const { part, rest } = patch(d, layout(s, d, {}), new Set(['-5,-2', '-4,-2', '-3,-2']))
   const moved = place(rest, part, { x: 5, y: 1, r: 1 })
   assert.deepEqual(moved.ports.A, p(7, -4))
-  assert.equal(moved.tiles.get('7,-3'), 10)
+  assert.equal(moved.tiles.get('7,-3'), 2)
   assert.equal(layout(s, moved, {}).wires.Y, undefined)
 })
-import { migrate, route, exposeSlice } from './routing.mjs'
-test('old wired OR saves import only when their netlist survives', () => {
-  const old = {
-    ports: { A: p(-8, -3), B: p(0, 4), Y: p(8, -3) },
-    nodes: [],
-    wires: { Y: ['A', 'B'] },
-    traces: [{}, {}, {}],
-  }
-  const save = {
-    grid: true,
-    level: 0,
-    drafts: { 0: old },
-    lib: { c1: { ...levels[0], design: old, table: [0, 1, 1, 1] } },
-    wins: { OR: 'c1' },
-    serial: 1,
-  }
-  const { db, skipped } = migrate(save, levels)
-  assert.equal(skipped, 0)
-  assert.deepEqual(verify(levels[0], db.drafts[0], {}).table, [0, 1, 1, 1])
-  assert.equal(db.lib.c1.shape.w, 17)
-  assert.equal(old.tiles, undefined)
-})
+import { route, exposeSlice } from './routing.mjs'
 test('automatic gate approach avoids occupied tiles', () => {
   const d = initial(levels[1])
   d.nodes.push({ type: 'NOT', id: 'g', x: 0, y: 0 })
@@ -206,7 +185,7 @@ test('a gate placed in a gap joins the wire ends and lifting it leaves the gap',
     /under a part/,
   )
   const gap = copyDesign(base)
-  gap.tiles.delete('2,-2')
+  erase(gap, ['2,-2'])
   for (const type of ['NOT', 'DELAY']) {
     const part = { ...empty(), nodes: [{ type, id: 'n', x: 0, y: 0 }] }
     const placed = place(gap, part, p(2, -2))
@@ -226,7 +205,7 @@ test('a gate placed in a gap joins the wire ends and lifting it leaves the gap',
 test('a gate in a vertical gap connects once it faces along the wire', () => {
   const s = levels[0],
     d = wire(s, initial(s, true), p(0, 2), p(0, -2))
-  d.tiles.delete('0,0')
+  erase(d, ['0,0'])
   const not = { ...empty(), nodes: [{ type: 'NOT', id: 'n', x: 0, y: 0 }] }
   assert.equal(layout(s, place(d, not, p(0, 0)), {}).wires['n.A'], undefined)
   const placed = place(d, not, { ...p(0, 0), r: 3 })
@@ -280,7 +259,7 @@ test('a chip is a solid rectangle whose terminals connect only out of its edges'
       { id: 'g2', type: 'NOT', x: -4, y: 0 },
       { id: 'g3', type: 'NOT', x: -2, y: 0 },
     ],
-    tiles: Tiles.of({ '-3,-1': 6, '-3,0': 13 }),
+    tiles: Tiles.of({ '-3,-1': 2, '-3,0': 8 }),
   }
   inner.wires = layout(and, inner, {}).wires
   const lib = { c5: verify(and, inner, {}) }

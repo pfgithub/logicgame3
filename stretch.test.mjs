@@ -1,7 +1,7 @@
 import test from 'node:test'
 import { Tiles } from './tiles.mjs'
 import assert from 'node:assert/strict'
-import { point as p, empty, initial, layout, paint, lanes, stroke } from './grid.mjs'
+import { point as p, empty, initial, layout, paint, lanes, stroke, erase } from './grid.mjs'
 import { stretcher, isAttached } from './stretch.mjs'
 import { verify } from './engine.mjs'
 import { levels } from './levels.mjs'
@@ -65,7 +65,7 @@ test('an unwired part reports no attachment', () => {
 })
 test('a gate in a gap slides along its wire and keeps both sides connected', () => {
   const d = initial(s, true)
-  d.tiles.delete('-2,-2')
+  erase(d, ['-2,-2'])
   d.nodes.push({ id: 'g1', type: 'NOT', x: -2, y: -2, r: 0 })
   d.wires = layout(s, d, {}).wires
   const to = stretcher(s, d, {}, 'g1')
@@ -82,13 +82,13 @@ test('a touching connection grows a wire when the part moves away and shrinks ba
   const d = initial(s)
   Object.assign(d.ports, { B: p(-1, 0), Y: p(3, 0) })
   d.nodes.push({ id: 'n', type: 'NOT', x: 0, y: 0 })
-  d.tiles = Tiles.of({ '1,0': 5, '2,0': 5 })
+  d.tiles = Tiles.of({ '1,0': 1, '2,0': 4 })
   d.wires = layout(s, d, {}).wires
   assert.equal(d.wires['n.A'], 'B')
   const right = stretcher(s, d, {}, 'n')(E, 2)
   assert.equal(right.reached, 2)
-  assert.equal(right.d.tiles.get('0,0'), 5)
-  assert.equal(right.d.tiles.get('1,0'), 5)
+  assert.equal(right.d.tiles.get('0,0'), 1)
+  assert.equal(right.d.tiles.get('1,0'), 4)
   assert.equal(right.d.wires['n.A'], 'B')
   // Back to touching, then away again: the contact never blocks the move.
   const back = stretcher(s, right.d, {}, 'n')(W, 2)
@@ -104,15 +104,15 @@ test('a touching connection beside the move becomes a bend', () => {
   assert.equal(d.wires['l.in'], 'B')
   const up = stretcher(s, d, {}, 'l')(N, 2)
   assert.equal(up.reached, 2)
-  assert.equal(up.d.tiles.get('0,0'), 12)
-  assert.equal(up.d.tiles.get('0,-1'), 10)
+  assert.equal(up.d.tiles.get('0,0'), 8)
+  assert.equal(up.d.tiles.get('0,-1'), 2)
   assert.equal(up.d.wires['l.in'], 'B')
 })
 test('a drag passes a spot that would make a new connection and stops only at a block', () => {
   // B has a wire behind it and slides along the row above Y.
   const d = initial(s)
   Object.assign(d.ports, { A: p(-4, 0), B: p(0, 0), Y: p(2, 1) })
-  d.tiles = Tiles.of({ '-3,0': 5, '-2,0': 5, '-1,0': 5 })
+  d.tiles = Tiles.of({ '-3,0': 1, '-2,0': 5, '-1,0': 4 })
   d.wires = layout(s, d, {}).wires
   const to = stretcher(s, d, {}, 'B')
   assert.equal(to(E, 1).changed, false)
@@ -123,7 +123,7 @@ test('a drag passes a spot that would make a new connection and stops only at a 
   // Further on, the wire left behind B touches Y, which joins it too.
   const past = to(E, 3)
   assert.equal(past.changed, true)
-  assert.equal(past.d.tiles.get('2,0'), 5)
+  assert.equal(past.d.tiles.get('2,0'), 4)
   assert.deepEqual(past.d.wires.Y, ['A', 'B'])
 })
 
@@ -134,7 +134,7 @@ test('a selection of ports and wire tiles stretches the wires leading to it', ()
   const d = {
     ...empty(),
     ports: { A: p(-3, 0), B: p(-3, 2), Sum: p(0, -1), Cout: p(0, 0) },
-    tiles: Tiles.of({ '-2,0': 5, '-1,0': 5, '0,-3': 6, '0,-2': 10 }),
+    tiles: Tiles.of({ '-2,0': 1, '-1,0': 4, '0,-3': 2, '0,-2': 8 }),
   }
   d.wires = layout(s, d, {}).wires
   const to = stretcher(s, d, {}, ['0,-1', '0,0', '0,-3', '0,-2'])
@@ -143,10 +143,10 @@ test('a selection of ports and wire tiles stretches the wires leading to it', ()
   assert.equal(r.changed, false)
   assert.deepEqual(r.d.ports.Sum, p(2, -1))
   assert.deepEqual(r.d.ports.Cout, p(2, 0))
-  assert.deepEqual(r.d.tiles.toJSON(), { '-2,0': 5, '-1,0': 5, '0,0': 5, '1,0': 5, '2,-3': 6, '2,-2': 10 })
+  assert.deepEqual(r.d.tiles.toJSON(), { '-2,0': 1, '-1,0': 5, '0,0': 5, '1,0': 4, '2,-3': 2, '2,-2': 8 })
   assert.deepEqual(new Set(r.keys), new Set(['2,-1', '2,0', '2,-3', '2,-2']))
 })
-test('a wire touching the part with no arm stretches like one joined by an arm', () => {
+test('wires touching a part stretch with it', () => {
   // From the recording mux.relay-recording.json: inputs touching their
   // wires' ends moved away together, and the wires had to grow.
   let d = initial(s, true)
@@ -159,7 +159,7 @@ test('a wire touching the part with no arm stretches like one joined by an arm',
   assert.equal(down.reached, 2)
   assert.ok(!down.changed)
   assert.equal(down.d.tiles.get('0,1'), (1 << N) | (1 << S))
-  assert.equal(down.d.tiles.get('0,3'), (1 << N) | (1 << S))
+  assert.equal(down.d.tiles.get('0,3'), 1 << N)
   const up = to(N, 1)
   assert.equal(up.reached, 1)
   assert.ok(!up.changed)
