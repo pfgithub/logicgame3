@@ -12,14 +12,20 @@ Drag from the top edge of B to the wire between A and Y. A dot marks the junctio
 
 **Crossing wires** is a single stroke. Drag straight through an existing wire to make an insulated bridge. Stop on a wire to join it. Click a bridge or a four-way junction to switch between them. Hover over a bridge to inspect both signals. Erasing along one lane leaves the other connected.
 
-Choose a component from the sidebar, then click a tile to place it. NOT and Delay take input on the left and drive the right edge. Drop either gate on a straight wire or draw the wire through the gate. Press R to align it with a vertical wire. A bend, junction or bridge cannot hold an inline gate.
+Drag a component from the sidebar onto the board to place one. If it does not fit, nothing is placed. Click a component instead to keep it on the cursor and place copies until you press Escape or choose another tool. NOT and Delay take input on the left and drive the right edge. Drop either gate on a straight wire or draw the wire through the gate. Press R to align it with a vertical wire. A bend, junction or bridge cannot hold an inline gate.
 
-There is no separate wire tool. Each tile has five parts: a center and four edges. Drag a part's center to move it, or click an input's center to toggle it. Drag an edge with a connection point to start a wire. Those edges are highlighted as you hover. NOT and Delay only connect on their input and output sides. A chip only connects on its terminal edges. Drag anywhere on an unselected wire to branch from it. Click a wire to select it, then drag its center to move it. Box-select on empty space and use Shift to extend or reduce the selection. The layer filter isolates components or wires. Moving or deleting a gate leaves the wire underneath connected. Erasing the wire leaves the gate in place. Box-select the wire tiles too if you want to move them together. Saved chips keep their physical cells, including nested chips. You can build in the empty spaces. Connect to violet terminals on an unused edge.
+There is no separate wire tool. Each tile has five parts: a center and four edges. Drag a part's center to move it, or click an input's center to toggle it. Drag an edge with a connection point to start a wire. Those edges are highlighted as you hover. NOT and Delay only connect on their input and output sides. A chip only connects on its terminal edges. Drag anywhere on an unselected wire to branch from it. Click a wire to select it, then drag its center to move it. Box-select on empty space and use Shift to extend or reduce the selection. Dragging a single part does not leave it selected.
+
+A wire stroke runs from the press to the pointer as an S shape, starting along the edge you pressed. Tab cycles between S and L shapes in either orientation. Press W to pin the current shape and continue from the pointer. Move back along a pinned segment, or press Backspace, to remove what comes after it. Shift draws a straight run. Bends are only added on request, so strokes stay predictable when you are zoomed out.
+
+Right-drag over wire tiles to erase them. The layer filter isolates components or wires. Moving or deleting a gate leaves the wire underneath connected. Erasing the wire leaves the gate in place. Box-select the wire tiles too if you want to move them together. Saved chips keep their physical cells, including nested chips. You can build in the empty spaces. Connect to violet terminals on an unused edge.
 
 | Control | Action |
 | --- | --- |
-| V / E | Select or erase |
-| Tab | Find a component or change the bend while wiring |
+| V | Select |
+| Tab | Find a component, or change the wire shape while wiring |
+| W | Pin a bend while wiring |
+| Backspace | Remove the last pinned bend while wiring |
 | 1–9 | Place a starred component |
 | R / X / Y | Rotate or mirror across either axis |
 | I | Pick a component from the board |
@@ -37,7 +43,9 @@ There is no separate wire tool. Each tile has five parts: a center and four edge
 | Space / . | Play or pause, single step |
 | T / Ctrl Enter | Toggle the timeline or run tests |
 | Z | Draw a lamp area |
+| Right-drag | Erase wire tiles |
 | Right-click | Open local actions and add probes |
+| Delete | Remove the selection, or the part under the pointer |
 
 Settings provides dark and light themes, a minimap toggle and keyboard bindings. Game controls take priority during playback. In a software challenge, letters enter mnemonics and Ctrl+T opens the timeline.
 

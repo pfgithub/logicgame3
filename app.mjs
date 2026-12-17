@@ -136,8 +136,7 @@ let hover,
   stamp,
   clipboard,
   marquee,
-  selection = new Set(),
-  pending
+  selection = new Set()
 function save() {
   db.drafts[db.level] = d
   const failed = () => {
@@ -657,7 +656,7 @@ function resetTool(t) {
   hideMenu()
   tool = t
   areaLamp = null
-  drag = stamp = marquee = preview = pending = null
+  drag = stamp = marquee = preview = null
   selection.clear()
 }
 function choose(t) {
@@ -668,7 +667,7 @@ function add(type) {
   db.recent = [type, ...db.recent.filter((t) => t !== type)].slice(0, 6)
   if (!Object.hasOwn(lib, type) && !['NOT', 'DELAY', '0', '1', 'LAMP'].includes(type)) return
   resetTool('place')
-  stamp = { part: single(type), type, r: 0, flip: false }
+  stamp = { part: single(type), type, r: 0, flip: false, sticky: true }
   if (hover) placement(hover)
   draw()
 }
@@ -722,7 +721,7 @@ function commit(next, visualOnly = false) {
   redo = []
   d = next
   selection.clear()
-  drag = preview = marquee = pending = null
+  drag = preview = marquee = null
   update(visualOnly)
 }
 function historyMove(a, b) {
@@ -802,7 +801,7 @@ canvas.onwheel = (e) => {
   scale(size * Math.exp(-Math.max(-1, Math.min(1, e.deltaY * 0.002))), mouse(e))
   hover = tile(e)
 }
-for (const t of ['erase', 'pan', 'select', 'pick']) on(t, () => choose(t))
+for (const t of ['pan', 'select', 'pick']) on(t, () => choose(t))
 for (const el of document.querySelectorAll('[data-width]'))
   el.onclick = () => {
     width = +el.dataset.width
@@ -839,7 +838,6 @@ function draw() {
   const guide =
     !db.level &&
     !drag &&
-    !pending &&
     tool === 'select' &&
     d.tiles['0,-2'] === 5 &&
     equal(d.ports.B, point(0, 2)) &&
@@ -891,7 +889,7 @@ function draw() {
   inspector()
   overview()
   canvas.dataset.tool = tool
-  for (const t of ['pan', 'erase', 'select', 'pick'])
+  for (const t of ['pan', 'select', 'pick'])
     $(t).classList.toggle('active', tool === t)
   for (const el of document.querySelectorAll('[data-width]'))
     el.classList.toggle('active', +el.dataset.width === width)
@@ -922,21 +920,25 @@ function draw() {
           ? 'Drag a rectangle around the lamp · Delete resets to one tile'
           : 'Click a lamp, then drag around it · Esc exits'
       : '') ||
+    (drag?.turns
+      ? 'Tab changes the shape · ' +
+        shortcut('bend').toUpperCase() +
+        ' pins a bend · Retrace or Backspace to remove it'
+      : '') ||
     (hover && detail(board.cells.get(key(hover)))) ||
-    (pending
-      ? 'Click to bend · Tab swaps the bend · Backspace removes a corner'
-      : selection.size
-        ? selection.size + ' tiles selected · Drag to move'
-        : {
-            erase: 'Drag over wire tiles to erase',
-            pan: 'Drag to pan',
-            select:
-              width > 1
-                ? 'Drag to paint ' + width + ' parallel wires · R turns the preview'
-                : 'Drag an edge to wire · Drag a center to move · Click a switch to toggle',
-            place: 'Click to place · R rotate · F mirror · Shift repeat',
-            pick: 'Click a tile to pick it up',
-          }[tool])
+    (selection.size
+      ? selection.size + ' tiles selected · Drag to move'
+      : {
+          pan: 'Drag to pan',
+          select:
+            width > 1
+              ? 'Drag to paint ' + width + ' parallel wires · R turns the preview'
+              : 'Drag an edge to wire · Drag a center to move · Right-drag to erase',
+          place: stamp?.sticky
+            ? 'Click to place · Esc to stop · R rotate · X mirror'
+            : 'Click to place · R rotate · X mirror · Shift repeat',
+          pick: 'Click a tile to pick it up',
+        }[tool])
   $('guide').textContent = msg
   $('guide').style.color = invalidArea || preview?.error ? '#c54126' : ''
 }
@@ -1001,11 +1003,12 @@ function orient(flip, vertical = false) {
 on('copy', copy)
 on('rotate', () => orient(false))
 on('mirror', () => orient(true))
-on('remove', () => {
+on('remove', removeSelection)
+function removeSelection() {
   if (!selection.size) return
   const { rest } = layerPatch(selection, false)
   commit(rest)
-})
+}
 function finishPlacement(repeat, select = false) {
   notice()
   if (!preview) return
@@ -1022,27 +1025,23 @@ function finishPlacement(repeat, select = false) {
   if (!repeat && !select) palette()
   draw()
 }
-// The pointer defines axis-aligned runs. A turn offsets the entire bus.
+// The pointer sets the end of an S or L shaped tail. Bends are added only on
+// request, so a stroke stays predictable when the board is zoomed out.
 function wirePreview(a, p, shift) {
-  let from = a.turns.at(-1)
-  let dx = p.x - from.x,
-    dy = p.y - from.y
-  if (!a.axis && (dx || dy)) a.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y'
-  const horizontal = a.axis === 'x'
-  if (shift) p = horizontal ? point(p.x, from.y) : point(from.x, p.y)
-  let corner = horizontal ? point(p.x, from.y) : point(from.x, p.y)
-  if (!shift && dx && dy && Math.abs(horizontal ? dy : dx) >= 2 && !a.click) {
-    a.turns.push(corner)
-    a.axis = horizontal ? 'y' : 'x'
-  }
+  retrace(a)
+  const from = a.turns.at(-1)
+  const c = a.cursor || p
+  if (!a.axis && Math.hypot(c.x - from.x, c.y - from.y) * size >= 16)
+    a.axis = Math.abs(c.x - from.x) >= Math.abs(c.y - from.y) ? 'x' : 'y'
+  const axis = a.axis || (Math.abs(p.x - from.x) >= Math.abs(p.y - from.y) ? 'x' : 'y')
+  if (shift) p = axis === 'x' ? point(p.x, from.y) : point(from.x, p.y)
   const turns = [...a.turns]
-  if (!equal(turns.at(-1), corner)) turns.push(corner)
-  if (!equal(turns.at(-1), p)) turns.push(p)
+  for (const q of [...tail(from, p, axis, a.shape), p]) if (!equal(turns.at(-1), q)) turns.push(q)
   a.path = turns
   const lanesCount = tool === 'select' ? width : 1
   if (lanesCount > 1 && turns.length > 1) verticalBrush = turns[0].x === turns[1].x
   const paths =
-    (turns.length <= 3 && bankRoute(board, turns[0], p, lanesCount, spacing())) ||
+    (a.turns.length === 1 && bankRoute(board, turns[0], p, lanesCount, spacing())) ||
     lanes(turns, lanesCount, spacing())
   preview = { cells: paths.flat() }
   try {
@@ -1050,7 +1049,7 @@ function wirePreview(a, p, shift) {
     try {
       next = paint(d, board, paths)
     } catch (error) {
-      if (lanesCount !== 1 || shift || turns.length > 3 || !board.cells.has(key(p))) throw error
+      if (lanesCount !== 1 || shift || a.turns.length > 1 || !board.cells.has(key(p))) throw error
       const path = route(board, turns[0], p)
       if (!path) throw error
       preview.cells = path
@@ -1113,7 +1112,8 @@ canvas.ondrop = (e) => {
   e.preventDefault()
   if (stamp) {
     placement(tile(e))
-    finishPlacement(e.shiftKey)
+    finishPlacement(false)
+    if (stamp) choose('select')
   }
 }
 
@@ -1178,9 +1178,16 @@ function palette() {
       add(t)
       $('tip').hidden = true
     }
+    // A drag places one part and cancels if it does not fit. A click keeps
+    // the part on the cursor until Escape or another tool.
     el.ondragstart = (e) => {
       el.onclick()
+      stamp.sticky = false
+      stamp.dragged = true
       e.dataTransfer.setData('text/plain', t)
+    }
+    el.ondragend = () => {
+      if (stamp?.dragged) choose('select')
     }
     el.onmouseenter = () => {
       const tip = $('tip'),
@@ -1288,12 +1295,8 @@ function probe(k, vertical = false) {
     probes.push({ k, vertical, label: k + (vertical ? ' V' : '') })
   showTrace(report())
 }
-canvas.oncontextmenu = (e) => {
-  e.preventDefault()
-  if (pending || stamp || bank || tool === 'zone') {
-    choose('select')
-    return
-  }
+canvas.oncontextmenu = (e) => e.preventDefault()
+function menu(e) {
   const p = tile(e),
     k = key(p),
     v = board.cells.get(k)
@@ -1390,7 +1393,7 @@ function back(index = crumbs.length - 1) {
 canvas.ondblclick = (e) => {
   const v = board.cells.get(key(tile(e)))
   if (v?.inside) {
-    pending = preview = null
+    preview = null
     inspect(v)
   }
 }
@@ -1640,8 +1643,64 @@ function isWireTarget(v, p, e) {
   if (v.kind === 'wire' && !v.inside) return z >= 0 || !selection.has(key(p))
   return z >= 0 && !!(sockets(v) & (1 << z))
 }
-function wireStart(p) {
-  drag = { p, turns: [p] }
+// A wire drag keeps pinned anchors in turns. The pressed edge sets the first
+// axis. The tail from the last anchor to the pointer is an S by default.
+function wireStart(p, z = -1) {
+  drag = { p, turns: [p], shape: 'S', axis: z < 0 ? null : z % 2 ? 'y' : 'x' }
+}
+function cycleShape(a) {
+  a.axis ||= 'x'
+  if (a.shape === 'S') a.shape = 'L'
+  else {
+    a.shape = 'S'
+    a.axis = a.axis === 'x' ? 'y' : 'x'
+  }
+}
+function pin(a) {
+  if (!a.path || equal(a.path.at(-1), a.turns.at(-1))) return
+  a.turns = a.path.slice()
+  a.axis = null
+  a.shape = 'S'
+}
+function unpin(a) {
+  if (a.turns.length > 1) a.turns.pop()
+  a.axis = null
+}
+const axisOf = (a, b) => (a.y === b.y ? 'x' : 'y')
+// Retracing a pinned segment removes everything after the point you return to.
+// The tolerance is in screen pixels so it stays usable when zoomed out.
+function retrace(a) {
+  const c = a.cursor
+  if (!c || a.turns.length < 2) return
+  const tol = Math.max(0.5, 14 / size)
+  for (let i = a.turns.length - 2; i >= 0; i--) {
+    const u = a.turns[i],
+      v = a.turns[i + 1]
+    const q = point(
+      Math.round(Math.min(Math.max(c.x, Math.min(u.x, v.x)), Math.max(u.x, v.x))),
+      Math.round(Math.min(Math.max(c.y, Math.min(u.y, v.y)), Math.max(u.y, v.y))),
+    )
+    if (Math.hypot(c.x - q.x, c.y - q.y) > tol) continue
+    if (i === a.turns.length - 2 && equal(q, v)) return
+    a.turns = a.turns.slice(0, i + 1)
+    if (!equal(q, u)) a.turns.push(q)
+    a.axis = axisOf(u, v)
+    a.shape = 'S'
+    return
+  }
+}
+function tail(from, p, axis, shape) {
+  const dx = p.x - from.x,
+    dy = p.y - from.y
+  if (!dx || !dy) return []
+  if (axis === 'x') {
+    if (shape === 'L') return [point(p.x, from.y)]
+    const mx = from.x + Math.trunc(dx / 2)
+    return [point(mx, from.y), point(mx, p.y)]
+  }
+  if (shape === 'L') return [point(from.x, p.y)]
+  const my = from.y + Math.trunc(dy / 2)
+  return [point(from.x, my), point(p.x, my)]
 }
 function beginMove(p, e) {
   const copying = e.altKey
@@ -1662,7 +1721,12 @@ canvas.onpointerdown = (e) => {
     v = board.cells.get(key(p))
   notice()
   if (e.button === 3) return back()
-  if (e.button === 2) return
+  if (e.button === 2) {
+    // Right-drag erases wire tiles. A right-click without moving opens the menu.
+    if (stamp || bank || tool === 'zone') choose('select')
+    else drag = { erase: true, right: mouse(e), last: p, keys: new Set(), axes: new Map() }
+    return
+  }
   if (e.button === 1 || tool === 'pan' || spaceHeld) {
     panMoved = true
     drag = { pan: mouse(e), cx, cy }
@@ -1676,11 +1740,8 @@ canvas.onpointerdown = (e) => {
     } else drag = { zone: p }
   } else if (stamp) {
     placement(p)
-    finishPlacement(e.shiftKey)
+    finishPlacement(stamp.sticky || e.shiftKey)
     return
-  } else if (tool === 'erase') {
-    drag = { erase: true, last: p, keys: new Set(), axes: new Map() }
-    sweep(p)
   } else if (tool === 'pick') {
     const n = d.nodes.find((n) => n.id === v?.owner)
     if (n) add(n.type)
@@ -1689,13 +1750,12 @@ canvas.onpointerdown = (e) => {
   } else if (bank) {
     drag = { fan: true, p }
     fanPreview(p)
-  } else if (pending) {
-    drag = { route: true, p }
   } else {
     const pos = mouse(e)
     const hs = handles(),
       i = hs.findIndex((h) => Math.hypot((h.x - cx) * size - pos.x, (h.y - cy) * size - pos.y) < 10)
-    if (i < 0 && width > 1 && !e.shiftKey && !e.altKey && !selection.has(key(p))) wireStart(p)
+    if (i < 0 && width > 1 && !e.shiftKey && !e.altKey && !selection.has(key(p)))
+      wireStart(p, v ? zoneAt(p, e) : -1)
     else if (i >= 0) {
       if (i === hs.length - 1) startRepeat(p)
       else {
@@ -1716,7 +1776,8 @@ canvas.onpointerdown = (e) => {
       for (const k of keys)
         if (remove) selection.delete(k)
         else selection.add(k)
-    } else if (!e.altKey && $('filter').value === 'all' && isWireTarget(v, p, e)) wireStart(p)
+    } else if (!e.altKey && $('filter').value === 'all' && isWireTarget(v, p, e))
+      wireStart(p, zoneAt(p, e))
     else {
       const fresh = !selection.has(key(p))
       if (fresh) {
@@ -1763,7 +1824,18 @@ canvas.onpointermove = (e) => {
     return
   }
   if (!drag) hoverAction(p, e)
-  if (hover && equal(hover, p) && !e.shiftKey) return
+  if (drag?.turns) {
+    const a = mouse(e)
+    drag.cursor = point(cx + a.x / size, cy + a.y / size)
+  }
+  if (drag?.right && !drag.moved) {
+    const a = mouse(e)
+    if (Math.hypot(a.x - drag.right.x, a.y - drag.right.y) < 5) return
+    drag.moved = true
+    sweep(drag.last)
+  }
+  const fine = drag?.turns && (drag.turns.length > 1 || !drag.axis)
+  if (hover && equal(hover, p) && !e.shiftKey && !fine) return
   hover = p
   if (drag?.zone) return draw()
   if (drag?.erase) sweep(p)
@@ -1771,7 +1843,6 @@ canvas.onpointermove = (e) => {
   else if (stamp || drag?.part) placement(p)
   else if (drag?.box) marquee = bounds([drag.box, p])
   else if (bank) fanPreview(p)
-  else if (pending) wirePreview(pending, p, e.shiftKey)
   else if (drag?.turns) {
     const pins = tool === 'select' && !e.shiftKey && width === 1 && wireBank(drag.p, p)
     if (pins) preview = { cells: pins, message: 'Release to select ' + pins.length + ' terminals' }
@@ -1782,10 +1853,7 @@ canvas.onpointermove = (e) => {
 function finishWire(a, p, shift) {
   wirePreview(a, p, shift)
   if (preview.error) notice(preview.error)
-  else {
-    pending = null
-    commit(preview.next)
-  }
+  else commit(preview.next)
 }
 canvas.onpointerup = (e) => {
   const a = drag
@@ -1811,6 +1879,10 @@ canvas.onpointerup = (e) => {
     }
     return assignArea(bounds([a.zone, p]))
   }
+  if (a.erase && !a.moved) {
+    preview = null
+    return menu(e)
+  }
   if (a.erase && a.keys.size) {
     const next = structuredClone(d)
     erase(next, a.keys, a.axes)
@@ -1834,7 +1906,8 @@ canvas.onpointerup = (e) => {
     }
     if (!equal(a.p, p)) {
       if (a.copying) lastOffset = point(p.x - a.p.x, p.y - a.p.y)
-      return finishPlacement(false, true)
+      // Keep a selection only if it existed before this drag.
+      return finishPlacement(false, !a.fresh || a.copying)
     }
   } else if (a.fan) {
     if (!bank.some((v) => equal(v, p))) {
@@ -1843,17 +1916,6 @@ canvas.onpointerup = (e) => {
         bank = null
         commit(preview.next)
       } else notice(preview.error)
-    }
-  } else if (a.route) {
-    if (equal(p, pending.turns.at(-1))) {
-      pending = null
-      preview = null
-    } else if (board.cells.has(key(p))) finishWire(pending, p, e.shiftKey)
-    else {
-      wirePreview(pending, p, e.shiftKey)
-      pending.history.push(pending.turns.length)
-      pending.turns = pending.path
-      pending.axis = null
     }
   } else if (a.turns) {
     const pins = tool === 'select' && !e.shiftKey && width === 1 && wireBank(a.p, p)
@@ -1876,10 +1938,15 @@ canvas.onpointerleave = () => {
     draw()
   }
 }
-canvas.onpointercancel = () => choose('select')
+// A palette drag cancels the canvas pointer, so only abandon a canvas gesture.
+canvas.onpointercancel = () => {
+  if (!drag) return
+  drag = marquee = preview = null
+  draw()
+}
 const bindings = {
   select: ['Select', 'v'],
-  erase: ['Erase', 'e'],
+  bend: ['Pin wire bend', 'w'],
   pan: ['Pan', 'h'],
   pick: ['Pick', 'i'],
   rotate: ['Rotate', 'r'],
@@ -2026,26 +2093,20 @@ window.onkeydown = (e) => {
     }
     return
   }
-  if ((pending || drag?.turns) && k === 'tab') {
+  if (drag?.turns && (k === 'tab' || k === shortcut('bend') || k === 'backspace')) {
     e.preventDefault()
-    const a = pending || drag
-    a.axis = a.axis === 'x' ? 'y' : 'x'
-    if (hover) wirePreview(a, hover, false)
-    draw()
-    return
-  }
-  if (pending && k === 'backspace') {
-    e.preventDefault()
-    if (pending.history.length) {
-      pending.turns.length = pending.history.pop()
-      pending.axis = null
-      if (hover) wirePreview(pending, hover, false)
-    } else {
-      pending = preview = null
-    }
+    if (k === 'tab') cycleShape(drag)
+    else if (k === 'backspace') unpin(drag)
+    else pin(drag)
+    if (hover) wirePreview(drag, hover, false)
     return draw()
   }
-  if (k === 'delete' || k === 'backspace') return $(areaLamp ? 'clearArea' : 'remove').click()
+  if (k === 'delete' || k === 'backspace') {
+    if (areaLamp) return $('clearArea').click()
+    // With nothing selected, delete whatever is under the pointer.
+    if (!selection.size && hover && board.cells.has(key(hover))) selection = selectionAt(hover)
+    return removeSelection()
+  }
   if (k.startsWith('arrow') && selection.size) {
     e.preventDefault()
     offsetSelection(
@@ -2066,6 +2127,7 @@ window.onkeydown = (e) => {
     }
     return
   }
+  if (action === 'bend') return
   if (action === 'picker') return picker()
   if (action === 'fit' && e.shiftKey && selection.size) return fitRegion(selectionBounds(), 100)
   if (action === 'array' && selection.size) {
