@@ -397,6 +397,7 @@ on('tick', (e) => {
     const n = e.shiftKey ? 1000 : 1
     for (let i = 0; i < n; i++) vm.run(bits, true)
     time += n
+    hold()
     draw()
   }
 })
@@ -404,10 +405,22 @@ on('reset', () => {
   stopClock()
   closeTrace()
   if (s.program) return consoleUI?.reset?.()
-  vm?.reset()
+  vm?.clear()
   time = 0
+  hold()
   draw()
 })
+// The design keeps the state of its Delay parts, and its tests start there.
+// A running clock saves at most twice a second.
+let holding
+function hold() {
+  if (!vm) return
+  d.state = vm.held()
+  holding ??= setTimeout(() => {
+    holding = null
+    save()
+  }, 500)
+}
 
 function report() {
   stopClock()

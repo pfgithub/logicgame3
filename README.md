@@ -60,7 +60,7 @@ Right-drag over wire tiles to erase them. The layer filter isolates components o
 
 Settings provides dark and light themes, a minimap toggle and keyboard bindings. Game controls take priority during playback. In a software challenge, letters enter mnemonics and Ctrl+T opens the timeline.
 
-The bottom bar controls the simulation speed. Step advances every delay simultaneously. Shift-click Step for 1,000 ticks. Reset clears stored bits. Wiring changes reset simulation time.
+The bottom bar controls the simulation speed. Step advances every delay simultaneously. Shift-click Step for 1,000 ticks. A design saves the state of its delays, and edits keep it. Reset turns every delay off. A level's tests start from the saved state, so after trying a clocked design by hand, press Reset before Test. A placed chip starts from the state its own design saved, so a chip can carry stored data with it.
 
 Run tests to save a passing design to your component library. Use **+** beside Components to save an intermediate design with the current level’s pin interface. Each placement keeps its original revision. Double-click a chip to inspect it, pin its live signals or use the breadcrumb to return. Switch between binary, hexadecimal, signed and unsigned values in the inspector.
 

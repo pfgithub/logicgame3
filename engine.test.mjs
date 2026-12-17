@@ -451,3 +451,38 @@ function stackSlices(s, type, lib) {
   d.wires = layout(s, d, lib).wires
   return d
 }
+
+test('a design keeps its Delay states, and its tests start from them', () => {
+  // A toggle: the Delay feeds back through a NOT.
+  const s = { name: 'T', ins: [], outs: ['Q'], step: (x) => 1 - x }
+  const d = {
+    nodes: [
+      { id: 'r', type: 'DELAY' },
+      { id: 'n', type: 'NOT' },
+    ],
+    wires: { 'n.A': 'r.Q', 'r.D': 'n.Y', Q: 'r.Q' },
+  }
+  assert.equal(analyze(s, d, {}).error, undefined)
+  const vm = compile(s, d, {})
+  vm.run(0, true)
+  d.state = vm.held()
+  assert.deepEqual(d.state, { r: 1 })
+  assert.equal(compile(s, d, {}).run(0), 1)
+  // Left on by hand, the toggle fails its test until it is reset.
+  assert.match(analyze(s, d, {}).error, /expected 0, got 1/)
+  vm.clear()
+  d.state = vm.held()
+  assert.equal(analyze(s, d, {}).error, undefined)
+  // Placed as a chip, it starts from the state its design saved, and the
+  // outer design saves only what differs.
+  d.state = { r: 1 }
+  const lib = { t: { ...s, design: d } }
+  const outer = { nodes: [{ id: 'c', type: 't' }], wires: { Q: 'c.Q' } }
+  const m = compile(s, outer, lib)
+  assert.equal(m.run(0), 1)
+  assert.deepEqual(m.held(), {})
+  m.run(0, true)
+  assert.deepEqual(m.held(), { 'c.r': 0 })
+  outer.state = m.held()
+  assert.equal(compile(s, outer, lib).run(0), 0)
+})

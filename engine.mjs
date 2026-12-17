@@ -17,9 +17,21 @@ export function compile(spec, design, library, strict = true, unfold = false) {
   let size = 2
   const folded = new Map()
   const inputs = spec.ins.map((x) => (ids.set(x, size), size++))
-  const stack = [['', spec, design]]
+  // A design saves the state of the Delay parts it holds, as values that
+  // differ from what each placed chip saved for its own. A Delay starts
+  // from the outermost design that names it, and is off if none does.
+  const named = [],
+    saved = []
+  const startOf = (name, scopes) => {
+    for (const { cut, state } of scopes) {
+      const v = state?.[name.slice(cut)]
+      if (v !== undefined) return v
+    }
+    return 0
+  }
+  const stack = [['', spec, design, [{ cut: 0, state: design.state }]]]
   while (stack.length) {
-    const [path, s, d] = stack.pop()
+    const [path, s, d, scopes] = stack.pop()
     // Create one reduction per driven net, shared by all its sinks.
     const nets = new Map()
     const qualify = (v) => (v === '0' || v === '1' ? v : path + v)
@@ -63,11 +75,15 @@ export function compile(spec, design, library, strict = true, unfold = false) {
       }
       if (c.design && (!c.table || unfold)) {
         c.ins.forEach((x, i) => aliases.set(p + x, a[i]))
-        stack.push([p, c, c.design])
+        stack.push([p, c, c.design, [...scopes, { cut: p.length, state: c.design.state }]])
       } else {
         if (c.table && c.design) folded.set(p, { c, a })
         const o = c.outs.map((x) => (ids.set(p + x, size), size++))
-        if (n.type === 'DELAY') delays.push([o[0], a[0]])
+        if (n.type === 'DELAY') {
+          delays.push([o[0], a[0]])
+          named.push(p.slice(0, -1))
+          saved.push(startOf(p.slice(0, -1), scopes.slice(1)), startOf(p.slice(0, -1), scopes))
+        }
         else ops.push({ a, o, table: c.table })
       }
     }
@@ -152,7 +168,13 @@ export function compile(spec, design, library, strict = true, unfold = false) {
     throw Error('Feedback loop. Add a delay to store the signal.')
   }
   flush()
-  v[1] = 1
+  // Back to the state the design saved.
+  function reset() {
+    v.fill(0)
+    v[1] = 1
+    for (let i = 0; i < delays.length; i++) v[delays[i][0]] = saved[2 * i + 1]
+  }
+  reset()
   function run(bits, tick = false) {
     for (let i = 0; i < inputs.length; i++) v[inputs[i]] = bitAt(bits, i)
     let j = 0
@@ -205,9 +227,18 @@ export function compile(spec, design, library, strict = true, unfold = false) {
     state: next.length,
     operations: ops.length,
     depth,
-    reset() {
-      v.fill(0)
-      v[1] = 1
+    reset,
+    // Every Delay off.
+    clear() {
+      for (const [o] of delays) v[o] = 0
+    },
+    // The state to save with the design: each Delay that differs from what
+    // its chip saved for it.
+    held() {
+      const state = {}
+      for (let i = 0; i < delays.length; i++)
+        if (v[delays[i][0]] !== saved[2 * i]) state[named[i]] = v[delays[i][0]]
+      return state
     },
   }
 }
