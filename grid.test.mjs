@@ -460,3 +460,20 @@ test('around a turned corner the brush offers the corner diagonal, to carry the 
   for (let j = 0; j < 4; j++) assert.deepEqual(right.cells.get('30,' + (9 + j)).h, ['ABCD'[j]])
   for (let j = 0; j < 4; j++) assert.deepEqual(right.cells.get(22 + j + ',5').h, ['ABCD'[j]])
 })
+test('a stroke ending on wires across it joins them as one started there would', () => {
+  const s = { ins: ['A', 'B', 'C', 'D'], outs: [] }
+  let d = { ...empty(), ports: { A: p(17, 24), B: p(18, 24), C: p(19, 24), D: p(20, 24) } }
+  // Four wires from row 16 to 23 in columns 17 to 20.
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(18.6, 16), p(18, 23), 4, 1, true))
+  const board = layout(s, d, {})
+  const shape = (paths) => paths.map((q) => key(q[0]) + '>' + key(q.at(-1))).join(' ')
+  const lines = (paths) => paint(d, board, paths)
+  // Into the side of them: the same diagonal as from there outward.
+  const into = stroke(board, p(25, 19.6), p(20.2, 19.6), 4)
+  assert.equal(shape(into), shape(stroke(board, p(20.2, 19.6), p(25, 19.6), 4)))
+  assert.equal(shape(into), '17,18>25,18 18,19>25,19 19,20>25,20 20,21>25,21')
+  // Into their end: a turn, the wires joined in order.
+  const net = layout(s, lines(stroke(board, p(25, 17.6), p(20.2, 17.6), 4)), {})
+  for (let j = 0; j < 4; j++) assert.deepEqual(net.cells.get('25,' + (16 + j)).h, ['ABCD'[j]])
+  assert.equal([...lines(stroke(board, p(25, 17.6), p(20.2, 17.6), 4)).tiles.cells()].filter(([, , m]) => m & 16).length, 0)
+})

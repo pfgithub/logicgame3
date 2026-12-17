@@ -25,6 +25,7 @@ import {
   footprint,
   stroke,
   brush as strokeBrush,
+  centred,
   paint,
   erase,
   patch,
@@ -1231,16 +1232,37 @@ function inspectClick(p) {
     commit(next)
   }
 }
+// In the Wire tool a right-drag erases as many lanes as a stroke draws: the
+// wires under the pointer where it starts, or lanes centred on it. Rows
+// serve a drag along x, columns one along y.
+function eraseLanes(f) {
+  const lanes = (vertical) => {
+    const b = strokeBrush(board, f, width, spacing, !vertical)
+    const axis = b.alongBundle ?? b.bundle
+    if (b.along && axis === (vertical ? 'y' : 'x')) return b.along.map((q) => (vertical ? q.x : q.y))
+    return centred(vertical ? f.x : f.y, width, spacing)
+  }
+  return { rows: lanes(false), cols: lanes(true) }
+}
 function sweep(p) {
   const a = drag.last
-  const steps = Math.max(Math.abs(a.x - p.x), Math.abs(a.y - p.y))
-  for (let i = 0; i <= steps; i++) {
+  const steps = Math.max(Math.abs(a.x - p.x), Math.abs(a.y - p.y)),
+    across = Math.abs(p.x - a.x) >= Math.abs(p.y - a.y)
+  // Lanes wait for the drag to show which way it goes.
+  for (let i = drag.lanes && !steps ? 1 : 0; i <= steps; i++) {
     const f = steps ? i / steps : 0
-    const k = key(point(Math.round(a.x + (p.x - a.x) * f), Math.round(a.y + (p.y - a.y) * f)))
-    if (d.tiles.has(k)) {
+    const q = point(Math.round(a.x + (p.x - a.x) * f), Math.round(a.y + (p.y - a.y) * f))
+    // With lanes, each step erases one tile on every lane.
+    const cells = !drag.lanes
+      ? [q]
+      : across
+        ? drag.lanes.rows.map((y) => point(q.x, y))
+        : drag.lanes.cols.map((x) => point(x, q.y))
+    for (const c of cells) {
+      const k = key(c)
+      if (!d.tiles.has(k)) continue
       drag.keys.add(k)
-      if (d.tiles.get(k) & bridge && steps)
-        drag.axes.set(k, Math.abs(p.x - a.x) >= Math.abs(p.y - a.y) ? 5 : 10)
+      if (d.tiles.get(k) & bridge && steps) drag.axes.set(k, across ? 5 : 10)
     }
   }
   drag.last = p
@@ -1753,7 +1775,15 @@ canvas.onpointerdown = (e) => {
   if (e.button === 2) {
     // Right-drag erases wire tiles. A right-click without moving opens the menu.
     if (stamp || tool === 'zone') choose('select')
-    else drag = { erase: true, right: mouse(e), last: p, keys: new Set(), axes: new Map() }
+    else
+      drag = {
+        erase: true,
+        right: mouse(e),
+        last: p,
+        keys: new Set(),
+        axes: new Map(),
+        lanes: tool === 'wire' && (width > 1 || spacing > 1) ? eraseLanes(exact(e)) : null,
+      }
     return
   }
   if (e.button === 1 || tool === 'pan' || spaceHeld) {
@@ -1862,8 +1892,9 @@ canvas.onpointermove = (e) => {
   }
   const was = cursor
   cursor = exact(e)
-  if (tool === 'wire' && !drag && brushKey(was) !== brushKey(cursor)) {
+  if (tool === 'wire' && (!drag || drag.stroke) && brushKey(was) !== brushKey(cursor)) {
     hover = p
+    if (drag) strokePreview(drag, cursor)
     return draw()
   }
   if (hover && equal(hover, p) && !e.shiftKey) return
@@ -1874,7 +1905,7 @@ canvas.onpointermove = (e) => {
   else if (drag?.stretch && !drag.cut) stretchPreview(drag, p)
   else if (stamp || drag?.part) placement(p)
   else if (drag?.box) marquee = bounds([drag.box, p])
-  else if (drag?.stroke) strokePreview(drag, p)
+  else if (drag?.stroke) strokePreview(drag, cursor)
   draw()
 }
 // Show the keys that change the drag in progress.
@@ -2043,7 +2074,7 @@ canvas.onpointerup = (e) => {
     }
   } else if (a.stroke) {
     if (!equal(a.p, p)) {
-      strokePreview(a, p)
+      strokePreview(a, exact(e))
       if (preview?.error) notice(preview.error)
       else if (preview?.next) commit(preview.next)
     } else {
@@ -2273,7 +2304,7 @@ window.onkeydown = (e) => {
     if (k === 'r') strokeVertical = !strokeVertical
     else if (e.shiftKey) $('spacing').value = spacing = +e.code.slice(5)
     else $('lanes').value = width = +e.code.slice(5)
-    if (drag?.stroke && hover) strokePreview(drag, hover)
+    if (drag?.stroke && cursor) strokePreview(drag, cursor)
     return draw()
   }
   if (drag) return

@@ -904,12 +904,19 @@ const xy = (p) => [p.x, p.y]
 // continuation, whichever way the drag mostly goes. A branch must clear the
 // wires it leaves. Where it turns the end of the wires, the dead ends past
 // each join that lie under the brush are dropped.
-export function stroke(board, f, to, n, spacing = 1, vertical = false) {
+export function stroke(board, f, pointer, n, spacing = 1, vertical = false) {
   const b = brush(board, f, n, spacing, vertical)
-  const h = point(Math.round(f.x), Math.round(f.y))
+  const h = point(Math.round(f.x), Math.round(f.y)),
+    to = point(Math.round(pointer.x), Math.round(pointer.y))
   if (!b.along) {
     const end = b.vertical ? to.y : to.x
     if (end === (b.vertical ? h.y : h.x)) return []
+    // Ending on wires that run across it, a stroke joins them just as one
+    // started there would, keeping to the lanes it started in.
+    const back = b.vertical ? point(f.x, pointer.y) : point(pointer.x, f.y),
+      r = brush(board, back, n, spacing, vertical)
+    if (r.turns && (r.bundle === null || r.bundle === (b.vertical ? 'x' : 'y')))
+      return stroke(board, back, h, n, spacing, vertical)
     return b.starts.map((s) => expand([s, b.vertical ? point(s.x, end) : point(end, s.y)]))
   }
   const dx = Math.abs(to.x - h.x),
