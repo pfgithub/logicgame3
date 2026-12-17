@@ -10,19 +10,19 @@ import {
   copyDesign,
   paint,
   erase,
-  lanes,
+  expand,
+  repeatPart,
   patch,
   place,
   key,
   footprint,
-  brushCells,
   buried,
 } from './grid.mjs'
 import { compile, verify } from './engine.mjs'
 import { levels, byName } from './levels.mjs'
 import { value } from './render.mjs'
 function wire(s, d, ...turns) {
-  const e = paint(d, layout(s, d, {}), lanes(turns, 1))
+  const e = paint(d, layout(s, d, {}), [expand(turns)])
   e.wires = layout(s, e, {}).wires
   return e
 }
@@ -53,28 +53,68 @@ test('a perpendicular drag creates independent bridge channels in both orders', 
     assert.equal(compile(s, last, {}).run(1), 3)
   }
 })
-test('16 lanes turn together and cross 16 other lanes independently', () => {
-  const s = { ins: [], outs: [] },
-    d = empty()
-  const a = paint(d, layout(s, d, {}), lanes([p(0, 0), p(24, 0), p(24, 24)], 16))
-  for (let i = 0; i < 16; i++) assert.equal(a.tiles.get(key(p(24 - i, 24))), 8)
-  const b = paint(d, layout(s, d, {}), lanes([p(-2, 0), p(17, 0)], 16))
-  const c = paint(b, layout(s, b, {}), lanes([p(0, -2), p(0, 17)], 16))
-  assert.equal([...c.tiles.cells()].map((c) => c[2]).filter((x) => x === 31).length, 256)
-})
-test('one stroke can connect eight adjacent gates without shorting', () => {
-  const names = (k) => Array.from({ length: 8 }, (_, i) => k + i)
-  const s = { ins: names('A'), outs: names('B') }
-  let d = initial(s)
-  for (let i = 0; i < 8; i++) d.nodes.push({ id: 'n' + i, type: 'NOT', x: 0, y: i - 4 })
-  for (const [a, b] of [
-    [-5, 0],
-    [0, 5],
-  ])
-    d = paint(d, layout(s, d, {}), lanes([p(a, -4), p(b, -4)], 8))
-  d.wires = layout(s, d, {}).wires
+// A column of taps splits a bus into eight NOTs and another column joins
+// their outputs into a second bus, bit for bit.
+const names = (k) => Array.from({ length: 8 }, (_, i) => k + i)
+function inverters() {
+  const s = { ins: names('A'), outs: names('B') },
+    d = { ...empty(), ports: { A: p(-1, -1), B: p(1, -1) } }
+  for (let i = 0; i < 8; i++)
+    d.nodes.push(
+      { id: 'n' + i, type: 'NOT', x: 0, y: i },
+      { id: 'a' + i, type: 'TAP', x: -1, y: i, r: 0, lo: i, hi: i },
+      { id: 'b' + i, type: 'TAP', x: 1, y: i, r: 2, lo: i, hi: i },
+    )
+  return { s, d }
+}
+test('taps split a bus into eight gates and join their outputs into another bus', () => {
+  const { s, d } = inverters()
+  const board = layout(s, d, {})
+  assert.equal(board.cells.get('-1,0').width, 8)
+  assert.equal(board.cells.get('-1,0').width2, 1)
+  d.wires = board.wires
+  assert.equal(d.wires['n3.A'], 'A3')
+  assert.equal(d.wires.B5, 'n5.Y')
   const vm = compile(s, d, {})
   for (let x = 0; x < 256; x++) assert.equal(vm.run(x), 255 - x)
+})
+test('a tap joins both ways, and wires of different widths must meet through one', () => {
+  const s = { ins: ['A0', 'A1', 'A2', 'A3', 'C'], outs: ['Y', 'Z0', 'Z1', 'Z2', 'Z3'] }
+  // A 4-bit wire from A to Z, with a tap at bit 2 reading Y and another at bit
+  // 3 driven by C, so Z3 carries A3 OR C.
+  const d = {
+    ...empty(),
+    ports: { A: p(-4, 0), Z: p(4, 0), Y: p(0, 3), C: p(1, -3) },
+    nodes: [
+      { id: 't', type: 'TAP', x: 0, y: 0, r: 1, lo: 2 },
+      { id: 'u', type: 'TAP', x: 1, y: 0, r: 3, lo: 3 },
+    ],
+    tiles: Tiles.of({ '-3,0': 5, '-2,0': 5, '-1,0': 5, '2,0': 5, '3,0': 5, '0,1': 10, '0,2': 10, '1,-1': 10, '1,-2': 10 }),
+  }
+  const board = layout(s, d, {})
+  assert.equal(board.wires.Y, 'A2')
+  assert.deepEqual(board.wires.Z3, ['A3', 'C'])
+  assert.equal(board.wires.Z0, 'A0')
+  assert.equal(board.cells.get('-2,0').width, 4)
+  // Without the tap, the 4-bit bus would meet Y's 1-bit wire.
+  const plain = { ...d, nodes: d.nodes.slice(1), tiles: d.tiles.copy() }
+  plain.tiles.set('0,0', 7)
+  assert.throws(() => layout(s, plain, {}), /1 bit and 4 bits meet here/)
+  // A tap past the bus's last bit is refused.
+  const far = { ...d, nodes: [{ ...d.nodes[0], lo: 6 }, d.nodes[1]] }
+  assert.throws(() => layout(s, far, {}), /takes bit 6, but its bus has 4 bits/)
+})
+test('repeating a tap advances it to the next bits of its bus', () => {
+  const part = { ...empty(), nodes: [{ id: 't', type: 'TAP', x: 0, y: 0, r: 0, lo: 0, hi: 3 }] }
+  const out = repeatPart({ ins: [], outs: [] }, part, {}, 1, 3)
+  assert.deepEqual(
+    out.nodes.map((n) => [n.y, n.lo, n.hi]),
+    [
+      [0, 0, 3],
+      [1, 4, 7],
+      [2, 8, 11],
+    ],
+  )
 })
 test('wires that end at a gate connect its input and output sides only', () => {
   const s = levels[0],
@@ -125,7 +165,7 @@ test('folded components expose live signals inside nested copies', () => {
     [p(-7, 0), p(-5, 0)],
     [p(5, 0), p(7, 0)],
   ])
-    t = paint(t, layout(s, t, lib), lanes([a, b], 1))
+    t = paint(t, layout(s, t, lib), [expand([a, b])])
   const l = layout(s, t, lib)
   t.wires = l.wires
   lib.twice = verify(s, t, lib)
@@ -145,7 +185,7 @@ test('folded components expose live signals inside nested copies', () => {
     assert.equal(value(gate, vm), !i)
     assert.equal(value(gate, vm, true), !!i)
   }
-  const poked = paint(parent, world, lanes([p(1, 3), p(1, 0)], 1))
+  const poked = paint(parent, world, [expand([p(1, 3), p(1, 0)])])
   assert.deepEqual(layout(s, poked, lib).wires, world.wires)
   assert.equal(footprint(s, t, lib).w, 15)
 })
@@ -158,28 +198,7 @@ test('moving a selection rotates its edges and detaches external wires', () => {
   assert.equal(moved.tiles.get('7,-3'), 10)
   assert.equal(layout(s, moved, {}).wires.Y, undefined)
 })
-import { migrate, route, exposeSlice } from './routing.mjs'
-test('old wired OR saves import only when their netlist survives', () => {
-  const old = {
-    ports: { A: p(-8, -3), B: p(0, 4), Y: p(8, -3) },
-    nodes: [],
-    wires: { Y: ['A', 'B'] },
-    traces: [{}, {}, {}],
-  }
-  const save = {
-    grid: true,
-    level: 0,
-    drafts: { 0: old },
-    lib: { c1: { ...levels[0], design: old, table: [0, 1, 1, 1] } },
-    wins: { OR: 'c1' },
-    serial: 1,
-  }
-  const { db, skipped } = migrate(save, levels)
-  assert.equal(skipped, 0)
-  assert.deepEqual(verify(levels[0], db.drafts[0], {}).table, [0, 1, 1, 1])
-  assert.equal(db.lib.c1.shape.w, 17)
-  assert.equal(old.tiles, undefined)
-})
+import { route } from './routing.mjs'
 test('automatic gate approach avoids occupied tiles', () => {
   const d = initial(levels[1])
   d.nodes.push({ type: 'NOT', id: 'g', x: 0, y: 0 })
@@ -195,18 +214,6 @@ test('erasing an approach to a crossing leaves the other lane isolated', () => {
   erase(d, ['0,-1'])
   assert.equal(d.tiles.get('0,-2'), 5)
   assert.deepEqual(layout(s, d, {}).wires, { Y: 'A' })
-})
-import { bankRoute } from './grid.mjs'
-test('brush aligns offset eight-bit banks in one gesture', () => {
-  const names = (k) => Array.from({ length: 8 }, (_, i) => k + i)
-  const s = { ins: names('A'), outs: names('B') },
-    d = initial(s)
-  for (const v of s.outs) d.ports[v].y += 3
-  const board = layout(s, d, {})
-  const e = paint(d, board, bankRoute(board, d.ports.A0, d.ports.B0, 8))
-  e.wires = layout(s, e, {}).wires
-  const vm = compile(s, e, {})
-  for (let x = 0; x < 256; x++) assert.equal(vm.run(x), x)
 })
 test('a gate placed in a gap joins the wire ends and lifting it leaves the gap', () => {
   const s = levels[0],
@@ -242,22 +249,6 @@ test('a gate in a vertical gap connects once it faces along the wire', () => {
   const placed = place(d, not, { ...p(0, 0), r: 3 })
   assert.equal(layout(s, placed, {}).wires['n.A'], 'B')
 })
-test('hover includes the first tile of every painted lane in either direction', () => {
-  for (const width of [1, 2, 4, 8, 16])
-    for (const vertical of [false, true]) {
-      const start = p(-5, 1)
-      const preview = brushCells(start, width, vertical)
-      assert.equal(new Set(preview.map(key)).size, width)
-      for (const sign of [1, -1]) {
-        const end = vertical ? p(-5, 1 + sign * 6) : p(-5 + sign * 6, 1)
-        assert.deepEqual(
-          preview,
-          lanes([start, end], width).map((row) => row[0]),
-        )
-      }
-    }
-})
-
 test('touching edge pins dock after rotation and detach cleanly without tracks', () => {
   const s = { ins: ['D'], outs: ['Q'], fn: (x) => x }
   const d = wire(s, { ...empty(), ports: { D: p(-1, 0), Q: p(1, 0) } }, p(-1, 0), p(1, 0))
@@ -280,20 +271,6 @@ test('touching edge pins dock after rotation and detach cleanly without tracks',
   assert.deepEqual(pair.tiles.toJSON(), {})
 })
 
-test('aligning old adder pins maintains connected signals', () => {
-  const s = levels.find((l) => l.name === 'FULL')
-  const d = wire(
-    s,
-    { ...empty(), ports: { A: p(-5, -1), B: p(-5, 0), Cin: p(-5, 1), Sum: p(5, 0), Cout: p(5, 1) } },
-    p(-5, 0),
-    p(5, 0),
-  )
-  const aligned = exposeSlice(s, d, {})
-  assert.deepEqual(aligned.wires, d.wires)
-  assert.equal(aligned.ports.Cin.x, aligned.ports.Cout.x)
-  assert.equal(aligned.ports.Cin.y, layout(s, aligned, {}).shape.top)
-  assert.equal(exposeSlice(s, aligned, {}), aligned)
-})
 test('a chip is a solid rectangle whose terminals connect only out of its edges', () => {
   // An AND whose top-right corner is empty, with Y in the corner below it.
   const and = { name: 'AND', ins: ['A', 'B'], outs: ['Y'], fn: (x) => +(x === 3) }
@@ -337,7 +314,7 @@ test('a chip is a solid rectangle whose terminals connect only out of its edges'
 })
 
 test('a diode on the board takes input at its back and drives its front', () => {
-  const s = byName.TAP
+  const s = byName.ONEWAY
   // A at the left, a diode facing east, then Y. A also reaches Z below.
   const d = {
     ...empty(),
@@ -371,9 +348,9 @@ test('changing an earlier layout gives the same board as laying out from nothing
   let board = layout(s, t, lib)
   const steps = [
     (t) => ({ ...t, nodes: [{ type: 'nor', id: 'n', x: 0, y: -1 }] }),
-    (t) => paint(t, board, lanes([p(-7, -1), p(-5, -1)], 1)),
-    (t) => paint(t, board, lanes([p(-7, 0), p(-5, 0)], 1)),
-    (t) => paint(t, board, lanes([p(5, 0), p(7, 0)], 1)),
+    (t) => paint(t, board, [expand([p(-7, -1), p(-5, -1)])]),
+    (t) => paint(t, board, [expand([p(-7, 0), p(-5, 0)])]),
+    (t) => paint(t, board, [expand([p(5, 0), p(7, 0)])]),
     (t) => ({ ...t, nodes: [...t.nodes, { type: 'NOT', id: 'm', x: 8, y: 0 }], ports: { ...t.ports, Y: p(9, 0) } }),
     (t) => {
       const next = { ...t, tiles: t.tiles.copy() }
@@ -387,4 +364,22 @@ test('changing an earlier layout gives the same board as laying out from nothing
     board = relayout(board, s, t, lib)
     assert.equal(seen(board), seen(layout(s, t, lib)))
   }
+})
+test('the first bus level is solved with four taps and two 2-bit wires', () => {
+  const s = byName.SWAP
+  const d = {
+    ...empty(),
+    ports: { A: p(0, 0), Q: p(3, 0) },
+    nodes: [
+      { id: 'a', type: 'TAP', x: 0, y: 1, r: 0, lo: 0, hi: 1 },
+      { id: 'b', type: 'TAP', x: 0, y: 2, r: 0, lo: 2, hi: 3 },
+      { id: 'c', type: 'TAP', x: 3, y: 1, r: 2, lo: 2, hi: 3 },
+      { id: 'e', type: 'TAP', x: 3, y: 2, r: 2, lo: 0, hi: 1 },
+    ],
+    tiles: Tiles.of({ '1,1': 5, '2,1': 5, '1,2': 5, '2,2': 5 }),
+  }
+  const board = layout(s, d, {})
+  assert.equal(board.cells.get('1,1').width, 2)
+  d.wires = board.wires
+  assert.deepEqual(verify(s, d, {}).table, Array.from({ length: 16 }, (_, x) => ((x & 3) << 2) | (x >> 2)))
 })

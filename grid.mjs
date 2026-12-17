@@ -1,6 +1,7 @@
 import { pixelZone, arrangeLamps, orderedLamps, panelFor } from './panels.mjs'
 import { primitives } from './engine.mjs'
 import { Tiles, changes } from './tiles.mjs'
+import { portsOf } from './buses.mjs'
 export { Tiles }
 export const point = (x, y) => ({ x, y })
 export const key = (p) => p.x + ',' + p.y
@@ -22,23 +23,20 @@ export function copyDesign(d) {
 export const revive = (d) => d && { ...d, tiles: Tiles.of(d.tiles) }
 export function initial(s, starter = false) {
   const d = empty()
-  for (const list of [s.ins, s.outs])
-    list.forEach((k, i) => {
-      d.ports[k] = point(list === s.ins ? -5 : 5, i - Math.floor(list.length / 2))
+  for (const source of [true, false]) {
+    const list = portsOf(s).filter((p) => p.source === source)
+    list.forEach((p, i) => {
+      d.ports[p.name] = point(source ? -5 : 5, i - Math.floor(list.length / 2))
     })
-  if (s.name === 'FULL' || s.name === 'SLICE4') {
-    const h = s.name === 'FULL' ? 5 : 12
-    d.ports.Cin = point(0, -h)
-    d.ports.Cout = point(0, h)
-    if (h === 5) Object.assign(d.ports, { A: point(-5, -2), B: point(-5, 2), Sum: point(5, 0) })
   }
-  if (s.name === 'TEXT')
-    s.outs.forEach(
-      (k, i) => (d.ports[k] = point(3 + 8 * (i >> 4), (i % 8) - 4 + ((i >> 3) % 2 ? 5 : -5))),
-    )
+  if (s.name === 'FULL') {
+    d.ports.Cin = point(0, -5)
+    d.ports.Cout = point(0, 5)
+    Object.assign(d.ports, { A: point(-5, -2), B: point(-5, 2), Sum: point(5, 0) })
+  }
   if (s.panel) return arrangeLamps(s, d)
   // A opposite Z and B opposite Y, so the only crossing is the one-way one.
-  if (s.name === 'TAP') d.ports = { A: point(-4, -2), Z: point(4, -2), B: point(-4, 2), Y: point(4, 2) }
+  if (s.name === 'ONEWAY') d.ports = { A: point(-4, -2), Z: point(4, -2), B: point(-4, 2), Y: point(4, 2) }
   if (starter) {
     d.ports = { A: point(-5, -2), Y: point(5, -2), B: point(0, 2) }
     for (let x = -4; x <= 4; x++) d.tiles.setAt(x, -2, 5)
@@ -117,6 +115,8 @@ export function bounds(points) {
 // a chip's terminal is open on every side not wired inside the chip.
 export function side(cell, i) {
   if (!cell || cell.kind === 'wire') return null
+  // A tap joins on its two bus sides and its branch side, both ways.
+  if (cell.kind === 'tap') return cell.inside || i === (cell.dir + 2) % 4 ? null : 'both'
   if (cell.inside) return cell.pin && cell.faces & (1 << i) ? (cell.source ? 'in' : 'out') : null
   if (cell.kind === 'port') return cell.source ? 'out' : 'in'
   if (cell.kind === 'lamp') return 'in'
@@ -380,12 +380,17 @@ function placed(n, c, lib) {
     delete cell.mark
     delete cell.area
     if (v.zone) cell.zone = turnZone(v.zone, t)
-    if (v.kind === 'wire' && t.r % 2) [cell.h, cell.v] = [v.v, v.h]
+    if (v.kind === 'wire' && t.r % 2) {
+      ;[cell.h, cell.v] = [v.v, v.h]
+      ;[cell.width, cell.width2] = [v.width2, v.width]
+    }
     if ((v.kind === 'port' && !v.inside) || v.exportAs) {
       // A chip is a solid rectangle. A terminal connects only on the sides
       // that face out of it, so a terminal off the edge cannot be reached.
       cell.faces = outward(cell, box)
       cell.terminal = v.exportAs || v.name
+      cell.local = v.exportAs ? [v.exportAs] : v.bits
+      delete cell.bits
       delete cell.exportAs
       terminals.push(cell)
       at.set(spot(cell.x, cell.y), null)
@@ -442,16 +447,19 @@ const isWire = (v) => v?.kind === 'wire' && !v.inside
 function lane(v, i) {
   if (v.pin) return 0
   if (v.kind === 'gate') return v.input && i !== v.dir ? 1 : 0
+  if (v.kind === 'tap') return i === v.dir ? 1 : 0
   return v.mask & bridge && i % 2 ? 1 : 0
 }
-const laneCount = (v) => (v.kind === 'gate' ? (v.input ? 2 : 1) : v.kind === 'wire' && v.mask & bridge ? 2 : 1)
-// The pin a channel names, and whether it drives its net.
+const laneCount = (v) =>
+  v.kind === 'gate' ? (v.input ? 2 : 1) : v.kind === 'tap' || (v.kind === 'wire' && v.mask & bridge) ? 2 : 1
+// The bits a channel names, and whether it drives them.
 function pinOf(v, l) {
-  if (v.kind === 'gate') return l ? [v.input, false] : [v.out, true]
+  if (v.kind === 'gate') return l ? [[v.input], false] : [[v.out], true]
   if (!v.pin) return null
-  if (v.inside) return [v.pin, !v.source]
-  return [v.pin, v.kind === 'port' && v.source]
+  if (v.inside) return [v.bits, !v.source]
+  return [v.bits, v.kind === 'port' && v.source]
 }
+const plural = (n) => n + (n === 1 ? ' bit' : ' bits')
 let epoch = 0
 const sameValue = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b)
 // Lay out a design by changing an earlier layout of the same level: tiles,
@@ -489,7 +497,7 @@ export function relayout(prev, s, d, lib) {
     const v = w.get(x, y)
     if (!v) return
     if (v.kind === 'gate') delete wires[v.input]
-    else if (v.pin) delete wires[v.pin]
+    else if (v.bits) for (const b of v.bits) delete wires[b]
     const b = prev.shape
     if (x === b.left || x === b.right || y === b.top || y === b.bottom) shrunk = true
     w.remove(x, y)
@@ -549,16 +557,21 @@ export function relayout(prev, s, d, lib) {
         if (onEdge(R.box)) shrunk = true
       }
     }
-    for (const [x, y] of changes(old.tiles, d.tiles)) take(x, y)
+    // A changed tile takes away only the wire there; a part on that spot
+    // stays, so a wire written under it is refused as in a full layout.
+    for (const [x, y] of changes(old.tiles, d.tiles)) if (isWire(w.get(x, y))) take(x, y)
     for (const [name, p] of Object.entries(old.ports)) if (!gone.has(name)) ports[name] = p
     if (gone.size) lamps = lamps.filter((v) => !gone.has(v.owner))
   }
   // Put back the new and changed parts, then the wires between them.
+  const defs = new Map(portsOf(s).map((p) => [p.name, p]))
   for (const [name, p] of Object.entries(d.ports)) {
     if (Object.hasOwn(ports, name)) continue
     ports[name] = p
-    const source = s.ins.includes(name)
-    put({ ...p, kind: 'port', lamp: !!d.lampGrid && !source, name, source, pin: name, owner: name })
+    const def = defs.get(name),
+      bits = def ? def.bits : [name],
+      source = def ? def.source : s.ins.includes(name)
+    put({ ...p, kind: 'port', lamp: !!d.lampGrid && !source, name, source, pin: name, bits, width: bits.length, owner: name })
   }
   for (const n of d.nodes) {
     if (kept.has(n.id) && !parts.has(n.id)) {
@@ -568,7 +581,15 @@ export function relayout(prev, s, d, lib) {
     // A repeated id is kept apart from the first part with it.
     const id = parts.has(n.id) ? n.id + '\0' + parts.size : n.id
     if (n.type === 'LAMP') {
-      put({ ...n, kind: 'lamp', lamp: true, owner: n.id, pin: n.id + '.in' })
+      put({ ...n, kind: 'lamp', lamp: true, owner: n.id, pin: n.id + '.in', bits: [n.id + '.in'] })
+      parts.set(id, { n })
+      continue
+    }
+    if (n.type === 'TAP') {
+      const lo = n.lo | 0,
+        hi = n.hi ?? lo
+      if (lo < 0 || hi < lo) throw Error('A tap needs a range of bits such as 3 or 0:7.')
+      put({ ...n, kind: 'tap', owner: n.id, dir: direction(0, n), lo, hi })
       parts.set(id, { n })
       continue
     }
@@ -587,7 +608,16 @@ export function relayout(prev, s, d, lib) {
     // Terminals get their links written below, so each placement has its own.
     for (const v of R.e.terminals)
       put(
-        { ...v, x: v.x + n.x, y: v.y + n.y, owner: n.id, prefix: n.id + '.' + v.rel, pin: n.id + '.' + v.terminal },
+        {
+          ...v,
+          x: v.x + n.x,
+          y: v.y + n.y,
+          owner: n.id,
+          prefix: n.id + '.' + v.rel,
+          pin: n.id + '.' + v.terminal,
+          bits: v.local.map((b) => n.id + '.' + b),
+          width: v.local.length,
+        },
         false,
         true,
       )
@@ -647,57 +677,150 @@ export function relayout(prev, s, d, lib) {
     if (isWire(n)) return n.mask & (1 << o) ? n : null
     if (n.owner === v.owner) return null
     const b = side(n, o)
-    return (a === 'out' && b === 'in') || (a === 'in' && b === 'out') ? n : null
+    if (!b) return null
+    return a === 'both' || b === 'both' || (a === 'out' && b === 'in') || (a === 'in' && b === 'out') ? n : null
   }
-  // Trace each net that touches a change and give it its drivers.
+  // Trace each net that touches a change, together with the nets that taps
+  // join to it, and give every bit its drivers.
   const none = []
   for (const near of around)
     for (let l = 0; l < laneCount(near); l++) {
-      const start = w.get(near.x, near.y)
-      if (marks(start) & (2 << l)) continue
-      mark(start, 2 << l)
-      const net = [start, l],
-        pins = []
-      for (let j = 0; j < net.length; j += 2) {
-        const v = net[j],
-          lv = net[j + 1]
-        const p = pinOf(v, lv)
-        if (p) pins.push(p)
-        for (let i = 0; i < 4; i++) {
-          if (isWire(v) ? !(v.mask & (1 << i)) : !side(v, i)) continue
-          if (lane(v, i) !== lv) continue
-          const n = joined(v, i)
-          if (!n) continue
-          const ln = lane(n, (i + 2) % 4)
-          if (marks(n) & (2 << ln)) continue
-          mark(n, 2 << ln)
-          net.push(n, ln)
+      const first = w.get(near.x, near.y)
+      if (marks(first) & (2 << l)) continue
+      const nets = [],
+        seeds = [first, l],
+        taps = new Map()
+      for (let q = 0; q < seeds.length; q += 2) {
+        const start = w.get(seeds[q].x, seeds[q].y),
+          sl = seeds[q + 1]
+        if (marks(start) & (2 << sl)) continue
+        mark(start, 2 << sl)
+        const net = [start, sl],
+          pins = [],
+          index = nets.length
+        for (let j = 0; j < net.length; j += 2) {
+          const v = net[j],
+            lv = net[j + 1]
+          if (v.kind === 'tap' && !v.inside) {
+            const k = v.x + ',' + v.y
+            if (!taps.has(k)) taps.set(k, { v, lanes: [] })
+            taps.get(k).lanes[lv] = index
+            seeds.push(v, 1 - lv)
+          }
+          const p = pinOf(v, lv)
+          if (p) pins.push(p)
+          for (let i = 0; i < 4; i++) {
+            if (isWire(v) ? !(v.mask & (1 << i)) : !side(v, i)) continue
+            if (lane(v, i) !== lv) continue
+            const n = joined(v, i)
+            if (!n) continue
+            const ln = lane(n, (i + 2) % 4)
+            if (marks(n) & (2 << ln)) continue
+            mark(n, 2 << ln)
+            net.push(n, ln)
+          }
         }
+        nets.push({ cells: net, pins })
       }
-      const drivers = pins.filter((p) => p[1]).map((p) => p[0])
-      drivers.sort()
-      const value = drivers.length ? drivers : none
-      for (const [name, source] of pins)
-        if (!source) {
-          if (drivers.length) wires[name] = drivers.length === 1 ? drivers[0] : drivers
-          else delete wires[name]
-        }
-      for (let j = 0; j < net.length; j += 2) {
-        const v = net[j],
-          lv = net[j + 1]
+      settle(nets, [...taps.values()])
+    }
+  // Give the nets joined by taps their widths, join their bits, and write
+  // each bit's drivers to its sinks and each net's to its tiles.
+  function settle(nets, taps) {
+    for (const net of nets) {
+      net.fixed = 0
+      net.least = 1
+      for (const [bits] of net.pins) fix(net, bits.length)
+    }
+    function fix(net, n) {
+      if (net.fixed && net.fixed !== n)
+        throw Error('Wires of ' + plural(Math.min(n, net.fixed)) + ' and ' + plural(Math.max(n, net.fixed)) + ' meet here. Join them through a Tap.')
+      net.fixed = n
+    }
+    for (const { v, lanes } of taps) {
+      fix(nets[lanes[1]], v.hi - v.lo + 1)
+      const bus = nets[lanes[0]]
+      bus.least = Math.max(bus.least, v.hi + 1)
+    }
+    let total = 0
+    for (const net of nets) {
+      net.width = net.fixed || net.least
+      if (net.width < net.least)
+        throw Error('A tap takes bit ' + (net.least - 1) + ', but its bus has ' + plural(net.width) + '.')
+      net.base = total
+      total += net.width
+    }
+    const parent = Array.from({ length: total }, (_, i) => i)
+    const root = (i) => {
+      while (parent[i] !== i) i = parent[i] = parent[parent[i]]
+      return i
+    }
+    for (const { v, lanes } of taps) {
+      const bus = nets[lanes[0]].base + v.lo,
+        branch = nets[lanes[1]].base
+      for (let j = 0; j <= v.hi - v.lo; j++) parent[root(bus + j)] = root(branch + j)
+    }
+    const driven = new Map()
+    for (const net of nets)
+      for (const [bits, drives] of net.pins)
+        if (drives)
+          bits.forEach((b, j) => {
+            const r = root(net.base + j)
+            if (!driven.has(r)) driven.set(r, [])
+            driven.get(r).push(b)
+          })
+    for (const list of driven.values()) list.sort()
+    const driversOf = (i) => driven.get(root(i)) || none
+    for (const net of nets) {
+      for (const [bits, drives] of net.pins)
+        if (!drives)
+          bits.forEach((b, j) => {
+            const list = driversOf(net.base + j)
+            if (list.length) wires[b] = list.length === 1 ? list[0] : list
+            else delete wires[b]
+          })
+      const width = net.width
+      let value, word
+      if (width === 1) value = driversOf(net.base)
+      else {
+        word = Array.from({ length: width }, (_, j) => driversOf(net.base + j))
+        value = [...new Set(word.flat())].sort()
+      }
+      const cells = net.cells
+      for (let j = 0; j < cells.length; j += 2) {
+        const v = cells[j],
+          lv = cells[j + 1]
         if (v.inside) continue
+        const c = own(w.get(v.x, v.y))
         if (v.kind === 'wire' || v.kind === 'lamp') {
-          const c = own(w.get(v.x, v.y))
-          if (lane(c, 0) === lv) c.h = value
-          if (lane(c, 1) === lv) c.v = value
+          if (lane(c, 0) === lv) {
+            c.h = value
+            c.width = width
+            c.word = word
+          }
+          if (lane(c, 1) === lv) {
+            c.v = value
+            c.width2 = width
+            c.word2 = word
+          }
+        } else if (v.kind === 'tap') {
+          if (lv) {
+            c.v = value
+            c.width2 = width
+            c.word2 = word
+          } else {
+            c.h = value
+            c.width = width
+            c.word = word
+          }
         } else if (v.kind === 'gate') {
-          const c = own(w.get(v.x, v.y))
           c.h = [c.out]
           if (lv) c.v = value
           else if (!c.input) c.v = none
-        } else own(w.get(v.x, v.y)).h = v.source ? [v.name] : value
+        } else c.h = c.local || c.bits
       }
     }
+  }
   const cells = w.done()
   // Lamps whose tiles were copied are read again from the new layout.
   lamps = [...lamps, ...added].map((v) => cells.at(v.x, v.y))
@@ -760,33 +883,6 @@ export function expand(turns) {
   const path = [turns[0]]
   for (const p of turns.slice(1)) path.push(...segment(path.at(-1), p).slice(1))
   return path
-}
-// Offset each straight leg of the brush and intersect consecutive legs at
-// their corners. Lanes retain their ordering through both left and right turns.
-export function lanes(turns, width, spacing = 1) {
-  if (turns.length < 2) return []
-  const horizontal = turns[0].y === turns[1].y
-  const sign = horizontal ? Math.sign(turns[1].x - turns[0].x) : -Math.sign(turns[1].y - turns[0].y)
-  return Array.from({ length: width }, (_, i) => {
-    const offset = i * sign * spacing
-    const path = turns.map((p, j) => {
-      let { x, y } = p
-      for (const k of [j - 1, j])
-        if (k >= 0 && k < turns.length - 1) {
-          const a = turns[k],
-            b = turns[k + 1]
-          if (a.x === b.x) x -= offset * Math.sign(b.y - a.y)
-          else y += offset * Math.sign(b.x - a.x)
-        }
-      return point(x, y)
-    })
-    return expand(path)
-  })
-}
-// Match the starting edge of the lane offset calculation used by paint.
-export function brushCells(p, width, vertical, spacing = 1) {
-  const next = step(p, vertical ? 1 : 0)
-  return lanes([p, next], width, spacing).map((path) => path[0])
 }
 export function paint(d, board, paths) {
   const tiles = d.tiles.copy()
@@ -866,7 +962,7 @@ export function touching(board, names) {
     else if (r) found.push(board.cells.at(r.n.x, r.n.y))
   }
   return found.filter(
-    (v) => v && (v.inside ? names.has(v.pin) : [v.pin, v.out, v.input].some((k) => names.has(k))),
+    (v) => v && [v.pin, v.out, v.input, ...(v.bits || [])].some((k) => names.has(k)),
   )
 }
 // The tiles inside the chip at a path such as g1 or g1.h2.
@@ -961,34 +1057,6 @@ export function place(base, part, t) {
   }
   return d
 }
-// When both ends land on parallel banks, stagger the elbows across the
-// available gap so every lane still ends at the corresponding terminal.
-export function bankRoute(board, a, b, width, spacing = 1) {
-  if (width === 1 || a.x === b.x || a.y === b.y) return null
-  for (const vertical of [true, false]) {
-    const axis = vertical ? 'x' : 'y',
-      across = vertical ? 'y' : 'x'
-    const delta = b[axis] - a[axis],
-      sign = Math.sign(delta)
-    if (Math.abs(delta) <= width) continue
-    const rows = []
-    for (let i = 0; i < width; i++) {
-      const start = { ...a, [across]: a[across] + i * spacing },
-        end = { ...b, [across]: b[across] + i * spacing }
-      const valid = (p) => {
-        const v = board.cells.get(key(p))
-        return v?.pin || (v?.kind === 'gate' && !v.inside && v.dir % 2 === (vertical ? 0 : 1))
-      }
-      if (!valid(start) || !valid(end)) break
-      const shift = b[across] > a[across] ? width - i - 1 : i
-      const middle = a[axis] + sign * (Math.floor((Math.abs(delta) - width + 1) / 2) + shift)
-      rows.push(expand([start, { ...start, [axis]: middle }, { ...end, [axis]: middle }, end]))
-    }
-    if (rows.length === width) return rows
-  }
-  return null
-}
-
 // Copies run right and down, or left and up for a negative sign.
 export function repeatPart(s, part, lib, cols, rows, gapX = 0, gapY = 0, signX = 1, signY = 1) {
   const { w, h } = layout(s, part, lib).shape
@@ -997,52 +1065,19 @@ export function repeatPart(s, part, lib, cols, rows, gapX = 0, gapY = 0, signX =
   const out = empty()
   for (let y = 0; y < rows; y++)
     for (let x = 0; x < cols; x++) {
-      const t = point(signX * x * (w + gapX), signY * y * (h + gapY))
-      for (const n of part.nodes)
-        out.nodes.push({ ...n, ...transform(n, t), id: 'g' + (out.nodes.length + 1) })
+      const t = point(signX * x * (w + gapX), signY * y * (h + gapY)),
+        copy = y * cols + x
+      for (const n of part.nodes) {
+        const m = { ...n, ...transform(n, t), id: 'g' + (out.nodes.length + 1) }
+        // Each copy of a tap takes the next bits of its bus.
+        if (n.type === 'TAP') {
+          const span = (n.hi ?? n.lo) - n.lo + 1
+          m.lo = n.lo + copy * span
+          m.hi = m.lo + span - 1
+        }
+        out.nodes.push(m)
+      }
       for (const [tx, ty, m] of part.tiles.cells()) out.tiles.setAt(tx + t.x, ty + t.y, m)
     }
   return out
-}
-
-// Arrange external contacts on the matching tile of each slice. No hidden
-// nets are added. Every connection comes from the ordinary docking rule.
-export function stackSlices(s, type, lib) {
-  const c = lib[type],
-    f = blueprint(c, lib).shape,
-    p = c.design.ports
-  if (p.Cin.y !== f.top || p.Cout.y !== f.bottom || p.Cin.x !== p.Cout.x)
-    throw Error('Place Cin at the top and Cout directly below on the bottom edge of ' + c.name + '.')
-  const d = empty(),
-    width = c.name === 'FULL' ? 1 : 4,
-    count = (s.outs.length - 1) / width
-  function contact(name, k, i, dx, dy = 0) {
-    const { x, y } = p[k]
-    if (dx && x !== (dx < 0 ? f.left : f.right))
-      throw Error(
-        'Move ' +
-          k +
-          ' to the ' +
-          (dx < 0 ? 'left' : 'right') +
-          ' edge of ' +
-          c.name +
-          ' and verify it again.',
-      )
-    d.ports[name] = point(x + dx, y + i * f.h + dy)
-  }
-  for (let i = 0; i < count; i++) {
-    d.nodes.push({ id: 'g' + (i + 1), type, x: f.x, y: f.y + i * f.h })
-    for (let j = 0; j < width; j++)
-      for (const k of ['A', 'B', 'S'])
-        contact(
-          k + (i * width + j),
-          width === 1 ? (k === 'S' ? 'Sum' : k) : k + j,
-          i,
-          k === 'S' ? 1 : -1,
-        )
-  }
-  contact('Cin', 'Cin', 0, 0, -1)
-  contact('Cout', 'Cout', count - 1, 0, 1)
-  d.wires = layout(s, d, lib).wires
-  return d
 }

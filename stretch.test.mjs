@@ -1,14 +1,14 @@
 import test from 'node:test'
 import { Tiles } from './tiles.mjs'
 import assert from 'node:assert/strict'
-import { point as p, empty, initial, layout, paint, lanes } from './grid.mjs'
+import { point as p, empty, initial, layout, paint, expand } from './grid.mjs'
 import { stretcher, isAttached } from './stretch.mjs'
 import { verify } from './engine.mjs'
 import { levels } from './levels.mjs'
 
 const s = levels[0]
 function wire(d, ...turns) {
-  const e = paint(d, layout(s, d, {}), lanes(turns, 1))
+  const e = paint(d, layout(s, d, {}), [expand(turns)])
   e.wires = layout(s, e, {}).wires
   return e
 }

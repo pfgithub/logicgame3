@@ -1,14 +1,14 @@
 import { atlas, category, miniature } from './atlas.mjs'
-import { bankFan, signalGroups } from './editing.mjs'
+import { signalGroups } from './editing.mjs'
 import {
   containsLamp,
   setLampArea,
   repeatPart,
-  stackSlices,
   point,
   key,
   unpack,
   equal,
+  dirs,
   bridge,
   empty,
   initial,
@@ -23,18 +23,17 @@ import {
   ownedBy,
   blueprint,
   footprint,
-  lanes,
-  bankRoute,
-  brushCells,
+  expand,
   paint,
   erase,
   patch,
   place,
   side,
+  step,
   buried,
   clash,
 } from './grid.mjs'
-import { route, exposeSlice } from './routing.mjs'
+import { route } from './routing.mjs'
 import { stretcher, isAttached, differences } from './stretch.mjs'
 import { render, value, overview as drawOverview } from './render.mjs'
 import { createGpu } from './gpu.mjs'
@@ -44,6 +43,7 @@ import { timeline } from './timeline.mjs'
 import { mountConsole } from './machine.mjs'
 import { compile, verify, analyze, bitAt } from './engine.mjs'
 import { levels, byName, ready, missing, courseOrder } from './levels.mjs'
+import { wordOf, rangeLabel } from './buses.mjs'
 const $ = (id) => document.getElementById(id),
   on = (id, f) => ($(id).onclick = f)
 const icon = (name) => '<svg class="icon" aria-hidden="true"><use href="icons.svg#' + name + '"/></svg>'
@@ -63,7 +63,7 @@ const readSave = (name) =>
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => resolve(null)
   })
-const db = (await readSave('workbench-v3')) || {
+const db = (await readSave('workbench-v4')) || {
   level: 0,
   drafts: {},
   lib: {},
@@ -89,7 +89,6 @@ let probes = [],
   crumbs = [],
   lastOffset,
   focusPath,
-  bank,
   repeatCount = ''
 const compact = () => document.body.classList.toggle('compact', db.collapsed ?? innerWidth < 750)
 compact()
@@ -141,11 +140,6 @@ let consoleUI,
   display = false,
   loop = [],
   animation
-const spacing = () => Math.min(128, Math.max(1, Math.floor(+$('spacing').value) || 1))
-$('spacing').onchange = () => {
-  $('spacing').value = spacing()
-  draw()
-}
 const pitch = 52
 let s,
   d,
@@ -156,8 +150,6 @@ let s,
   undo = [],
   redo = [],
   tool = 'select',
-  width = 1,
-  verticalBrush = false,
   size = pitch,
   cx = 0,
   cy = 0
@@ -180,7 +172,7 @@ function save() {
   tx.oncomplete = () => {
     $('saved').innerHTML = '<i></i>Saved locally'
   }
-  tx.objectStore('game').put(db, 'workbench-v3')
+  tx.objectStore('game').put(db, 'workbench-v4')
 }
 function load(i) {
   stopClock()
@@ -220,8 +212,6 @@ function load(i) {
   bits = i ? 0 : 1
   undo = []
   redo = []
-  width = 1
-  $('lanes').value = 1
   hover = null
   dialog.close()
   resetTool('select')
@@ -261,31 +251,6 @@ function sidebar() {
 
   if (s.program) return
   setupLamps()
-  if ($('align'))
-    on('align', () => {
-      try {
-        const next = exposeSlice(s, d, lib)
-        if (next === d) return notice('Edge pins are already aligned for stacking.')
-        resetTool('select')
-        commit(next)
-        fit()
-      } catch (e) {
-        notice(e.message)
-      }
-    })
-  if (s.slice)
-    on('stack', () => {
-      try {
-        const type = db.wins[s.slice]
-        if (!type) throw Error('Complete ' + s.slice + ' first.')
-        const stack = stackSlices(s, type, lib)
-        resetTool('select')
-        commit(stack)
-        fit()
-      } catch (e) {
-        notice(e.message)
-      }
-    })
   palette()
 }
 function setupLamps() {
@@ -585,7 +550,7 @@ function missionHeader() {
   const needs = missing(s, db.wins)
   const reached = db.wins[s.name]
   return ` <h1>${s.title}</h1><p>${s.desc}</p>${needs.length && !reached ? `<p class="requires">Suggested first · ${needs.map((k) => `<button data-level="${byName[k].index}">${k}</button>`).join(' ')}</p>` : ''}<div id="truth"></div>${s.panel ? '<div id="lampTools"></div>' : ''}
- <div class="missionTools">${['FULL', 'SLICE4'].includes(s.name) ? '<button id="align" title="Route terminals to opposite edges for stacking">Align pins</button>' : ''}${s.slice ? '<button id="stack" title="Rebuild with touching slices · Undo to restore">Stack ' + s.slice + '</button>' : ''}</div>
+ <div class="missionTools"></div>
  <details><summary>${icon('lightbulb')}Show hint<span class="spacer"></span>${icon('chevron-down')}</summary><p>${s.hint}</p></details>`
 }
 function bindLevels(root) {
@@ -617,6 +582,7 @@ on('library', () => {
           'DIODE',
           'DELAY',
           'LAMP',
+          'TAP',
           ...levels.map((l) => l.name),
           ...Object.keys(db.extra),
         ].includes(name)
@@ -658,7 +624,7 @@ on(
       `
 <p>Drag from a terminal edge or wire to connect. Drag across a track to bridge it, or end there to join. Click a switch to toggle it. Drag parts by their centers. Use Wire to start anywhere or click successive corners. Tab changes the bend and Backspace removes a corner.</p>
 <p>Box-select on empty space. Shift adds or removes items. Drag the blue + handle to repeat. Hold Shift to vary gaps or type a count. Alt-drag duplicates. Select a lamp and pull its corners to resize its area.</p>
-<p>In Wire, drag along a bank of pins to select the row or column, then drag to the first destination pin. Right-click to probe a signal. Double-click to inspect a chip. Space-drag pans and scrolling zooms.</p>
+<p>Drag from the side of a bus to branch it through a Tap. Right-click to probe a signal. Double-click to inspect a chip. Space-drag pans and scrolling zooms.</p>
 <p>The timeline follows your edits. Run tests to save a passing design. Open Settings to change keys and themes.</p><button id="showSettings" class="primary">Keyboard settings</button>`,
     ) || on('showSettings', settings),
 )
@@ -711,7 +677,6 @@ function single(type) {
   return { ...empty(), nodes: [{ id: 'g1', type, x: 0, y: 0 }] }
 }
 function resetTool(t) {
-  bank = null
   repeatCount = ''
   focusPath = null
   hideMenu()
@@ -870,19 +835,63 @@ canvas.onwheel = (e) => {
   hover = tile(e)
 }
 for (const t of ['pan', 'select', 'pick']) on(t, () => choose(t))
-for (const el of document.querySelectorAll('[data-width]'))
-  el.onclick = () => {
-    width = +el.dataset.width
-    $('lanes').value = width
-    choose('select')
-  }
+// The number on a bus tile, read from each bit's drivers, or from a port's
+// own bits.
+function busWord(v, second = false) {
+  if (!vm) return 0
+  const prefix = v.prefix || '',
+    read = (k) => {
+      try {
+        return vm.read(prefix + k)
+      } catch {
+        return 0
+      }
+    }
+  const word = second ? v.word2 : v.word
+  if (word) return wordOf((list) => list.some(read), word)
+  return wordOf(read, v.local || v.bits || [])
+}
+function formatWord(x, n) {
+  const binary = x.toString(2).padStart(n, '0')
+  return n <= 8 ? x + ' · ' + binary : x + ' · 0x' + x.toString(16).toUpperCase()
+}
+const widthOf = (v, second) => (second ? v.width2 : v.width) || 1
 function detail(v) {
   if (!v) return ''
+  if (v.kind === 'tap') {
+    const lead = (v.inside ? lib[d.nodes.find((n) => n.id === v.owner).type].name + ' / ' : '') + 'Tap [' + rangeLabel(v.lo, v.hi) + ']'
+    return (
+      lead +
+      ' · bus ' +
+      (widthOf(v) > 1 ? formatWord(busWord(v), widthOf(v)) : Number(value(v, vm))) +
+      ' · branch ' +
+      (widthOf(v, true) > 1 ? formatWord(busWord(v, true), widthOf(v, true)) : Number(value(v, vm, true))) +
+      (v.inside ? '' : ' · [ and ] shift the bits · Click to type them')
+    )
+  }
+  if (widthOf(v) > 1 && !(v.mask & bridge)) {
+    const n = widthOf(v),
+      label = v.inside ? lib[d.nodes.find((n) => n.id === v.owner).type].name + ' / ' : ''
+    const what = v.kind === 'port' ? v.name : 'Bus'
+    return (
+      label +
+      what +
+      ' · ' +
+      n +
+      ' bits = ' +
+      formatWord(busWord(v), n) +
+      (v.kind === 'port' && v.source && !v.inside && tool === 'select' ? ' · Click to set' : '')
+    )
+  }
   const label = v.inside ? lib[d.nodes.find((n) => n.id === v.owner).type].name + ' / ' : ''
   if (v.kind === 'fill') return label.slice(0, -3)
   if ((v.mask | v.internal) & bridge)
     return (
-      label + 'Bridge · horizontal ' + Number(value(v, vm)) + ' · vertical ' + Number(value(v, vm, true))
+      label +
+      'Bridge · horizontal ' +
+      (widthOf(v) > 1 ? formatWord(busWord(v), widthOf(v)) : Number(value(v, vm))) +
+      ' · vertical ' +
+      (widthOf(v, true) > 1 ? formatWord(busWord(v, true), widthOf(v, true)) : Number(value(v, vm, true)))
     )
   if (v.lamp && s.panel && (!v.inside || v.exportAs)) {
     try {
@@ -919,10 +928,6 @@ function redraw() {
     equal(d.ports.B, point(0, 2)) &&
     !d.tiles.get('0,2') &&
     !board.cells.has('0,0')
-  const brush =
-    tool === 'select' && width > 1 && hover && !preview && !drag && !stamp && !bank
-      ? brushCells(hover, width, verticalBrush, spacing())
-      : null
   const areaPreview = drag?.zone && hover ? bounds([drag.zone, hover]) : null
   const invalidArea = areaPreview && !containsLamp(areaPreview, areaLamp)
   const dragging = (drag?.stretch || (drag?.part && !drag.copying)) && drag.moved,
@@ -946,7 +951,6 @@ function redraw() {
     size,
     hover,
     hoverZone: drag || stamp || tool !== 'select' ? -1 : hoverZone,
-    brush,
     preview,
     selection: dragging ? null : selection,
     marquee,
@@ -956,7 +960,6 @@ function redraw() {
     failures,
     handles: dragging ? [] : handles(),
     box: selection.size && !dragging ? selectionBounds() : null,
-    bank,
     areaTool: tool === 'zone' || !!currentLamp(),
     areaLamp: areaLamp || currentLamp(),
     areaPreview,
@@ -972,7 +975,6 @@ function redraw() {
       else if (loop.length) dialog.addEventListener('close', draw, { once: true })
     }, 65)
   }
-  $('wireTools').hidden = tool !== 'select'
   controls()
   $('actions').hidden = !(selection.size || stamp) || !!drag
   $('filter').hidden = tool !== 'select'
@@ -981,8 +983,6 @@ function redraw() {
   canvas.dataset.tool = tool
   for (const t of ['pan', 'select', 'pick'])
     $(t).classList.toggle('active', tool === t)
-  for (const el of document.querySelectorAll('[data-width]'))
-    el.classList.toggle('active', +el.dataset.width === width)
   for (const el of document.querySelectorAll('[data-type]'))
     el.classList.toggle('active', stamp?.type === el.dataset.type)
   $('zoom').textContent = +((size / pitch) * 100).toPrecision(3) + '%'
@@ -991,9 +991,7 @@ function redraw() {
   $('redo').disabled = !redo.length
   $('remove').disabled = $('copy').disabled = !selection.size
   $('mirror').disabled = !selection.size && !stamp
-  const busBrush = tool === 'select' && width > 1 && !selection.size && !stamp
-  $('rotate').disabled = $('mirror').disabled && !busBrush
-  $('rotate').title = busBrush ? 'Turn brush preview (R)' : 'Rotate chip (R)'
+  $('rotate').disabled = $('mirror').disabled
   const f = board.shape
   // Coordinates match the design file, so a tile or box can be named exactly.
   const sel = selection.size ? selectionBounds() : null
@@ -1013,7 +1011,6 @@ function redraw() {
   const msg =
     preview?.error ||
     preview?.message ||
-    (bank ? 'Drag from the selected bank to the first destination pin' : '') ||
     (tool === 'zone'
       ? areaPreview
         ? (invalidArea ? 'Include the lamp tile · ' : 'Lamp area · ') +
@@ -1029,10 +1026,7 @@ function redraw() {
       ? selection.size + ' tiles selected · Drag to move'
       : {
           pan: 'Drag to pan',
-          select:
-            width > 1
-              ? 'Drag to paint ' + width + ' parallel wires · R turns the preview'
-              : 'Drag an edge to wire · Drag a center to move · Right-drag to erase',
+          select: 'Drag an edge to wire · Drag a center to move · Right-drag to erase',
           place: stamp?.sticky
             ? 'Click to place · Esc to stop · R rotate · X mirror'
             : 'Click to place · R rotate · X mirror · Shift repeat',
@@ -1043,6 +1037,7 @@ function redraw() {
 }
 function placement(p) {
   const item = stamp || drag
+  if (item === stamp && item.type === 'TAP' && spliceTap(item, p)) return
   const t = { ...p, r: item.r, flip: item.flip }
   const base = item.rest || d
   // Lay the part out once per turn and mirror, then shift it to the pointer.
@@ -1095,6 +1090,27 @@ function placement(p) {
     preview.error = e.message
   }
 }
+// A tap dropped on a straight wire takes that tile's place, turned so the
+// wire runs through its bus sides.
+function spliceTap(item, p) {
+  const v = board.cells.get(key(p)),
+    m = v?.mask & 15
+  if (v?.kind !== 'wire' || v.inside || v.mask & bridge || (m !== 5 && m !== 10)) return false
+  const r = (m === 5) === (item.r % 2 === 1) ? item.r : (item.r + 1) % 4
+  const base = { ...d, tiles: d.tiles.copy() }
+  base.tiles.delete(key(p))
+  preview = { cells: [], ghost: true, message: 'Click to put a tap in this wire' }
+  try {
+    const next = place(base, item.part, { ...p, r, flip: false })
+    const candidate = relayout(board, s, next, lib)
+    preview.cells = [candidate.cells.get(key(p))]
+    preview.next = next
+  } catch (e) {
+    preview.cells = [{ ...p, kind: 'tap', type: 'TAP', dir: r, lo: 0, hi: 0 }]
+    preview.error = e.message
+  }
+  return true
+}
 function center(part, p) {
   return place(empty(), part, { x: -p.x, y: -p.y })
 }
@@ -1115,11 +1131,6 @@ function paste() {
   draw()
 }
 function orient(flip, vertical = false) {
-  if (tool === 'select' && width > 1 && !flip && !selection.size && !stamp) {
-    verticalBrush = !verticalBrush
-    draw()
-    return
-  }
   if (stamp) {
     if (flip) {
       stamp.flip = !stamp.flip
@@ -1182,18 +1193,22 @@ function wirePreview(a, p, shift) {
   const turns = [...a.turns]
   if (!equal(turns.at(-1), p)) turns.push(p)
   a.path = turns
-  const lanesCount = tool === 'select' ? width : 1
-  if (lanesCount > 1 && turns.length > 1) verticalBrush = turns[0].x === turns[1].x
-  const paths =
-    (a.turns.length === 1 && bankRoute(board, turns[0], p, lanesCount, spacing())) ||
-    lanes(turns, lanesCount, spacing())
+  const paths = turns.length > 1 ? [expand(turns)] : []
   preview = { cells: paths.flat() }
+  const tap = branchTap(a, paths[0])
   try {
     let next
     try {
       next = paint(d, board, paths)
+      // A branch from the side of a bus leaves through a tap.
+      if (tap) {
+        next.tiles.delete(key(tap))
+        next.nodes = [...next.nodes, tap]
+        preview.message =
+          'Tap [' + rangeLabel(tap.lo, tap.hi) + '] · Type a bit or a range such as 0:7 · [ and ] shift it'
+      }
     } catch (error) {
-      if (lanesCount !== 1 || shift || a.turns.length > 1 || !board.cells.has(key(p))) throw error
+      if (shift || a.turns.length > 1 || !board.cells.has(key(p))) throw error
       // The search can be long, so a stroke keeps each answer it found.
       const k = key(turns[0]) + '>' + key(p)
       a.routes ||= new Map()
@@ -1211,6 +1226,108 @@ function wirePreview(a, p, shift) {
     preview.error = e.message
   }
 }
+// A stroke that leaves a straight bus sideways starts with a tap. It takes
+// the bit after the last one tapped from that bus, unless typed otherwise.
+function branchTap(a, path) {
+  if (!path || path.length < 2) return null
+  const start = path[0],
+    v = board.cells.get(key(start))
+  if (v?.kind !== 'wire' || v.inside || v.mask & bridge || (v.width || 1) < 2) return null
+  const m = v.mask & 15,
+    i = dirs.findIndex((q) => q.x === path[1].x - start.x && q.y === path[1].y - start.y)
+  if ((m !== 5 && m !== 10) || i % 2 === (m === 5 ? 0 : 1)) return null
+  a.tap ??= { lo: nextBit(v), span: 1, typed: '' }
+  return { id: freeIds(1)[0], type: 'TAP', x: start.x, y: start.y, r: i, lo: a.tap.lo, hi: a.tap.lo + a.tap.span - 1 }
+}
+// The bit after the last one tapped from the bus a tile belongs to.
+function nextBit(v) {
+  let last = -1
+  for (const n of d.nodes)
+    if (n.type === 'TAP') {
+      const c = board.cells.at(n.x, n.y)
+      if (c?.word && c.word === v.word) last = Math.max(last, c.hi)
+    }
+  return last + 1 < v.width ? last + 1 : 0
+}
+function freeIds(count) {
+  const ids = new Set(d.nodes.map((n) => n.id)),
+    found = []
+  for (let serial = 1; found.length < count; serial++) if (!ids.has('g' + serial)) found.push('g' + serial)
+  return found
+}
+const straightBus = (v) =>
+  v?.kind === 'wire' && !v.inside && !(v.mask & bridge) && (v.width || 1) > 1 && [5, 10].includes(v.mask & 15)
+// The straight run of a bus through a tile, end to end.
+function busRun(v) {
+  const along = (v.mask & 15) === 5 ? [0, 2] : [1, 3],
+    run = [v]
+  for (const i of along)
+    for (let p = step(v, i), c = board.cells.get(key(p)); straightBus(c) && c.word === v.word; p = step(p, i), c = board.cells.get(key(p)))
+      run.push(c)
+  return run
+}
+// Fan a bus out: every tile of it with a pin right beside it becomes a tap
+// facing that pin, taking the pin's width in bits, in order along the bus.
+function tapBeside(tiles) {
+  const run = tiles.filter(straightBus).sort((a, b) => a.x - b.x || a.y - b.y)
+  if (!run.length) return notice('Choose a straight bus with pins beside it.')
+  let bit = nextBit(run[0]),
+    name
+  const taps = []
+  for (const v of run) {
+    const across = (v.mask & 15) === 5 ? [1, 3] : [0, 2]
+    const facing = across.filter((i) => {
+      const n = board.cells.get(key(step(v, i)))
+      return n && n.kind !== 'wire' && n.kind !== 'tap' && side(n, (i + 2) % 4)
+    })
+    if (facing.length !== 1) continue
+    const n = board.cells.get(key(step(v, facing[0]))),
+      w = n.width || 1
+    // Only pins like the first one: the A pins of a column of adders, not
+    // the B pins beside them.
+    const label = n.terminal ?? n.name ?? n.type
+    if (w >= v.width || (name !== undefined && label !== name)) continue
+    name = label
+    taps.push({ x: v.x, y: v.y, r: facing[0], lo: bit, hi: bit + w - 1 })
+    bit += w
+  }
+  if (!taps.length) return notice('No pins beside this bus to tap.')
+  const ids = freeIds(taps.length),
+    next = { ...d, tiles: d.tiles.copy(), nodes: [...d.nodes] }
+  taps.forEach((t, j) => {
+    next.tiles.delete(key(t))
+    next.nodes.push({ id: ids[j], type: 'TAP', ...t })
+  })
+  try {
+    relayout(board, s, next, lib)
+  } catch (e) {
+    return notice(e.message)
+  }
+  commit(next)
+  notice('Tapped ' + taps.length + ' pins, bits ' + taps[0].lo + ' to ' + taps.at(-1).hi + '.')
+}
+// Typing while a tap is on the stroke chooses its bits.
+function tapKey(a, ch) {
+  const t = a.tap
+  if (ch === '[' || ch === ']') {
+    t.lo = Math.max(0, t.lo + (ch === ']' ? t.span : -t.span))
+    t.typed = ''
+    return
+  }
+  const now = Date.now()
+  if (now - (t.at || 0) > 1500) t.typed = ''
+  t.at = now
+  t.typed += ch
+  const m = /^(\d+)(?::(\d*))?$/.exec(t.typed)
+  if (!m) {
+    t.typed = ''
+    return
+  }
+  const lo = +m[1],
+    hi = m[2] ? +m[2] : lo
+  t.lo = Math.min(lo, hi)
+  t.span = Math.abs(hi - lo) + 1
+}
 function selectionAt(p) {
   const v = board.cells.get(key(p))
   if (!v) return new Set()
@@ -1221,14 +1338,81 @@ function inspectClick(p) {
   const v = board.cells.get(key(p))
   if (v?.kind === 'port' && !v.inside && v.source) {
     if (!$('drawer').hidden) closeTrace()
-    const index = s.ins.indexOf(v.name)
-    bits = s.ins.length > 32 ? BigInt(bits) ^ (1n << BigInt(index)) : bits ^ (1 << index)
+    if (v.bits.length > 1) return busInput(v)
+    const index = s.ins.indexOf(v.bits[0])
+    setInput(index, !bitAt(bits, index))
     truth()
-  } else if (v?.kind === 'wire' && !v.inside && (v.mask & 15) === 15) {
+  } else if (v?.kind === 'tap' && !v.inside) tapRange(v)
+  else if (v?.kind === 'wire' && !v.inside && (v.mask & 15) === 15) {
     const next = { ...d, tiles: d.tiles.copy() }
     next.tiles.set(key(p), next.tiles.get(key(p)) ^ bridge)
     commit(next)
   }
+}
+function setInput(index, on) {
+  if (index < 0) return
+  if (s.ins.length > 32) {
+    const m = 1n << BigInt(index)
+    bits = on ? BigInt(bits) | m : BigInt(bits) & ~m
+  } else bits = (on ? bits | (1 << index) : bits & ~(1 << index)) >>> 0
+}
+// A popover near a tile, holding one text field.
+function field(v, label, text, apply) {
+  const r = canvas.getBoundingClientRect(),
+    at = screenPoint(point(v.x, v.y + 0.6))
+  pop(
+    r.x + at.x - 80,
+    r.y + at.y,
+    '<form id="fieldForm" class="field"><label>' + label + ' <input id="fieldText" autocomplete="off"></label><button class="primary">Set</button></form>',
+  )
+  const input = $('fieldText')
+  input.value = text
+  input.select()
+  input.focus()
+  $('fieldForm').onsubmit = (e) => {
+    e.preventDefault()
+    try {
+      apply(input.value.trim())
+      hideMenu()
+    } catch (err) {
+      input.setCustomValidity(err.message)
+      input.reportValidity()
+      input.oninput = () => input.setCustomValidity('')
+    }
+  }
+}
+// A bus input takes its value as a number: decimal, 0x hex or 0b binary.
+function busInput(v) {
+  const n = v.bits.length
+  field(v, v.name + ' · ' + n + ' bits', String(wordOf((k) => bitAt(bits, s.ins.indexOf(k)), v.bits)), (text) => {
+    let x
+    try {
+      x = BigInt(text.replaceAll('_', ''))
+    } catch {
+      throw Error('Type a number such as 12, 0xC or 0b1100.')
+    }
+    if (x < 0n || x >= 1n << BigInt(n)) throw Error(v.name + ' holds 0 to ' + ((1n << BigInt(n)) - 1n) + '.')
+    v.bits.forEach((k, j) => setInput(s.ins.indexOf(k), (x >> BigInt(j)) & 1n))
+    truth()
+    draw()
+  })
+}
+// Change which bits a tap takes: one number or a range such as 8:15.
+function tapRange(v) {
+  field(v, 'Tap bits', rangeLabel(v.lo, v.hi), (text) => {
+    const m = /^(\d+)(?:\s*[:-]\s*(\d+))?$/.exec(text)
+    if (!m) throw Error('Type one bit such as 3, or a range such as 0:7.')
+    let lo = +m[1],
+      hi = m[2] === undefined ? lo : +m[2]
+    if (hi < lo) [lo, hi] = [hi, lo]
+    if (hi > 63) throw Error('A bus has at most 64 bits.')
+    setTap(v.owner, lo, hi)
+  })
+}
+function setTap(id, lo, hi) {
+  const next = { ...d, nodes: d.nodes.map((n) => (n.id === id ? { ...n, lo, hi } : n)) }
+  relayout(board, s, next, lib)
+  commit(next)
 }
 function sweep(p) {
   const a = drag.last
@@ -1265,8 +1449,8 @@ canvas.ondrop = (e) => {
   }
 }
 
-const basics = { NOT: 'NOT', DIODE: 'Diode', DELAY: 'Delay', 0: 'Low', 1: 'High', LAMP: 'Lamp' }
-const baseTypes = ['NOT', 'DIODE', 'DELAY', '0', '1', 'LAMP']
+const basics = { NOT: 'NOT', DIODE: 'Diode', DELAY: 'Delay', 0: 'Low', 1: 'High', LAMP: 'Lamp', TAP: 'Tap' }
+const baseTypes = ['NOT', 'DIODE', 'DELAY', '0', '1', 'LAMP', 'TAP']
 const nameOf = (t) => lib[t]?.name || basics[t]
 function matches(q) {
   return [...baseTypes, ...Object.values(available())].filter((t) =>
@@ -1364,6 +1548,7 @@ function palette() {
             0: 'Constant zero.',
             1: 'Constant one.',
             LAMP: 'Observe a signal without interrupting the wire.',
+            TAP: 'Joins some bits of a bus to a narrower wire, both ways. Drop it on a bus, or drag a wire out of the side of a bus.',
           }[t] ||
           'Custom design') +
         '</p>'
@@ -1461,6 +1646,7 @@ function menu(e) {
     (v
       ? '<button id="watch">Add to timeline</button>' +
         ((v.mask | v.internal) & bridge ? '<button id="vertical">Probe vertical lane</button>' : '') +
+        (straightBus(v) ? '<button id="fan">Tap the pins beside this bus</button>' : '') +
         '<button id="focus">Inspect</button><button data-do="duplicate">Duplicate</button><button data-do="remove">Delete</button>'
       : '') +
       '<button id="pasteHere">Paste</button><button data-do="fit">Fit circuit</button>',
@@ -1470,6 +1656,11 @@ function menu(e) {
     on('focus', () => inspect(v))
   }
   if ($('vertical')) on('vertical', () => probe(k, true))
+  if ($('fan'))
+    on('fan', () => {
+      const chosen = [...selection].map((q) => board.cells.get(q)).filter(straightBus)
+      tapBeside(chosen.length > 1 ? chosen : busRun(v))
+    })
   on('pasteHere', () => {
     hover = p
     paste()
@@ -1667,12 +1858,6 @@ function duplicate() {
 }
 on('duplicate', duplicate)
 on('flipY', () => orient(true, true))
-on('turn', () => orient(false))
-$('lanes').onchange = (e) => {
-  width = Math.max(1, Math.min(128, Math.floor(+e.target.value) || 1))
-  e.target.value = width
-  choose('select')
-}
 function repeatPreview(a, p, shift) {
   const { part, f } = a
   const dx = p.x - a.p.x,
@@ -1723,43 +1908,6 @@ function startRepeat(p) {
   if (!Number.isFinite(f.w)) return notice('Select repeatable circuitry.')
   repeatCount = ''
   drag = { p, repeat: true, part, f, gapX: 0, gapY: 0 }
-}
-function wireBank(a, b) {
-  if (
-    !board.cells.get(key(a))?.pin ||
-    !board.cells.get(key(b))?.pin ||
-    equal(a, b) ||
-    (a.x !== b.x && a.y !== b.y)
-  )
-    return
-  const field = a.x === b.x ? 'y' : 'x',
-    dir = Math.sign(b[field] - a[field])
-  const list = []
-  for (let i = a[field]; i !== b[field] + dir; i += dir) {
-    const v = board.cells.get(key({ ...a, [field]: i }))
-    if (v?.pin) list.push(v)
-  }
-  if (
-    list.length > 1 &&
-    list.every((v) => v.source === list[0].source && !!v.inside === !!list[0].inside)
-  )
-    return list
-}
-function fanPreview(p) {
-  preview = { cells: [...bank, p] }
-  try {
-    const paths = bankFan(board, bank, p)
-    for (const path of paths)
-      for (const p of path.slice(1, -1)) {
-        const v = board.cells.get(key(p))
-        if (v && v.kind !== 'wire') throw Error('Clear the space between the banks.')
-      }
-    const next = paint(d, board, paths),
-      view = relayout(board, s, next, lib)
-    preview = { next, ghost: true, cells: paths.flat().map((v) => view.cells.get(key(v))) }
-  } catch (e) {
-    preview.error = e.message
-  }
 }
 // Each tile has five parts: the center and four edges, numbered like wire
 // masks (0 right, 1 bottom, 2 left, 3 top). The center returns -1.
@@ -1843,7 +1991,7 @@ canvas.onpointerdown = (e) => {
   if (e.button === 3) return back()
   if (e.button === 2) {
     // Right-drag erases wire tiles. A right-click without moving opens the menu.
-    if (stamp || bank || tool === 'zone') choose('select')
+    if (stamp || tool === 'zone') choose('select')
     else drag = { erase: true, right: mouse(e), last: p, keys: new Set(), axes: new Map() }
     return
   }
@@ -1867,16 +2015,11 @@ canvas.onpointerdown = (e) => {
     if (n) add(n.type)
     else choose('select')
     return
-  } else if (bank) {
-    drag = { fan: true, p }
-    fanPreview(p)
   } else {
     const pos = mouse(e)
     const hs = handles(),
       i = hs.findIndex((h) => Math.hypot((h.x - cx) * size - pos.x, (h.y - cy) * size - pos.y) < 10)
-    if (i < 0 && width > 1 && !e.shiftKey && !e.altKey && !selection.has(key(p)))
-      wireStart(p, v ? zoneAt(p, e) : -1)
-    else if (i >= 0) {
+    if (i >= 0) {
       if (i === hs.length - 1) startRepeat(p)
       else {
         areaLamp = currentLamp()
@@ -1924,7 +2067,7 @@ function hoverAction(p, e) {
   const a = mouse(e)
   const h = handles().some((p) => Math.hypot((p.x - cx) * size - a.x, (p.y - cy) * size - a.y) < 10)
   const z = v ? zoneAt(p, e) : -1
-  const wiring = !h && (width > 1 ? !selection.has(key(p)) : isWireTarget(v, p, e))
+  const wiring = !h && isWireTarget(v, p, e)
   canvas.style.cursor =
     tool === 'select'
       ? h
@@ -1976,12 +2119,7 @@ canvas.onpointermove = (e) => {
   else if (drag?.stretch && !drag.cut) stretchPreview(drag, p)
   else if (stamp || drag?.part) placement(p)
   else if (drag?.box) marquee = bounds([drag.box, p])
-  else if (bank) fanPreview(p)
-  else if (drag?.turns) {
-    const pins = tool === 'select' && !e.shiftKey && width === 1 && wireBank(drag.p, p)
-    if (pins) preview = { cells: pins, message: 'Release to select ' + pins.length + ' terminals' }
-    else wirePreview(drag, p, e.shiftKey)
-  }
+  else if (drag?.turns) wirePreview(drag, p, e.shiftKey)
   draw()
 }
 // Show the keys that change the drag in progress.
@@ -2158,18 +2296,8 @@ canvas.onpointerup = (e) => {
       // Keep a selection only if it existed before this drag.
       return finishPlacement(false, !a.fresh || a.copying)
     }
-  } else if (a.fan) {
-    if (!bank.some((v) => equal(v, p))) {
-      fanPreview(p)
-      if (preview.next) {
-        bank = null
-        commit(preview.next)
-      } else notice(preview.error)
-    }
   } else if (a.turns) {
-    const pins = tool === 'select' && !e.shiftKey && width === 1 && wireBank(a.p, p)
-    if (pins) bank = pins
-    else if (!equal(a.p, p)) finishWire(a, p, e.shiftKey)
+    if (!equal(a.p, p)) finishWire(a, p, e.shiftKey)
     else {
       // A click on an edge selects without starting a wire.
       const v = board.cells.get(key(p))
@@ -2362,7 +2490,26 @@ window.onkeydown = (e) => {
     drag = null
     return finishPlacement(false, true)
   }
+  if (drag?.tap && !ctrl && (/^[\d:]$/.test(e.key) || e.key === '[' || e.key === ']')) {
+    e.preventDefault()
+    tapKey(drag, e.key)
+    if (hover) wirePreview(drag, hover, false)
+    return draw()
+  }
   if (drag && !drag.turns) return
+  if (!ctrl && (e.key === '[' || e.key === ']') && hover) {
+    const v = board.cells.get(key(hover))
+    if (v?.kind === 'tap' && !v.inside) {
+      const span = v.hi - v.lo + 1,
+        lo = Math.max(0, v.lo + (e.key === ']' ? span : -span))
+      try {
+        setTap(v.owner, lo, lo + span - 1)
+      } catch (err) {
+        notice(err.message)
+      }
+      return
+    }
+  }
   if (ctrl) {
     if (['z', 'c', 'v', 'd', 'a', 'y'].includes(k)) e.preventDefault()
     if (k === 'z' || k === 'y') $(e.shiftKey || k === 'y' ? 'redo' : 'undo').click()

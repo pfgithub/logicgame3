@@ -264,22 +264,23 @@ levels.push(
 // the relationship between reusable chips and more advanced challenges.
 const graph = {
   OR: [2, 0],
-  TAP: [2, 1, 'OR'],
-  NOR: [0, 2, 'TAP'],
-  AND: [1.5, 2, 'TAP'],
-  CHAR: [4, 2, 'OR'],
+  ONEWAY: [2, 1, 'OR'],
+  SWAP: [3, 1, 'OR'],
+  NOR: [0, 2, 'ONEWAY'],
+  AND: [1.5, 2, 'ONEWAY'],
+  CHAR: [4, 2, 'SWAP'],
   XOR: [0, 3, 'NOR', 'AND'],
   MUX: [1, 3, 'AND'],
-  DEC: [2, 3, 'AND'],
-  BAR: [3, 3, 'AND'],
+  DEC: [2, 3, 'AND', 'SWAP'],
+  BAR: [3, 3, 'AND', 'SWAP'],
   HALF: [0, 4, 'XOR'],
   BIT: [1, 4, 'MUX'],
   DIGIT: [3, 4, 'DEC'],
   FULL: [0, 5, 'HALF'],
-  REG: [1, 5, 'BIT'],
+  REG: [1, 5, 'BIT', 'SWAP'],
   GLYPH: [3, 5, 'DEC'],
   TEXT: [2, 5, 'CHAR', 'BIT', 'DEC'],
-  ADD4: [0, 6, 'FULL'],
+  ADD4: [0, 6, 'FULL', 'SWAP'],
   RAM: [1.5, 6, 'REG', 'DEC'],
   SCREEN: [3, 6, 'GLYPH', 'TEXT'],
   ALU: [0, 7, 'ADD4', 'MUX'],
@@ -293,13 +294,23 @@ for (const [i, l] of projects.entries()) {
 // Appended so the indices of saved drafts stay put. The course graph above
 // places it right after OR.
 levels.push({
-  name: 'TAP',
+  name: 'ONEWAY',
   title: 'One-way signals',
   ins: ab,
   outs: ['Y', 'Z'],
   desc: 'Turn on Y when either switch is on, and Z only when A is on. A diode passes a signal from its back to its front, never backward.',
   hint: 'Wire A straight across to Z and B across to Y. Then branch down from the A wire into a diode that faces the B wire. Joining the two wires directly would send B to Z as well.',
   fn: (x) => ((x & 1) | (x >> 1)) | ((x & 1) << 1),
+})
+// Also appended: the first level with buses, placed right after OR.
+levels.push({
+  name: 'SWAP',
+  title: 'Buses and taps',
+  ins: bits('A'),
+  outs: bits('Q'),
+  desc: 'A and Q are 4-bit buses: one tile carries all four bits. Make Q equal to A with its halves swapped, so A bits 0–1 become Q bits 2–3 and A bits 2–3 become Q bits 0–1.',
+  hint: 'Draw a wire from A and another from Q. Drag out of the side of the A wire to make a tap and type 0:1. Drag out of the side of the Q wire, type 2:3, and join the two branches. Do the same for the other half.',
+  fn: (x) => ((x & 3) << 2) | (x >> 2),
 })
 levels.forEach((level, index) => {
   const [x, y, ...needs] = graph[level.name]
