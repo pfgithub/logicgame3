@@ -1,7 +1,7 @@
 import test from 'node:test'
 import { Tiles } from './tiles.mjs'
 import assert from 'node:assert/strict'
-import { point as p, empty, initial, layout, paint, lanes } from './grid.mjs'
+import { point as p, empty, initial, layout, paint, lanes, stroke } from './grid.mjs'
 import { stretcher, isAttached } from './stretch.mjs'
 import { verify } from './engine.mjs'
 import { levels } from './levels.mjs'
@@ -145,4 +145,25 @@ test('a selection of ports and wire tiles stretches the wires leading to it', ()
   assert.deepEqual(r.d.ports.Cout, p(2, 0))
   assert.deepEqual(r.d.tiles.toJSON(), { '-2,0': 5, '-1,0': 5, '0,0': 5, '1,0': 5, '2,-3': 6, '2,-2': 10 })
   assert.deepEqual(new Set(r.keys), new Set(['2,-1', '2,0', '2,-3', '2,-2']))
+})
+test('a wire touching the part with no arm stretches like one joined by an arm', () => {
+  // From the recording mux.relay-recording.json: inputs touching their
+  // wires' ends moved away together, and the wires had to grow.
+  let d = initial(s, true)
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(0, 1), p(0, -2), 1, 1, true))
+  d.wires = layout(s, d, {}).wires
+  assert.equal(d.tiles.get('0,1'), 1 << N)
+  assert.ok(isAttached(layout(s, d, {}), d, 'B'))
+  const to = stretcher(s, d, {}, 'B')
+  const down = to(S, 2)
+  assert.equal(down.reached, 2)
+  assert.ok(!down.changed)
+  assert.equal(down.d.tiles.get('0,1'), (1 << N) | (1 << S))
+  assert.equal(down.d.tiles.get('0,3'), (1 << N) | (1 << S))
+  const up = to(N, 1)
+  assert.equal(up.reached, 1)
+  assert.ok(!up.changed)
+  // Moving into it, the wire's new end keeps touching with no arm.
+  assert.equal(up.d.tiles.get('0,1'), undefined)
+  assert.equal(up.d.tiles.get('0,0'), 1 << N)
 })

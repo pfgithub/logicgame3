@@ -32,7 +32,9 @@ function footprintOf(board, d, group) {
         if (isWire(v)) attachments.push({ c, j, n })
         else if (side(v, opposite(j))) contacts.push({ c, j, n, wire: true })
       } else if (isWire(v)) {
+        // A wire joins the part by an arm, or by touching it with no arm.
         if (d.tiles.get(q) & (1 << opposite(j))) attachments.push({ c, j, n })
+        else if (v.reach & (1 << opposite(j))) attachments.push({ c, j, n, touch: true })
       } else if (c.mask & (1 << j)) contacts.push({ c, j, n })
     }
   return { cells, keys, owners, attachments, contacts }
@@ -74,20 +76,30 @@ export function stretchJump(s, d, lib, board, group, i, k) {
       write(at(c, t), t ? straight(i) : (1 << j) | (1 << i))
     }
   }
-  for (const { c, j, n } of attachments) {
+  // Arms added to wires the part touched without one, so a grown wire
+  // joins them.
+  const arms = new Map()
+  for (const { c, j, n, touch } of attachments) {
+    // A wire touching the part with no arm ends in a tile with one arm,
+    // pointing away; one joined by an arm runs straight into it.
+    const end = touch ? 1 << j : straight(j)
     if (j === i) {
       // The wire in front shortens, one straight tile per step.
       for (let t = 0; t < k; t++) {
-        if (!plain(board, d, at(n, t), straight(i)))
+        if (!plain(board, d, at(n, t), t ? straight(i) : end))
           throw Error('A wire in front turns or branches here.')
         removes.add(key(at(n, t)))
       }
-    } else if (j === opposite(i)) grow(c, j)
-    else {
+      // Touching, the wire's new end loses the arm toward the part.
+      if (touch) arms.set(key(at(n, k)), -(1 << opposite(i)))
+    } else if (j === opposite(i)) {
+      grow(c, j)
+      if (touch) arms.set(key(n), 1 << opposite(j))
+    } else {
       // A sideways wire slides its straight run up to the first bend.
       const run = []
       let b = n
-      while (plain(board, d, b, straight(j))) {
+      while (plain(board, d, b, b === n ? end : straight(j))) {
         run.push(b)
         b = step(b, j)
       }
@@ -110,7 +122,7 @@ export function stretchJump(s, d, lib, board, group, i, k) {
         removes.add(key(r))
         for (let t = 1; t < k; t++)
           if (!free(key(at(r, t)))) throw Error('A sliding wire would hit something.')
-        write(at(r, k), straight(j))
+        write(at(r, k), r === n ? end : straight(j))
       }
     }
   }
@@ -136,6 +148,7 @@ export function stretchJump(s, d, lib, board, group, i, k) {
   for (const q of removes) tiles.delete(q)
   for (const [q, m] of writes) tiles.set(q, m)
   for (const [q, m] of carried) tiles.set(q, m)
+  for (const [q, m] of arms) if (tiles.has(q)) tiles.set(q, m > 0 ? tiles.get(q) | m : tiles.get(q) & ~-m)
   const next = { ...d, tiles, ports: { ...d.ports } }
   for (const name of owners)
     if (next.ports[name]) next.ports[name] = { ...next.ports[name], ...at(next.ports[name], k) }
