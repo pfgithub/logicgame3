@@ -16,18 +16,18 @@ Drag a component from the sidebar onto the board to place one. If it does not fi
 
 There is no separate wire tool. Each tile has five parts: a center and four edges. Drag a part's center to move it, or click an input's center to toggle it. Drag an edge with a connection point to start a wire. Those edges are highlighted as you hover. NOT and Delay only connect on their input and output sides. A chip only connects on its terminal edges. Drag anywhere on an unselected wire to branch from it. Click a wire to select it, then drag its center to move it. Box-select on empty space and use Shift to extend or reduce the selection. Dragging a single part does not leave it selected.
 
-A wire stroke runs from the press to the pointer as an S shape, starting along the edge you pressed. Tab cycles between S and L shapes in either orientation. Press W to pin the current shape and continue from the pointer. Move back along a pinned segment, or press Backspace, to remove what comes after it. Shift draws a straight run. Bends are only added on request, so strokes stay predictable when you are zoomed out.
+A wire stroke runs straight along one axis, set by the edge you pressed or by your first movement from a wire. The pointer only sets how far it goes. Press R to turn at the current end and continue along the other axis. Move back along an earlier run, or press Backspace, to remove the turns after it. Bends are only added on request, so strokes stay predictable when you are zoomed out.
 
 Right-drag over wire tiles to erase them. The layer filter isolates components or wires. Moving or deleting a gate leaves the wire underneath connected. Erasing the wire leaves the gate in place. Box-select the wire tiles too if you want to move them together. Saved chips keep their physical cells, including nested chips. You can build in the empty spaces. Connect to violet terminals on an unused edge.
 
 | Control | Action |
 | --- | --- |
 | V | Select |
-| Tab | Find a component, or change the wire shape while wiring |
-| W | Pin a bend while wiring |
-| Backspace | Remove the last pinned bend while wiring |
+| Tab | Find a component |
+| R | Rotate, or turn while wiring |
+| Backspace | Remove the last turn while wiring |
 | 1–9 | Place a starred component |
-| R / X / Y | Rotate or mirror across either axis |
+| X / Y | Mirror across either axis |
 | I | Pick a component from the board |
 | A | Repeat the selection |
 | Alt-drag | Duplicate with an offset |

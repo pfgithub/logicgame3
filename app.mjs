@@ -921,9 +921,7 @@ function draw() {
           : 'Click a lamp, then drag around it · Esc exits'
       : '') ||
     (drag?.turns
-      ? 'Tab changes the shape · ' +
-        shortcut('bend').toUpperCase() +
-        ' pins a bend · Retrace or Backspace to remove it'
+      ? shortcut('rotate').toUpperCase() + ' turns · Retrace or Backspace to remove a turn'
       : '') ||
     (hover && detail(board.cells.get(key(hover)))) ||
     (selection.size
@@ -1025,8 +1023,8 @@ function finishPlacement(repeat, select = false) {
   if (!repeat && !select) palette()
   draw()
 }
-// The pointer sets the end of an S or L shaped tail. Bends are added only on
-// request, so a stroke stays predictable when the board is zoomed out.
+// The pointer's projection onto the locked axis sets the end. Bends are added
+// only on request, so a stroke stays predictable when the board is zoomed out.
 function wirePreview(a, p, shift) {
   retrace(a)
   const from = a.turns.at(-1)
@@ -1034,9 +1032,9 @@ function wirePreview(a, p, shift) {
   if (!a.axis && Math.hypot(c.x - from.x, c.y - from.y) * size >= 16)
     a.axis = Math.abs(c.x - from.x) >= Math.abs(c.y - from.y) ? 'x' : 'y'
   const axis = a.axis || (Math.abs(p.x - from.x) >= Math.abs(p.y - from.y) ? 'x' : 'y')
-  if (shift) p = axis === 'x' ? point(p.x, from.y) : point(from.x, p.y)
+  p = axis === 'x' ? point(p.x, from.y) : point(from.x, p.y)
   const turns = [...a.turns]
-  for (const q of [...tail(from, p, axis, a.shape), p]) if (!equal(turns.at(-1), q)) turns.push(q)
+  if (!equal(turns.at(-1), p)) turns.push(p)
   a.path = turns
   const lanesCount = tool === 'select' ? width : 1
   if (lanesCount > 1 && turns.length > 1) verticalBrush = turns[0].x === turns[1].x
@@ -1643,24 +1641,15 @@ function isWireTarget(v, p, e) {
   if (v.kind === 'wire' && !v.inside) return z >= 0 || !selection.has(key(p))
   return z >= 0 && !!(sockets(v) & (1 << z))
 }
-// A wire drag keeps pinned anchors in turns. The pressed edge sets the first
-// axis. The tail from the last anchor to the pointer is an S by default.
+// A wire drag keeps pinned anchors in turns and runs straight along one axis
+// from the last anchor. The pressed edge sets the first axis. Turning pins
+// the current end and continues along the other axis.
 function wireStart(p, z = -1) {
-  drag = { p, turns: [p], shape: 'S', axis: z < 0 ? null : z % 2 ? 'y' : 'x' }
+  drag = { p, turns: [p], axis: z < 0 ? null : z % 2 ? 'y' : 'x' }
 }
-function cycleShape(a) {
-  a.axis ||= 'x'
-  if (a.shape === 'S') a.shape = 'L'
-  else {
-    a.shape = 'S'
-    a.axis = a.axis === 'x' ? 'y' : 'x'
-  }
-}
-function pin(a) {
-  if (!a.path || equal(a.path.at(-1), a.turns.at(-1))) return
-  a.turns = a.path.slice()
-  a.axis = null
-  a.shape = 'S'
+function turnWire(a) {
+  if (a.path && !equal(a.path.at(-1), a.turns.at(-1))) a.turns = a.path.slice()
+  a.axis = a.axis === 'y' ? 'x' : 'y'
 }
 function unpin(a) {
   if (a.turns.length > 1) a.turns.pop()
@@ -1685,22 +1674,8 @@ function retrace(a) {
     a.turns = a.turns.slice(0, i + 1)
     if (!equal(q, u)) a.turns.push(q)
     a.axis = axisOf(u, v)
-    a.shape = 'S'
     return
   }
-}
-function tail(from, p, axis, shape) {
-  const dx = p.x - from.x,
-    dy = p.y - from.y
-  if (!dx || !dy) return []
-  if (axis === 'x') {
-    if (shape === 'L') return [point(p.x, from.y)]
-    const mx = from.x + Math.trunc(dx / 2)
-    return [point(mx, from.y), point(mx, p.y)]
-  }
-  if (shape === 'L') return [point(from.x, p.y)]
-  const my = from.y + Math.trunc(dy / 2)
-  return [point(from.x, my), point(p.x, my)]
 }
 function beginMove(p, e) {
   const copying = e.altKey
@@ -1852,7 +1827,8 @@ canvas.onpointermove = (e) => {
 }
 function finishWire(a, p, shift) {
   wirePreview(a, p, shift)
-  if (preview.error) notice(preview.error)
+  if (a.path.length < 2) preview = null
+  else if (preview.error) notice(preview.error)
   else commit(preview.next)
 }
 canvas.onpointerup = (e) => {
@@ -1946,7 +1922,6 @@ canvas.onpointercancel = () => {
 }
 const bindings = {
   select: ['Select', 'v'],
-  bend: ['Pin wire bend', 'w'],
   pan: ['Pan', 'h'],
   pick: ['Pick', 'i'],
   rotate: ['Rotate', 'r'],
@@ -2093,11 +2068,10 @@ window.onkeydown = (e) => {
     }
     return
   }
-  if (drag?.turns && (k === 'tab' || k === shortcut('bend') || k === 'backspace')) {
+  if (drag?.turns && (k === shortcut('rotate') || k === 'backspace')) {
     e.preventDefault()
-    if (k === 'tab') cycleShape(drag)
-    else if (k === 'backspace') unpin(drag)
-    else pin(drag)
+    if (k === 'backspace') unpin(drag)
+    else turnWire(drag)
     if (hover) wirePreview(drag, hover, false)
     return draw()
   }
@@ -2127,7 +2101,6 @@ window.onkeydown = (e) => {
     }
     return
   }
-  if (action === 'bend') return
   if (action === 'picker') return picker()
   if (action === 'fit' && e.shiftKey && selection.size) return fitRegion(selectionBounds(), 100)
   if (action === 'array' && selection.size) {
