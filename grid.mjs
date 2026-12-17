@@ -821,12 +821,14 @@ export function centred(f, n, spacing = 1) {
 }
 // Where a stroke from cursor position f (in tiles, fractions allowed) starts.
 // In empty space n lanes start side by side across the stroke, which runs
-// vertically if `vertical`. On a wire the stroke takes the wires running
-// with it there: n lanes `spacing` apart, centred on the cursor and slid to
-// fit the real wires, or as many as fit. Those wires run along `bundle`
-// ('x' or 'y'). A stroke across them joins wire j at the j'th tile of a
-// diagonal, leftmost new wire to topmost wire, slid to lie within the
-// wires. Where they are too short for that, the stroke only carries them on.
+// vertically if `vertical`. On wires the stroke starts on a diagonal: up to
+// n tiles `spacing` apart, each down and right of the last, each on a wire,
+// framing the tile under the cursor and centred on it as nearly as they fit.
+// The wires there run along `bundle` ('x' or 'y'), or both ways at a corner,
+// where the drag decides. A stroke across them joins wire j at the j'th
+// tile, leftmost new wire to topmost wire. Where fewer wires fit on a
+// diagonal than run straight through the cursor, the wires are too short to
+// turn, and the stroke only carries those on.
 export function brush(board, f, n, spacing = 1, vertical = false) {
   const h = point(Math.round(f.x), Math.round(f.y)),
     v = board.cells.get(key(h))
@@ -835,57 +837,68 @@ export function brush(board, f, n, spacing = 1, vertical = false) {
     const lanes = centred(vertical ? f.x : f.y, n, spacing)
     return { vertical, starts: lanes.map((c) => (vertical ? point(c, along) : point(along, c))) }
   }
+  // Which ways a tile's wire runs: 1 across x, 2 across y.
+  const ways = (x, y) => {
+    const w = board.cells.at(x, y)
+    return w?.kind === 'wire' && !w.inside ? (w.mask & 5 ? 1 : 0) | (w.mask & 10 ? 2 : 0) : 0
+  }
+  // The wires running straight through the cursor, as many as fit around it.
   const m = v.mask & 15
-  // A wire running only one way is a bundle that way; otherwise R decides.
   const horizontal = m & 5 && !(m & 10) ? true : m & 10 && !(m & 5) ? false : vertical
-  const arms = horizontal ? 5 : 10,
-    at = horizontal ? (along, c) => point(along, c) : (along, c) => point(c, along),
+  const way = horizontal ? 1 : 2,
     along = horizontal ? h.x : h.y,
+    at = horizontal ? (a, c) => point(a, c) : (a, c) => point(c, a),
     c = horizontal ? h.y : h.x,
     fc = horizontal ? f.y : f.x
-  const runs = (p) => {
-    const w = board.cells.get(key(p))
-    return w?.kind === 'wire' && !w.inside && !!(w.mask & arms)
-  }
-  // The most lanes that land on wires and include the one under the cursor,
-  // the set whose middle is nearest the cursor.
   let take = null
   for (let k = n; k > 0 && !take; k--) {
     const span = (k - 1) * spacing
     let best = Infinity
     for (let o = c - span; o <= c; o += spacing) {
       const lanes = Array.from({ length: k }, (_, j) => o + j * spacing)
-      if (!lanes.every((q) => runs(at(along, q)))) continue
+      if (!lanes.every((q) => ways(...xy(at(along, q))) & way)) continue
       const far = Math.abs(o + span / 2 - fc)
       if (far < best) (best = far), (take = lanes)
     }
   }
-  // How far all the taken wires run either way from here.
-  let lo = -Infinity,
-    hi = Infinity
-  for (const q of take) {
-    let a = along,
-      b = along
-    while (runs(at(a - 1, q))) a--
-    while (runs(at(b + 1, q))) b++
-    lo = Math.max(lo, a)
-    hi = Math.min(hi, b)
+  const stack = take.map((q) => at(along, q))
+  // The longest diagonal on wires that frames the cursor, nearest it.
+  let diag = null,
+    both = 0
+  const corner = ways(h.x, h.y) === 3
+  for (let k = Math.min(n, 64); k >= take.length && !diag; k--) {
+    const span = (k - 1) * spacing
+    let best = Infinity
+    for (let x0 = h.x - span; x0 <= h.x; x0++)
+      for (let y0 = h.y - span; y0 <= h.y; y0++) {
+        let w = 3
+        for (let j = 0; j < k && w; j++) w &= ways(x0 + j * spacing, y0 + j * spacing)
+        if (!w) continue
+        // Ties go down and right, as centred() rounds. On a corner, the
+        // diagonal through it comes first.
+        const through = corner && x0 - y0 === h.x - h.y && !((h.x - x0) % spacing)
+        const far = Math.hypot(x0 + span / 2 - f.x, y0 + span / 2 - f.y) + (corner && !through ? 1e6 : 0)
+        if (far <= best) {
+          best = far
+          both = w
+          diag = Array.from({ length: k }, (_, j) => point(x0 + j * spacing, y0 + j * spacing))
+        }
+      }
   }
-  const span = (take.length - 1) * spacing,
-    starts = take.map((q) => at(along, q))
-  if (hi - lo < span) return { bundle: horizontal ? 'x' : 'y', along: starts, starts, vertical: !horizontal }
-  const cols = centred(horizontal ? f.x : f.y, take.length, spacing),
-    shift = Math.max(lo - cols[0], Math.min(0, hi - cols.at(-1)))
+  const bundle = horizontal ? 'x' : 'y'
+  if (!diag) return { bundle, along: stack, starts: stack, vertical: !horizontal }
   return {
-    bundle: horizontal ? 'x' : 'y',
-    // Continuing along the bundle starts each lane on its wire.
-    along: starts,
-    // Across it, lane j joins wire j on the diagonal.
-    starts: take.map((q, j) => at(cols[j] + shift, q)),
+    // Running both ways, a corner, the drag decides which.
+    bundle: both === 3 ? null : both === 1 ? 'x' : 'y',
+    // Continuing along the wires starts each lane on its wire.
+    alongBundle: bundle,
+    along: stack,
+    starts: diag,
     turns: true,
-    vertical: horizontal,
+    vertical: both === 3 ? vertical : both === 1,
   }
 }
+const xy = (p) => [p.x, p.y]
 // The paths of a stroke from cursor position f to tile `to`: plain lanes in
 // empty space, and from wires either branches off them or their
 // continuation, whichever way the drag mostly goes. A branch must clear the
@@ -894,22 +907,28 @@ export function brush(board, f, n, spacing = 1, vertical = false) {
 export function stroke(board, f, to, n, spacing = 1, vertical = false) {
   const b = brush(board, f, n, spacing, vertical)
   const h = point(Math.round(f.x), Math.round(f.y))
-  if (!b.bundle) {
+  if (!b.along) {
     const end = b.vertical ? to.y : to.x
     if (end === (b.vertical ? h.y : h.x)) return []
     return b.starts.map((s) => expand([s, b.vertical ? point(s.x, end) : point(end, s.y)]))
   }
-  const at = b.bundle === 'x' ? (along, c) => point(along, c) : (along, c) => point(c, along)
-  const A = (p) => (b.bundle === 'x' ? p.x : p.y),
-    C = (p) => (b.bundle === 'x' ? p.y : p.x)
-  const across = b.turns && Math.abs(C(to) - C(h)) > Math.abs(A(to) - A(h))
+  const dx = Math.abs(to.x - h.x),
+    dy = Math.abs(to.y - h.y)
+  // Across wires along x the stroke runs in y, and the other way round.
+  const bundle = b.bundle ?? (dy > dx ? 'x' : 'y')
+  const across = b.turns && (bundle === 'x' ? dy > dx : dx > dy)
+  const at = bundle === 'x' ? (along, c) => point(along, c) : (along, c) => point(c, along)
+  const A = (p) => (bundle === 'x' ? p.x : p.y),
+    C = (p) => (bundle === 'x' ? p.y : p.x)
   if (!across) {
-    const end = A(to)
-    if (end === A(h)) return []
-    return b.along.map((s) => expand([s, at(end, C(s))]))
+    // Carrying wires on runs along the ones through the cursor.
+    const B = b.alongBundle ?? b.bundle,
+      end = B === 'x' ? to.x : to.y
+    if (end === (B === 'x' ? h.x : h.y)) return []
+    return b.along.map((s) => expand([s, B === 'x' ? point(end, s.y) : point(s.x, end)]))
   }
   const end = C(to),
-    arms = b.bundle === 'x' ? 5 : 10,
+    arms = bundle === 'x' ? 5 : 10,
     rows = b.starts.map(C),
     dir = Math.sign(end - C(h))
   if (dir > 0 ? end <= Math.max(...rows) : end >= Math.min(...rows))
@@ -931,7 +950,7 @@ export function stroke(board, f, to, n, spacing = 1, vertical = false) {
       // It must stop inside the brush, at an end facing back to the join.
       const last = stub.at(-1)
       if (!last || runs(tiles(at(q, C(s))))) continue
-      const back = b.bundle === 'x' ? (step > 0 ? 4 : 1) : step > 0 ? 8 : 2
+      const back = bundle === 'x' ? (step > 0 ? 4 : 1) : step > 0 ? 8 : 2
       if ((last.mask & 15) !== back) continue
       if (stub.some((t) => t.reach || (t !== last && t.mask !== arms))) continue
       for (const t of stub) trim.add(key(t))

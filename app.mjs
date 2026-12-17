@@ -778,7 +778,10 @@ function stats() {
     .map(([name, n]) => '<div><span>' + name + '</span><strong>' + n + '</strong></div>')
     .join('')
 }
+// The tool each edit was made with, so undo and redo return to it.
+const madeWith = new WeakMap()
 function commit(next, visualOnly = false) {
+  madeWith.set(next, ['wire', 'pick', 'pan'].includes(tool) ? tool : 'select')
   undo.push(d)
   if (undo.length > 80) undo.shift()
   redo = []
@@ -789,7 +792,8 @@ function commit(next, visualOnly = false) {
 }
 function historyMove(a, b) {
   if (!a.length) return
-  resetTool('select')
+  // Undo returns to the tool of the edit it reverses, redo to the one it repeats.
+  resetTool(madeWith.get(a === undo ? d : a.at(-1)) || 'select')
   b.push(d)
   d = a.pop()
   update()
@@ -1190,17 +1194,16 @@ function brushCells() {
   cells.stacked = !b.vertical
   return cells
 }
-// What the brush depends on besides the board, to redraw it only on change.
+// The pointer to a tenth of a tile: the brush follows it that finely, since
+// the nearest diagonal can change anywhere within a tile.
 function brushKey(f) {
-  if (!f) return ''
-  const half = ((width - 1) * spacing) % 2 ? 0.5 : 0
-  return Math.round(f.x - half) + ',' + Math.round(f.y - half) + ',' + Math.round(f.x) + ',' + Math.round(f.y)
+  return f ? Math.round(f.x * 10) + ',' + Math.round(f.y * 10) : ''
 }
 function wireGuide() {
   const b = cursor && strokeBrush(board, cursor, width, spacing, strokeVertical),
-    n = plural(b?.bundle ? b.starts.length : width) + (spacing > 1 ? ' ' + spacing + ' apart' : '')
-  if (b?.bundle && !b.turns) return 'Drag along to carry ' + n + ' on · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
-  if (b?.bundle)
+    n = plural(b?.along ? b.starts.length : width) + (spacing > 1 ? ' ' + spacing + ' apart' : '')
+  if (b?.along && !b.turns) return 'Drag along to carry ' + n + ' on · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
+  if (b?.along)
     return 'Drag across to take ' + n + ' off here, in order, or along to carry them on · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
   return (
     'Drag to draw ' +

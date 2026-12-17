@@ -446,3 +446,17 @@ test('a wire touching a part input or output joins it without pointing at it', (
   assert.equal(board.wires.Y, 'A')
   assert.equal(board.cells.get('0,0').reach, 2)
 })
+test('around a turned corner the brush offers the corner diagonal, to carry the wires on', () => {
+  const s = { ins: ['A', 'B', 'C', 'D'], outs: [] }
+  let d = { ...empty(), ports: { A: p(12, 9), B: p(12, 10), C: p(12, 11), D: p(12, 12) } }
+  // Four wires from 13 to 25 on rows 9 to 12, turned up near their end.
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(13, 10.6), p(25, 10), 4))
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(23.6, 10.6), p(23, 5), 4))
+  const board = layout(s, d, {})
+  for (const f of [p(23.9, 10.9), p(24.1, 10.9), p(24.1, 11.1), p(23.9, 11.1), p(25, 12), p(22.2, 9.1)])
+    assert.deepEqual(brush(board, f, 4).starts.map(key), ['22,9', '23,10', '24,11', '25,12'], key(f))
+  // Dragging right carries all four on, in order, crossing the turn on bridges.
+  const right = layout(s, paint(d, board, stroke(board, p(23.9, 10.9), p(30, 11), 4)), {})
+  for (let j = 0; j < 4; j++) assert.deepEqual(right.cells.get('30,' + (9 + j)).h, ['ABCD'[j]])
+  for (let j = 0; j < 4; j++) assert.deepEqual(right.cells.get(22 + j + ',5').h, ['ABCD'[j]])
+})
