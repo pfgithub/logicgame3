@@ -1174,14 +1174,16 @@ function palette() {
   for (const el of $('parts').querySelectorAll('[data-type]')) {
     const t = el.dataset.type
     previewChip(el.querySelector('canvas'), t)
+    // Clicking the component on the cursor again puts it away.
     el.onclick = () => {
-      add(t)
+      if (stamp?.sticky && stamp.type === t) choose('select')
+      else add(t)
       $('tip').hidden = true
     }
     // A drag places one part and cancels if it does not fit. A click keeps
     // the part on the cursor until Escape or another tool.
     el.ondragstart = (e) => {
-      el.onclick()
+      add(t)
       stamp.sticky = false
       stamp.dragged = true
       e.dataTransfer.setData('text/plain', t)
