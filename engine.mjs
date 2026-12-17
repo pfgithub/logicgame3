@@ -84,7 +84,12 @@ export function compile(spec, design, library, strict = true, unfold = false) {
           named.push(p.slice(0, -1))
           saved.push(startOf(p.slice(0, -1), scopes.slice(1)), startOf(p.slice(0, -1), scopes))
         }
-        else ops.push({ a, o, table: c.table })
+        // A NOT is one gate delay. A folded chip adds the delay its own
+        // design measured; joining wires adds none.
+        else if (c.table) {
+          if (c.delay === undefined) throw Error('Chip ' + n.type + ' has no measured delay.')
+          ops.push({ a, o, table: c.table, delay: c.delay })
+        } else ops.push({ a, o, delay: 1 })
       }
     }
   }
@@ -136,10 +141,11 @@ export function compile(spec, design, library, strict = true, unfold = false) {
   const depthAt = new Uint32Array(size)
   let depth = 0
   for (let j = 0; j < ready.length; j++) {
-    const { a, o, table } = ops[ready[j]],
+    const { a, o, table, delay = 0 } = ops[ready[j]],
       ref = (i) => 'v[' + i + ']'
-    let level = 1
-    for (const x of a) level = Math.max(level, depthAt[x] + 1)
+    // The longest chain of gates, from an input or Delay to an output or Delay.
+    let level = delay
+    for (const x of a) level = Math.max(level, depthAt[x] + delay)
     for (const x of o) depthAt[x] = level
     depth = Math.max(depth, level)
     const invert =
@@ -322,6 +328,7 @@ export function verify(s, d, lib, report = analyze(s, d, lib)) {
     panel: s.panel,
     groupWidth: s.groupWidth,
     design: d,
+    delay: compile(s, d, lib).depth,
     table:
       !s.step && !s.vectors && s.ins.length <= 10 && s.outs.length <= 32
         ? report.rows.map((r) => r.raw)

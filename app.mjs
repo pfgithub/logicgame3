@@ -43,6 +43,17 @@ import { timeline } from './timeline.mjs'
 import { mountConsole, programReport } from './machine.mjs'
 import { compile, verify, analyze, bitAt } from './engine.mjs'
 import { levels, byName, ready, missing, courseOrder } from './levels.mjs'
+import {
+  fresh,
+  reviveDb,
+  convertV4,
+  wins,
+  openSolution,
+  addSolution,
+  recordPass,
+  label,
+  describe,
+} from './solutions.mjs'
 const $ = (id) => document.getElementById(id),
   on = (id, f) => ($(id).onclick = f)
 const icon = (name) => '<svg class="icon" aria-hidden="true"><use href="icons.svg#' + name + '"/></svg>'
@@ -62,20 +73,11 @@ const readSave = (name) =>
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => resolve(null)
   })
-const db = (await readSave('workbench-v4')) || {
-  level: 0,
-  drafts: {},
-  lib: {},
-  wins: {},
-  serial: 0,
-  favorites: [],
-  recent: [],
-  keys: {},
-  best: {},
-}
-// Saved designs keep their tiles as plain data until they are used.
-for (const i in db.drafts) db.drafts[i] = revive(db.drafts[i])
-for (const c of Object.values(db.lib)) if (c.design) c.design = revive(c.design)
+// The workbench-v4 save, with one draft and one win per level, is
+// converted once to solutions and passing copies.
+const saved = await readSave('workbench-v5')
+const old = saved ? null : await readSave('workbench-v4')
+const db = saved ? reviveDb(saved) : old ? convertV4(old, levels) : fresh()
 const theme = () => document.documentElement.classList.toggle('light', !!db.light)
 theme()
 let probes = [],
@@ -130,10 +132,10 @@ dialog.onclick = (e) => {
   if (e.target === dialog) dialog.close()
 }
 
-db.extra ??= {}
-const available = () =>
-  Object.fromEntries(Object.entries({ ...db.extra, ...db.wins }).filter(([, id]) => lib[id]))
 let consoleUI,
+  // The solution open in the workbench, or a read-only passing copy.
+  solution,
+  readonly = null,
   playing,
   areaLamp,
   display = false,
@@ -165,7 +167,7 @@ let hover,
   marquee,
   selection = new Set()
 function save() {
-  db.drafts[db.level] = d
+  if (!readonly) solution.design = d
   const failed = () => {
     $('saved').textContent = 'Unable to save locally'
   }
@@ -175,9 +177,11 @@ function save() {
   tx.oncomplete = () => {
     $('saved').innerHTML = '<i></i>Saved locally'
   }
-  tx.objectStore('game').put(db, 'workbench-v4')
+  tx.objectStore('game').put(db, 'workbench-v5')
 }
-function load(i) {
+// Open a level's solution, or with a copy id, one of its passing copies
+// read-only: the first edit makes it a new solution.
+function load(i, open = {}) {
   stopClock()
   consoleUI = null
   display = false
@@ -201,17 +205,10 @@ function load(i) {
   $('verdict').textContent = ''
   db.level = i
   s = levels[i]
-  d = db.drafts[i] || initial(s, !i)
-  // A draft built under older rules, such as a part inside a chip's empty
-  // corner, starts over rather than being repaired.
-  let reset = false
-  try {
-    layout(s, d, lib)
-  } catch {
-    d = initial(s, !i)
-    delete db.drafts[i]
-    reset = true
-  }
+  if (open.solution) db.open[s.name] = open.solution
+  solution = openSolution(db, s, !i)
+  readonly = open.copy ? db.copies[open.copy] : null
+  d = readonly ? copyDesign(lib[readonly.id].design) : solution.design
   bits = i ? 0 : 1
   undo = []
   redo = []
@@ -239,12 +236,11 @@ function load(i) {
         draw()
       },
     })
-  if (reset)
-    notice('This design no longer fits the rules, since chips are now solid rectangles. It was reset.')
+  if (readonly) notice('A passing copy is read-only. Your first edit makes it a new solution.')
 }
 function sidebar() {
   $('mission').innerHTML = missionHeader()
-  $('badge').textContent = s.name + (db.wins[s.name] ? ' ✓' : '')
+  $('badge').textContent = s.name + (wins(db)[s.name] ? ' ✓' : '')
   bindLevels($('mission'))
   truth()
   setupLamps()
@@ -528,43 +524,28 @@ on('test', () => {
   const result = report()
   $('verdict').textContent = ''
   if (result.error) return showTrace(result)
-  if (s.program) db.wins[s.name] = true
-  else {
-    const c = verify(s, d, lib, result)
-    const id = 'c' + ++db.serial
-    const previous = db.wins[s.name]
-    if (previous)
-      for (const list of [db.favorites, db.recent]) {
-        const i = list.indexOf(previous)
-        if (i >= 0) list[i] = id
-      }
-    lib[id] = { ...c, depth: vm.depth, shape: footprint(s, d, lib), design: copyDesign(d) }
-    db.wins[s.name] = id
+  // Each pass keeps a read-only copy of the solution with its stats.
+  let stats = readonly?.stats
+  if (!readonly) {
+    solution.design = d
+    stats = recordPass(db, s, solution, result).stats
   }
   sidebar()
   notice()
   showTrace(result)
-  $('verdict').textContent = '✓ ' + s.name + ' complete'
+  $('verdict').textContent = '✓ ' + s.name + ' complete · ' + describe(stats)
   if (!s.program) warnBuried()
-  const next = ready(db.wins, s.name)[0]
+  const next = ready(wins(db), s.name)[0]
   if (next) {
     $('verdict').innerHTML +=
       ' <button data-level="' + next.index + '">Next · ' + next.name + ' →</button>'
     bindLevels($('verdict'))
   }
-  if (!s.program) {
-    const prev = db.best[s.name] || {}
-    db.best[s.name] = {
-      area: Math.min(prev.area ?? Infinity, board.cells.size),
-      depth: Math.min(prev.depth ?? Infinity, vm.depth),
-      gates: Math.min(prev.gates ?? Infinity, tally(board).gates),
-    }
-  }
   save()
 })
 function missionHeader() {
-  const needs = missing(s, db.wins)
-  const reached = db.wins[s.name]
+  const needs = missing(s, wins(db))
+  const reached = wins(db)[s.name]
   return ` <h1>${s.title}</h1><p>${s.desc}</p>${needs.length && !reached ? `<p class="requires">Suggested first · ${needs.map((k) => `<button data-level="${byName[k].index}">${k}</button>`).join(' ')}</p>` : ''}<div id="truth"></div>${s.panel ? '<div id="lampTools"></div>' : ''}
  <details><summary>${icon('lightbulb')}Show hint<span class="spacer"></span>${icon('chevron-down')}</summary><p>${s.hint}</p></details>`
 }
@@ -574,62 +555,14 @@ function bindLevels(root) {
 function course() {
   stopClock()
   hideMenu()
-  atlas(db, s, load)
+  atlas(db, s, load, save, () => {
+    // The open solution may have been deleted on the levels screen.
+    if (!readonly && !(db.solutions[s.name] ?? []).includes(solution)) load(db.level)
+    else sidebar()
+  })
 }
 on('course', course)
 on('brand', course)
-on('library', () => {
-  modal(
-    'Save custom chip',
-    `<p>Reuse your current wiring without completing this level. The chip takes ${s.ins.join(', ')} and returns ${s.outs.join(', ')}.</p>
-  <input id="chipname" placeholder="Chip name" maxlength="10"><div id="error"></div><button class="primary" id="create">Save chip</button>`,
-  )
-  on('create', () => {
-    try {
-      const name = $('chipname').value.toUpperCase()
-      if (!/^[A-Z][A-Z0-9_]{0,9}$/.test(name))
-        throw Error('Start with a letter. Use letters, digits or underscores.')
-      if (
-        [
-          'LOW',
-          'HIGH',
-          'NOT',
-          'DIODE',
-          'DELAY',
-          'LAMP',
-          ...levels.map((l) => l.name),
-          ...Object.keys(db.extra),
-        ].includes(name)
-      )
-        throw Error('This name is already in use.')
-      const machine = compile(s, d, lib)
-      const table =
-        !machine.state && s.ins.length <= 10 && s.outs.length <= 32
-          ? Array.from({ length: 2 ** s.ins.length }, (_, i) => machine.run(i))
-          : null
-      const key = 'c' + ++db.serial
-      db.extra[name] = key
-      lib[key] = {
-        source: s.index,
-        depth: machine.depth,
-        shape: footprint(s, d, lib),
-        name,
-        ins: s.ins,
-        panel: s.panel,
-        groupWidth: s.groupWidth,
-        outs: s.outs,
-        design: copyDesign(d),
-        table,
-      }
-      save()
-      sidebar()
-      dialog.close()
-      warnBuried()
-    } catch (e) {
-      $('error').textContent = e.message
-    }
-  })
-})
 on(
   'help',
   () =>
@@ -775,6 +708,11 @@ function edit(kind, before, after) {
 }
 function commit(next, visualOnly = false) {
   edit('commit', d, next)
+  const copied = !!readonly
+  if (readonly) {
+    solution = addSolution(db, s.name, next, readonly.name + ' copy')
+    readonly = null
+  }
   madeWith.set(next, ['wire', 'pick', 'pan'].includes(tool) ? tool : 'select')
   undo.push(d)
   if (undo.length > 80) undo.shift()
@@ -783,6 +721,7 @@ function commit(next, visualOnly = false) {
   selection.clear()
   drag = preview = marquee = null
   update(visualOnly)
+  if (copied) notice('Editing made a new solution, ' + solution.name + '. The passing copy is unchanged.')
 }
 function historyMove(a, b) {
   if (!a.length) return
@@ -1338,9 +1277,11 @@ canvas.ondrop = (e) => {
 const basics = { NOT: 'NOT', DIODE: 'Diode', DELAY: 'Delay', 0: 'Low', 1: 'High', LAMP: 'Lamp' }
 const baseTypes = ['NOT', 'DIODE', 'DELAY', '0', '1', 'LAMP']
 const nameOf = (t) => lib[t]?.name || basics[t]
+// The sidebar shows the basic parts and only the chips you put there.
+const titleOf = (t) => (lib[t] ? label(db, t) : basics[t])
 function matches(q) {
-  return [...baseTypes, ...Object.values(available())].filter((t) =>
-    (nameOf(t) + ' ' + (byName[nameOf(t)]?.title || '')).toLowerCase().includes(q.toLowerCase()),
+  return [...baseTypes, ...db.sidebar.filter((t) => lib[t])].filter((t) =>
+    (titleOf(t) + ' ' + (byName[nameOf(t)]?.title || '')).toLowerCase().includes(q.toLowerCase()),
   )
 }
 function previewChip(el, t) {
@@ -1369,7 +1310,7 @@ function palette() {
           `<details open><summary>${group}</summary><div class="tiles">${items
             .map((t) => {
               const i = db.favorites.indexOf(t)
-              return `<div class="tile"><button data-type="${t}" draggable="true"><canvas></canvas>${nameOf(t)}</button><button class="fav ${i < 0 ? '' : 'chosen'}" title="Toggle favorite" data-fav="${t}">${i < 0 ? '☆' : i < 9 ? i + 1 : '★'}</button></div>`
+              return `<div class="tile"><button data-type="${t}" draggable="true" title="${lib[t]?.untested ? 'Untested: this design had not passed when it was added' : ''}"><canvas></canvas>${lib[t]?.untested ? '⚠ ' : ''}${titleOf(t)}</button><button class="fav ${i < 0 ? '' : 'chosen'}" title="Toggle favorite" data-fav="${t}">${i < 0 ? '☆' : i < 9 ? i + 1 : '★'}</button></div>`
             })
             .join('')}</div></details>`,
       )

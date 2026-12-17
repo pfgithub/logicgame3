@@ -1,14 +1,25 @@
 import { levels, courseOrder, byName, missing } from './levels.mjs'
 import { vectors } from './engine.mjs'
-import { layout, initial, blueprint } from './grid.mjs'
+import { layout, initial, blueprint, copyDesign } from './grid.mjs'
 import { render } from './render.mjs'
+import {
+  wins as winsOf,
+  copiesOf,
+  addSolution,
+  removeSolution,
+  shelveCopy,
+  shelveSolution,
+  passing,
+  label,
+  describe,
+} from './solutions.mjs'
 const groups = {
   Logic: 'OR NOR AND XOR MUX DEC DEMUX',
   Arithmetic: 'HALF FULL ADD4 SLICE4 ADD32 ALU CMP SHIFT TRIPLE MAC MUL',
   Memory: 'BIT REG RAM BANK COUNT DIV SERIAL',
   Displays: 'BAR CHAR DIGIT GLYPH SCREEN TEXT PANEL',
   Machines: 'LIGHTS DICE WATCH LOCK BEAT PAD BALL RALLY PADDLE COURT',
-  Computer: 'CPU HEX CURSOR ASM CONTROL EDITOR',
+  Computer: 'CPU HEX CURSOR ASM CONTROL EDITOR COMPUTER',
   Software: 'ECHO BLINK FORMULA DOWN FIB SQUARE CHASE',
 }
 export const category = (k) =>
@@ -24,9 +35,13 @@ export function miniature(canvas, board) {
   })
 }
 const $ = (id) => document.getElementById(id)
-export function atlas(db, current, load) {
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => '&#' + c.charCodeAt(0) + ';')
+// The levels screen. The left sidebar holds the parts the workbench offers;
+// drag a solution or a passing copy there from the right to add it.
+export function atlas(db, current, load, save, close) {
   const map = $('map'),
-    wins = db.wins
+    wins = winsOf(db),
+    latest = (name) => copiesOf(db, name)[0]
   const status = (l) => (wins[l.name] ? 'Complete' : missing(l, wins).length ? 'Later' : 'Ready')
   const pos = {}
   let headings = ''
@@ -74,7 +89,7 @@ export function atlas(db, current, load) {
     .join('')
   map.hidden = false
   map.innerHTML = `<div class="maptop"><button id="return">← Workbench</button><h2>Level map</h2><small>${levels.filter((l) => wins[l.name]).length} / ${levels.length} complete</small><span class="spacer"></span><select id="jump" aria-label="Find level">${courseOrder.map((l) => `<option value="${l.name}">${l.title}</option>`).join('')}</select><button id="outMap">−</button><button id="fitMap">Fit</button><button id="inMap">+</button></div>
- <div id="atlas"><div id="panMap"><div id="graph"><svg width="1250" height="${height}">${edges}</svg>${headings}${levels.map((l) => `<button data-level="${l.index}" style="left:${pos[l.name].x - 87}px;top:${pos[l.name].y}px;--mark:var(--${wins[l.name] ? 'green' : missing(l, wins).length ? 'muted' : 'accent'})"><small>${l.name} · ${status(l)}</small><span>${l.title}</span>${db.lib[wins[l.name]] ? '<canvas></canvas>' : ''}</button>`).join('')}</div></div><section id="mapDetail"></section></div>`
+ <div id="atlas"><section id="shelf"></section><div id="panMap"><div id="graph"><svg width="1250" height="${height}">${edges}</svg>${headings}${levels.map((l) => `<button data-level="${l.index}" style="left:${pos[l.name].x - 87}px;top:${pos[l.name].y}px;--mark:var(--${wins[l.name] ? 'green' : missing(l, wins).length ? 'muted' : 'accent'})"><small>${l.name} · ${status(l)}</small><span>${l.title}</span>${latest(l.name) ? '<canvas></canvas>' : ''}</button>`).join('')}</div></div><section id="mapDetail"></section></div>`
   const pan = $('panMap'),
     graph = $('graph')
   let x = 0,
@@ -103,7 +118,6 @@ export function atlas(db, current, load) {
       el.classList.toggle('lit', el.dataset.edge.split(' ').includes(name))
     for (const el of graph.querySelectorAll('button'))
       el.classList.toggle('current', +el.dataset.level === l.index)
-    const d = db.drafts[l.index] || initial(l)
     const example = l.program
       ? 'Input 3 → ' + l.fn(3).join(', ')
       : l.step
@@ -122,33 +136,141 @@ export function atlas(db, current, load) {
             .slice(0, 4)
             .map((i) => i + ' → ' + l.fn(i))
             .join(' · ')
-    const best = db.best?.[name]
+    const solutions = db.solutions[name] ?? [],
+      copies = copiesOf(db, name)
+    // The best of each stat across every passing copy.
+    const best = copies.length
+      ? Object.fromEntries(
+          ['area', 'delay', 'gates', 'cycles'].map((k) => [k, Math.min(...copies.map((c) => c.stats[k] ?? Infinity))]),
+        )
+      : null
     $('mapDetail').innerHTML =
-      `<span class="badge">${category(name)} · ${status(l)}</span><h1>${l.title}</h1><p>${l.desc}</p><h3>Sample inputs → outputs</h3><p>${example}</p>${l.program ? '' : '<canvas id="solution"></canvas><small>' + (db.drafts[l.index] ? 'Current draft' : 'Starting layout') + '</small>'}
-  <button id="openLevel" class="primary">${current === l ? 'Resume' : 'Open level'} →</button>
-  ${best ? `<h3>Personal bests</h3><p>${best.area} tiles · ${best.gates} gates · depth ${best.depth}</p>` : ''}
-  <h3>Suggested first</h3><p>${l.needs.map((k) => `<button data-parent="${k}">${k}${wins[k] ? ' ✓' : ''}</button>`).join('') || 'Start here'}</p><h3>Available chips</h3><p>NOT, Delay, Low, High, Lamp ${Object.keys(
-    { ...db.extra, ...wins },
-  )
-    .filter((k) => !byName[k]?.program)
-    .join(' · ')}</p>`
-    if (!l.program) miniature($('solution'), layout(l, d, db.lib))
-    $('openLevel').onclick = () => {
-      map.hidden = true
-      if (l !== current) load(l.index)
+      `<span class="badge">${category(name)} · ${status(l)}</span><h1>${l.title}</h1><p>${l.desc}</p><h3>Sample inputs → outputs</h3><p>${example}</p>
+  ${best ? `<h3>Personal bests</h3><p>${best.area} area · delay ${best.delay} · ${best.gates} gates${best.cycles < Infinity ? ' · ' + best.cycles + ' cycles' : ''}</p>` : ''}
+  <div class="row"><h3>Solutions</h3><span class="spacer"></span><button id="newSolution">+ New</button></div>
+  <p class="hint">Open one to edit it. Drag one to the parts sidebar on the left to use it as a chip.</p>
+  <div class="entries">${solutions
+    .map((x) => {
+      const ok = passing(db, name, x)
+      return `<div class="entry" draggable="true" data-solution="${x.id}"><canvas></canvas><div><input value="${esc(x.name)}" aria-label="Solution name" data-rename="${x.id}"><small>${ok ? '✓ passing' : 'not passing as it is now'}${db.open[name] === x.id ? ' · open' : ''}</small><span><button data-open="${x.id}">Open</button><button data-copy="${x.id}">Copy</button><button data-delete="${x.id}">Delete</button></span></div></div>`
+    })
+    .join('')}</div>
+  <h3>Passing copies</h3>
+  <div class="entries">${
+    copies
+      .map(
+        (c) =>
+          `<div class="entry" draggable="true" data-copy-id="${c.id}"><canvas></canvas><div><strong>${esc(c.name)}</strong><small>${describe(c.stats)}${c.time ? ' · ' + new Date(c.time).toLocaleString() : ''}</small><span><button data-view="${c.id}">Open read-only</button></span></div></div>`,
+      )
+      .join('') || '<p class="hint">Each time a solution passes, a read-only copy of it is kept here.</p>'
+  }</div>
+  <h3>Suggested first</h3><p>${l.needs.map((k) => `<button data-parent="${k}">${k}${wins[k] ? ' ✓' : ''}</button>`).join('') || 'Start here'}</p>`
+    for (const el of $('mapDetail').querySelectorAll('[data-solution]')) {
+      const x = solutions.find((y) => y.id === el.dataset.solution)
+      miniature(el.querySelector('canvas'), layout(l, x.design, db.lib))
+      el.ondragstart = (e) => e.dataTransfer.setData('text/plain', JSON.stringify({ level: name, solution: x.id }))
     }
+    for (const el of $('mapDetail').querySelectorAll('[data-copy-id]')) {
+      miniature(el.querySelector('canvas'), blueprint(db.lib[el.dataset.copyId], db.lib))
+      el.ondragstart = (e) => e.dataTransfer.setData('text/plain', JSON.stringify({ copy: el.dataset.copyId }))
+    }
+    const open = (o) => {
+      map.hidden = true
+      load(l.index, o)
+    }
+    for (const b of $('mapDetail').querySelectorAll('[data-open]')) b.onclick = () => open({ solution: b.dataset.open })
+    for (const b of $('mapDetail').querySelectorAll('[data-view]')) b.onclick = () => open({ copy: b.dataset.view })
+    $('newSolution').onclick = () => {
+      addSolution(db, name, initial(l, !l.index))
+      save()
+      focus(l, false)
+    }
+    for (const b of $('mapDetail').querySelectorAll('[data-copy]'))
+      b.onclick = () => {
+        const x = solutions.find((y) => y.id === b.dataset.copy)
+        addSolution(db, name, copyDesign(x.design), x.name + ' copy')
+        save()
+        focus(l, false)
+      }
+    for (const b of $('mapDetail').querySelectorAll('[data-delete]'))
+      b.onclick = () => {
+        const x = solutions.find((y) => y.id === b.dataset.delete)
+        if (!confirm('Delete ' + x.name + '? Its passing copies stay.')) return
+        removeSolution(db, name, x.id)
+        save()
+        focus(l, false)
+      }
+    for (const el of $('mapDetail').querySelectorAll('[data-rename]'))
+      el.onchange = () => {
+        solutions.find((y) => y.id === el.dataset.rename).name = el.value.trim() || 'Untitled'
+        save()
+        focus(l, false)
+      }
     for (const b of map.querySelectorAll('[data-parent]'))
       b.onclick = () => focus(byName[b.dataset.parent], true)
   }
+  // The parts the workbench offers. A solution that has not passed as it is
+  // now goes in marked untested, with a warning.
+  let warning = ''
+  function shelf() {
+    $('shelf').innerHTML = `<h2>Workbench parts</h2><p class="hint">NOT, Diode, Delay, Low, High and Lamp are always there. Drag solutions or passing copies here.</p>${warning ? '<p class="warn">' + warning + '</p>' : ''}<div class="entries">${db.sidebar
+      .filter((k) => db.lib[k])
+      .map(
+        (k) =>
+          `<div class="entry" data-part="${k}"><canvas></canvas><div><strong>${db.lib[k].untested ? '⚠ ' : ''}${esc(label(db, k))}</strong><small>${db.lib[k].untested ? 'untested' : 'passed'}</small><span><button data-remove="${k}">Remove</button></span></div></div>`,
+      )
+      .join('')}</div>`
+    for (const el of $('shelf').querySelectorAll('[data-part]'))
+      miniature(el.querySelector('canvas'), blueprint(db.lib[el.dataset.part], db.lib))
+    for (const b of $('shelf').querySelectorAll('[data-remove]'))
+      b.onclick = () => {
+        db.sidebar = db.sidebar.filter((k) => k !== b.dataset.remove)
+        warning = ''
+        save()
+        shelf()
+      }
+  }
+  $('shelf').ondragover = (e) => {
+    e.preventDefault()
+    $('shelf').classList.add('over')
+  }
+  $('shelf').ondragleave = () => $('shelf').classList.remove('over')
+  $('shelf').ondrop = (e) => {
+    e.preventDefault()
+    $('shelf').classList.remove('over')
+    const o = JSON.parse(e.dataTransfer.getData('text/plain') || '{}')
+    warning = ''
+    try {
+      if (o.copy) shelveCopy(db, o.copy)
+      else if (o.solution) {
+        const l = byName[o.level],
+          x = db.solutions[o.level].find((y) => y.id === o.solution)
+        if (!passing(db, o.level, x))
+          warning = esc(l.name + ' · ' + x.name) + ' has not passed as it is now. It was added marked untested.'
+        shelveSolution(db, l, x)
+      } else return
+    } catch (err) {
+      warning = 'Could not add it: ' + esc(err.message)
+    }
+    save()
+    shelf()
+  }
+  shelf()
   for (const b of graph.querySelectorAll('button')) {
     const l = levels[b.dataset.level],
-      c = db.lib[wins[l.name]]
-    if (c) miniature(b.querySelector('canvas'), blueprint(c, db.lib))
+      c = latest(l.name)
+    if (c) miniature(b.querySelector('canvas'), blueprint(db.lib[c.id], db.lib))
     b.onclick = () => focus(l, false)
-    b.ondblclick = () => $('openLevel').click()
+    b.ondblclick = () => {
+      map.hidden = true
+      if (l !== current) load(l.index)
+    }
   }
   $('jump').onchange = (e) => focus(byName[e.target.value], true)
-  $('return').onclick = () => (map.hidden = true)
+  $('return').onclick = () => {
+    map.hidden = true
+    close()
+  }
   $('outMap').onclick = () => zoom(0.8)
   $('inMap').onclick = () => zoom(1.25)
   $('fitMap').onclick = () => {

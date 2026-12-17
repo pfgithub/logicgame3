@@ -4,7 +4,11 @@ Run `npm start` with Python 3 and npm available, then open [the workbench](http:
 
 ## Course map
 
-Open **Levels** to see the 55 challenges. Each connection points from an earlier build to one that can use it. A challenge becomes Ready when all its suggested predecessors are complete. You can open any challenge at any time. Drag the map to pan, scroll to zoom and click a level to see its examples, prerequisites, draft and personal bests. Double-click to open it. The header dropdown switches levels directly.
+Open **Levels** to see the challenges. Each connection points from an earlier build to one that can use it. A level is complete once any of its solutions has passed, and a challenge becomes Ready when all its suggested predecessors are complete. You can open any challenge at any time. Drag the map to pan, scroll to zoom and click a level to see its examples, prerequisites, solutions and personal bests. Double-click to open it. The header dropdown switches levels directly.
+
+A level can have any number of solutions, managed on the levels screen: **+ New** starts one, **Copy** duplicates one, **Delete** removes one and the name field renames it. **Open** takes it to the workbench, where your edits save as you go. Each time a solution passes its tests, a read-only copy of it is kept under **Passing copies** with its stats: the bounding-box area, the delay (the longest chain of gates, ignoring wire length; in clocked designs, between delays) and the gate count, plus clock cycles in program levels. **Open read-only** shows a copy in the workbench; your first edit makes it a new solution and leaves the copy as it was. Personal bests are the best of each stat across all copies.
+
+The workbench sidebar offers NOT, Diode, Delay, Low, High and Lamp, and only the chips you put there. To add one, drag a passing copy or a solution from the right of the levels screen to **Workbench parts** on the left. Each one is a frozen copy, so later edits never change it or the chips already placed. A solution that has not passed as it is now goes in marked ⚠ untested, with a warning. You can add several solutions from the same level, and **Remove** takes one out of the sidebar.
 
 ## Playing
 
@@ -62,7 +66,7 @@ Settings provides dark and light themes, a minimap toggle and keyboard bindings.
 
 The bottom bar controls the simulation speed. Step advances every delay simultaneously. Shift-click Step for 1,000 ticks. A design saves the state of its delays, and edits keep it. Reset turns every delay off. A level's tests start from the saved state, so after trying a clocked design by hand, press Reset before Test. A placed chip starts from the state its own design saved, so a chip can carry stored data with it.
 
-Run tests to save a passing design to your component library. Use **+** beside Components to save an intermediate design with the current level’s pin interface. Each placement keeps its original revision. Double-click a chip to inspect it, pin its live signals or use the breadcrumb to return. Switch between binary, hexadecimal, signed and unsigned values in the inspector.
+Run tests to keep a passing copy of the solution. Each placement of a chip keeps the copy it was placed from. Double-click a chip to inspect it, pin its live signals or use the breadcrumb to return. Switch between binary, hexadecimal, signed and unsigned values in the inspector.
 
 ## Wiring multiple bits
 

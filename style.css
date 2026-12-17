@@ -356,9 +356,6 @@ input[type='number'] {
 #libraryPane {
   flex: 1;
 }
-#library {
-  color: var(--accent);
-}
 .search {
   padding: 0 9px;
   margin: 9px 0 14px;
@@ -877,11 +874,81 @@ article input {
   font-size: 12px;
 }
 #mapDetail {
-  width: 285px;
+  width: 330px;
   overflow: auto;
   padding: 19px;
   background: var(--panel);
   border-left: 1px solid var(--line);
+}
+#shelf {
+  width: 250px;
+  overflow: auto;
+  padding: 16px;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+#shelf.over {
+  outline: 2px dashed var(--accent);
+  outline-offset: -6px;
+}
+#shelf h2 {
+  font-size: 15px;
+}
+#map .hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+#map .warn {
+  color: var(--amber, #e6a23c);
+  font-size: 12px;
+}
+#map .entries {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 14px;
+}
+#map .entry {
+  display: flex;
+  gap: 8px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+#map .entry[draggable='true'] {
+  cursor: grab;
+}
+#map .entry canvas {
+  width: 56px;
+  height: 40px;
+  flex: none;
+}
+#map .entry > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+#map .entry small {
+  color: var(--muted);
+  font-size: 11px;
+}
+#map .entry input {
+  background: transparent;
+  border: 1px solid transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  padding: 1px 2px;
+}
+#map .entry input:hover,
+#map .entry input:focus {
+  border-color: var(--line);
+}
+#map .entry button {
+  display: inline-flex;
+  padding: 2px 5px;
+  font-size: 11px;
+  color: var(--accent);
 }
 #mapDetail h1 {
   margin: 12px 0;
