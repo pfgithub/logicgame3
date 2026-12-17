@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { compile, verify, primitives } from './engine.mjs'
 import { levels, byName, courseOrder, ready } from './levels.mjs'
 
-import { initial, stackSlices, layout, repeatPart, lanes, brushCells } from './grid.mjs'
+import { initial, stackSlices, layout, repeatPart } from './grid.mjs'
 import { computer, softwareReport } from './machine.mjs'
 import { hardware } from './projects.mjs'
 import { analyze } from './engine.mjs'
@@ -393,17 +393,7 @@ test('every challenge exposes expected samples before construction', () => {
     )
   }
 })
-test('spaced lanes match their hover footprint, and repeat leaves gaps', () => {
-  const a = { x: 2, y: 5 }
-  const paths = lanes([a, { x: 14, y: 5 }], 4, 3)
-  assert.deepEqual(
-    paths.map((p) => p[0]),
-    brushCells(a, 4, false, 3),
-  )
-  assert.deepEqual(
-    paths.map((p) => p[0].y),
-    [5, 8, 11, 14],
-  )
+test('repeat leaves gaps between copies', () => {
   const part = { nodes: [{ id: 'x', type: 'NOT', x: 0, y: 0 }], ports: {}, tiles: new Tiles() }
   const array = repeatPart(byName.OR, part, {}, 3, 4, 2, 1)
   const f = layout(byName.OR, array, {}).shape

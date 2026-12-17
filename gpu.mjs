@@ -296,7 +296,7 @@ function glyphKey(v) {
   return (
     v.kind +
     '|' +
-    ((v.internal || 0) | (v.mask || 0)) +
+    ((v.internal || 0) | (v.mask || 0) | (v.reach || 0)) +
     '|' +
     (v.lamp ? 1 : 0) +
     (v.inside ? 1 : 0) +

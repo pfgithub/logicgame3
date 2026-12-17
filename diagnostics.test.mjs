@@ -120,7 +120,8 @@ test('objective lamps are spaced, ordered physically and can be supplied by chip
     ports: { A: p(-5, -1) },
     nodes: [gate('single', 0, 0), gate('single', 12, 0, 'b')],
   }
-  const connected = wire(spec, row, lib, p(-4, 0), p(-4, -1), p(8, -1), p(8, 0))
+  // The wire runs two rows above the chips: a wire touching a terminal joins it.
+  const connected = wire(spec, row, lib, p(-4, 0), p(-4, -2), p(8, -2), p(8, 0))
   const final = wire(spec, connected, lib, p(-5, -1), p(-4, -1))
   lib.row = verify(spec, final, lib)
   assert.deepEqual(lib.row.table, [0, 3])

@@ -624,14 +624,20 @@ export function relayout(prev, s, d, lib) {
   for (let v of around) {
     v = w.get(v.x, v.y)
     if (isWire(v)) {
+      let reach = 0
       for (let i = 0; i < 4; i++) {
-        if (!(v.mask & (1 << i))) continue
         const n = w.get(v.x + dx[i], v.y + dy[i])
+        if (!(v.mask & (1 << i))) {
+          if (n && !isWire(n) && side(n, (i + 2) % 4)) reach |= 1 << i
+          continue
+        }
         if (isWire(n) && !(n.mask & (1 << ((i + 2) % 4)))) throw Error('Unpaired tile edge')
       }
+      // Sides that join a part only by touching it, drawn as short leads.
+      if (reach !== (v.reach || 0)) own(v).reach = reach
       continue
     }
-    // Wires never share a tile with a part. A wire end facing a part's input
+    // Wires never share a tile with a part. A wire touching a part's input
     // or output side connects to it, and parts connect where an output
     // touches an input. Anything else that touches stays apart.
     let links = 0
@@ -643,10 +649,15 @@ export function relayout(prev, s, d, lib) {
     const n = w.get(v.x + dx[i], v.y + dy[i])
     if (!n) return null
     const o = (i + 2) % 4
-    if (isWire(v)) return isWire(n) || side(n, o) ? n : null
+    // A wire joins a wire its arm meets, and any part input or output it
+    // touches, whether or not an arm points there.
+    if (isWire(v)) {
+      if (v.mask & (1 << i)) return isWire(n) || side(n, o) ? n : null
+      return !isWire(n) && side(n, o) ? n : null
+    }
     const a = side(v, i)
     if (!a) return null
-    if (isWire(n)) return n.mask & (1 << o) ? n : null
+    if (isWire(n)) return n
     if (n.owner === v.owner) return null
     const b = side(n, o)
     return (a === 'out' && b === 'in') || (a === 'in' && b === 'out') ? n : null
@@ -666,7 +677,7 @@ export function relayout(prev, s, d, lib) {
         const p = pinOf(v, lv)
         if (p) pins.push(p)
         for (let i = 0; i < 4; i++) {
-          if (isWire(v) ? !(v.mask & (1 << i)) : !side(v, i)) continue
+          if (!isWire(v) && !side(v, i)) continue
           if (lane(v, i) !== lv) continue
           const n = joined(v, i)
           if (!n) continue
@@ -763,8 +774,8 @@ export function expand(turns) {
   for (const p of turns.slice(1)) path.push(...segment(path.at(-1), p).slice(1))
   return path
 }
-// Offset each straight leg of the brush and intersect consecutive legs at
-// their corners. Lanes retain their ordering through both left and right turns.
+// Parallel paths beside a path of turns: each straight leg is offset and
+// consecutive legs meet at their corners. Lanes retain their ordering through both left and right turns.
 export function lanes(turns, width, spacing = 1) {
   if (turns.length < 2) return []
   const horizontal = turns[0].y === turns[1].y
@@ -785,10 +796,47 @@ export function lanes(turns, width, spacing = 1) {
     return expand(path)
   })
 }
-// Match the starting edge of the lane offset calculation used by paint.
-export function brushCells(p, width, vertical, spacing = 1) {
-  const next = step(p, vertical ? 1 : 0)
-  return lanes([p, next], width, spacing).map((path) => path[0])
+// The paths of a straight stroke of parallel wires, from one tile toward
+// another along whichever axis is longer. Lanes are numbered from the top or
+// the left, and keep that order through splits and turns.
+//
+// Pressed on wires running across the stroke, it branches from them: lane j
+// leaves the j-th of those wires, counting from the pressed one toward the
+// bottom or the right, at the j-th column or row. The other lanes cross it on
+// bridges. A wire that ends short of its column is carried on to it, so a
+// branch from the end of a bundle is a clean, nested turn. Elsewhere the
+// lanes start side by side from the pressed tile.
+export function stroke(board, from, to, width) {
+  const vertical = Math.abs(to.y - from.y) > Math.abs(to.x - from.x)
+  // Along runs with the stroke; across runs with the wires it branches from.
+  const at = (along, across) => (vertical ? point(across, along) : point(along, across))
+  const a0 = vertical ? from.y : from.x,
+    c0 = vertical ? from.x : from.y,
+    end = vertical ? to.y : to.x
+  if (end === a0) return []
+  const arms = vertical ? 5 : 10
+  const runs = (p) => {
+    const v = board.cells.get(key(p))
+    return v?.kind === 'wire' && !v.inside && !!(v.mask & arms)
+  }
+  const branching = runs(from),
+    paths = [],
+    lanes = []
+  for (let j = 0; j < width; j++) {
+    const across = c0 + j,
+      along = branching ? a0 + j : a0
+    const start = at(along, across)
+    if (branching && !runs(start)) {
+      // Carry the wire on from its nearest tile on this line.
+      let reach = null
+      for (let k = 1; k <= width + j && !reach; k++)
+        for (const c of [across - k, across + k]) if (!reach && runs(at(along, c))) reach = c
+      if (reach === null) throw Error('Only ' + j + (j === 1 ? ' wire runs' : ' wires run') + ' across here.')
+      paths.push(expand([at(along, reach), start]))
+    }
+    if (along !== end) lanes.push(expand([start, at(end, across)]))
+  }
+  return [...paths, ...lanes]
 }
 export function paint(d, board, paths) {
   const tiles = d.tiles.copy()
@@ -963,34 +1011,6 @@ export function place(base, part, t) {
   }
   return d
 }
-// When both ends land on parallel banks, stagger the elbows across the
-// available gap so every lane still ends at the corresponding terminal.
-export function bankRoute(board, a, b, width, spacing = 1) {
-  if (width === 1 || a.x === b.x || a.y === b.y) return null
-  for (const vertical of [true, false]) {
-    const axis = vertical ? 'x' : 'y',
-      across = vertical ? 'y' : 'x'
-    const delta = b[axis] - a[axis],
-      sign = Math.sign(delta)
-    if (Math.abs(delta) <= width) continue
-    const rows = []
-    for (let i = 0; i < width; i++) {
-      const start = { ...a, [across]: a[across] + i * spacing },
-        end = { ...b, [across]: b[across] + i * spacing }
-      const valid = (p) => {
-        const v = board.cells.get(key(p))
-        return v?.pin || (v?.kind === 'gate' && !v.inside && v.dir % 2 === (vertical ? 0 : 1))
-      }
-      if (!valid(start) || !valid(end)) break
-      const shift = b[across] > a[across] ? width - i - 1 : i
-      const middle = a[axis] + sign * (Math.floor((Math.abs(delta) - width + 1) / 2) + shift)
-      rows.push(expand([start, { ...start, [axis]: middle }, { ...end, [axis]: middle }, end]))
-    }
-    if (rows.length === width) return rows
-  }
-  return null
-}
-
 // Copies run right and down, or left and up for a negative sign.
 export function repeatPart(s, part, lib, cols, rows, gapX = 0, gapY = 0, signX = 1, signY = 1) {
   const { w, h } = layout(s, part, lib).shape

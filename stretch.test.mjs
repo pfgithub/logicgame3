@@ -120,10 +120,11 @@ test('a drag passes a spot that would make a new connection and stops only at a 
   assert.equal(over.reached, 2)
   assert.equal(over.changed, true)
   assert.deepEqual(over.changes.sort(), ['A', 'B', 'Y'])
+  // Further on, the wire left behind B touches Y, which joins it too.
   const past = to(E, 3)
-  assert.equal(past.changed, false)
+  assert.equal(past.changed, true)
   assert.equal(past.d.tiles.get('2,0'), 5)
-  assert.deepEqual(past.d.wires, d.wires)
+  assert.deepEqual(past.d.wires.Y, ['A', 'B'])
 })
 
 test('a selection of ports and wire tiles stretches the wires leading to it', () => {

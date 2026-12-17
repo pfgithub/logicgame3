@@ -8,21 +8,23 @@ Open **Levels** to see the 55 challenges. Each connection points from an earlier
 
 ## Playing
 
-Drag from the top edge of B to the wire between A and Y. A dot marks the junction, which combines signals with OR. Blue means 1.
+Press W for the Wire tool and draw from the tile above B up to the wire between A and Y. A dot marks the junction, which combines signals with OR. Blue means 1.
 
-**Connections work by touch.** Every side of a part is an input, an output or blank. Switches, Low and High output on every side. Level outputs and lamps take input on every side. NOT, Diode and Delay take input on the back and output on the front. A chip is a solid rectangle. Its terminals connect only on the sides that face out of that rectangle, so put a design's ports on its edges. Finishing a level or saving a chip warns about any port left inside. An output touching an input connects, with no wire needed. A wire connects where its end faces an input or output side. A wire running past a part, or ending against a blank side, does not connect. Wires never run under parts.
+**Connections work by touch.** Every side of a part is an input, an output or blank. Switches, Low and High output on every side. Level outputs and lamps take input on every side. NOT, Diode and Delay take input on the back and output on the front. A chip is a solid rectangle. Its terminals connect only on the sides that face out of that rectangle, so put a design's ports on its edges. Finishing a level or saving a chip warns about any port left inside. An output touching an input connects, with no wire needed. A wire touching an input or output side connects to it, whether it ends there or runs past, so draw wires beside the pins they should reach and keep other wires a tile away. A wire against a blank side does not connect. Wires never run under parts.
 
 **Joined wires carry the OR of everything driving them, in every direction.** A Diode is a one-way joint: it passes its back to its front unchanged, and whatever is joined at its front never flows back. Use it to feed one signal into a shared wire while keeping a separate copy of it elsewhere. The One-way signals level, right after the first one, introduces it.
 
-**Crossing wires** is a single stroke. Drag straight through an existing wire to make an insulated bridge. Stop on a wire to join it. Click a bridge or a four-way junction to switch between them. Hover over a bridge to inspect both signals. Erasing along one lane leaves the other connected.
+**Crossing wires** is a single stroke. Drag straight through an existing wire to make an insulated bridge. Stop on a wire to join it. In Wire, click a bridge or a four-way junction to switch between them. Hover over a bridge to inspect both signals. Erasing along one lane leaves the other connected.
 
 Drag a component from the sidebar onto the board to place one. If it does not fit, nothing is placed. Click a component instead to keep it on the cursor and place copies until you press Escape or choose another tool. NOT, Diode and Delay take input on the left and drive the right edge. To put one in a wire, leave a gap and place it there, or place it at a wire's end. Press R to turn it. A stroke can start or end at a part but cannot pass through one.
 
-There is no separate wire tool. Each tile has five parts: a center and four edges. Drag a part's center to move it, or click an input's center to toggle it. Drag an edge with a connection point to start a wire. Those edges are highlighted as you hover. NOT, Diode and Delay only connect on their input and output sides. A chip only connects on its terminal edges. Drag anywhere on an unselected wire to branch from it. Click a wire to select it, then drag its center to move it. Box-select on empty space and use Shift to extend or reduce the selection. Dragging a single part does not leave it selected.
+**Select** (V) moves and selects. Drag a part to move it, or click an input to toggle it. Click a wire to select it, then drag it to move it. Box-select on empty space and use Shift to extend or reduce the selection. Dragging a single part does not leave it selected.
+
+**Wire** (W) draws wires, and Esc returns to Select. Each stroke is straight, along whichever way you drag further. Press 1–9 or use the bar above the board to set how many wires a stroke draws side by side: below a horizontal stroke, or to the right of a vertical one. Wires running side by side stay separate; they join only where one's end meets another.
 
 A plain drag moves a part freely: it leaves its wires in place and may connect to or cut from whatever it lands next to. The part disappears from where it started, so only the copy under the pointer shows. Hold Shift at any point during the drag to keep its connections instead, and let go of Shift to return to a free move. A bar at the bottom of the board shows the keys for the drag in progress. With Shift held, a part or a whole selection with wires attached keeps them. A selection can mix parts and wire tiles: the selected wires move with it, and the wires leading to it stretch. The move locks to one axis. Wires along that axis grow behind the part and shrink in front of it. A wire leaving the side slides its straight run up to the first bend, and the arm past the bend grows or shrinks. Two parts connected by touch act as if joined by a wire with no length: moving one away leaves a wire tile in the gap, straight or bent, and moving back removes it. The drag stops where something blocks the way, and the status bar says why. A spot where the part would connect to or cut from something else is drawn in red and cannot be dropped on, but you can keep dragging past it. Shift-click a part without dragging to add it to the selection or remove it. The status bar shows the coordinates of the tile under the pointer and the corners of the selection, in the same coordinates as a downloaded level file.
 
-A wire stroke runs straight along one axis, set by the edge you pressed or by your first movement from a wire. The pointer only sets how far it goes. Press R to turn at the current end and continue along the other axis. Move back along an earlier run, or press Backspace, to remove the turns after it. Bends are only added on request, so strokes stay predictable when you are zoomed out.
+**Splits and turns.** In Wire, hover over wires that run across the way you want to go, and the tiles where a stroke would join them light up. Drag across them to take wires off in order: the leftmost new wire joins the topmost wire under the pointer, the next joins the one below it, and so on, each crossing the wires above it on bridges. Top to bottom and left to right always mean the same order, so a bundle keeps its order through every split and turn. Start in the middle of a bundle to split it, so the old wires carry on too. Start at its end to turn it: wires that end short of their column are carried on to it, and turning up from the end of a bundle running right nests cleanly with no bridges. A narrower stroke takes just that many wires, starting from the one under the pointer.
 
 Right-drag over wire tiles to erase them. The layer filter isolates components or wires. Dragging or deleting a part leaves the wires that faced it in place. Erasing a wire leaves the part in place. Box-select the wire tiles too if you want to move them together. Saved chips keep their physical cells, including nested chips. A placed chip takes up its whole rectangle, and its empty corners still belong to it: nothing can be placed there, and grabbing one moves the chip. Connect to the violet terminals on its edges. A placed chip shows its internals faintly under a veil. Its name sits in the middle, and its terminals and anything you build around it draw above the veil.
 
@@ -30,15 +32,16 @@ Right-drag over wire tiles to erase them. The layer filter isolates components o
 | --- | --- |
 | V | Select |
 | Tab | Find a component |
-| R | Rotate, or turn while wiring |
-| Backspace | Remove the last turn while wiring |
-| 1–9 | Place a starred component |
+| R | Rotate |
+| W | Wire tool · Esc returns to Select |
+| 1–9 | In Wire, how many wires a stroke draws |
+| 1–9 | Place a starred component (in Select) |
 | X / Y | Mirror across either axis |
 | I | Pick a component from the board |
 | A | Repeat the selection |
 | Alt-drag | Duplicate with an offset |
 | Arrow keys | Move a selection one tile |
-| Shift | Constrain a wire or repeat a placement |
+| Shift | Repeat a placement |
 | Ctrl C / Ctrl V / Ctrl D | Copy, paste or repeat a duplication |
 | Ctrl A / Delete | Select all or remove the selection |
 | Ctrl Z / Ctrl Shift Z | Undo or redo |
@@ -61,11 +64,7 @@ Run tests to save a passing design to your component library. Use **+** beside C
 
 ## Wiring multiple bits
 
-Set the lane count to 8. While it is above 1, dragging from any tile that is not selected paints parallel wires. Start on the first pin of a column. Drag to the first pin of a second column. Check the preview and release to connect the eight pairs. The brush also recognizes rows. Extra lanes start below a horizontal stroke or to the right of a vertical stroke. Leave room for the whole bus to turn. Enter any lane count from 1 to 128 in the numeric field. A single undo reverses the whole stroke. Switch back to 1 for branches and individual connections.
-
-At width 1, drag along a row or column of terminals and release. Drag from the highlighted bank to the first destination terminal. The editor follows the pin spacing and previews the bends. Shift constrains a normal wire instead of selecting a bank.
-
-Use **Pitch** to space lanes 1–128 tiles apart. A pitch of 3 leaves two free tiles between tracks. Set pitch before drawing. The hover preview, bends and offset bank connections all use this distance.
+In Wire, press 8 and drag from beside the first pin of a column of eight to draw eight wires at once, each touching its own pin. Draw them up to the first pin of a second column and they connect pin to pin. To change direction, start a new stroke across the end of the bundle. One undo reverses a whole stroke.
 
 ## Building with copies
 

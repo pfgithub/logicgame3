@@ -15,7 +15,7 @@ export const levels = [
     'OR',
     ab,
     ['Y'],
-    'Turn on Y when either switch is on. Paint a wire from tile B to the blue wire to join them.',
+    'Turn on Y when either switch is on. Press W for the Wire tool and draw from beside B up to the blue wire to join them.',
     'A is already connected to Y. End a wire from B anywhere on that wire. A dot marks the join.',
     (x) => +(x !== 0),
   ],

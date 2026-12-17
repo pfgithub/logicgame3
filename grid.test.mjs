@@ -15,8 +15,9 @@ import {
   place,
   key,
   footprint,
-  brushCells,
   buried,
+  stroke,
+  expand,
 } from './grid.mjs'
 import { compile, verify } from './engine.mjs'
 import { levels, byName } from './levels.mjs'
@@ -196,18 +197,6 @@ test('erasing an approach to a crossing leaves the other lane isolated', () => {
   assert.equal(d.tiles.get('0,-2'), 5)
   assert.deepEqual(layout(s, d, {}).wires, { Y: 'A' })
 })
-import { bankRoute } from './grid.mjs'
-test('brush aligns offset eight-bit banks in one gesture', () => {
-  const names = (k) => Array.from({ length: 8 }, (_, i) => k + i)
-  const s = { ins: names('A'), outs: names('B') },
-    d = initial(s)
-  for (const v of s.outs) d.ports[v].y += 3
-  const board = layout(s, d, {})
-  const e = paint(d, board, bankRoute(board, d.ports.A0, d.ports.B0, 8))
-  e.wires = layout(s, e, {}).wires
-  const vm = compile(s, e, {})
-  for (let x = 0; x < 256; x++) assert.equal(vm.run(x), x)
-})
 test('a gate placed in a gap joins the wire ends and lifting it leaves the gap', () => {
   const s = levels[0],
     base = initial(s, true)
@@ -241,21 +230,6 @@ test('a gate in a vertical gap connects once it faces along the wire', () => {
   assert.equal(layout(s, place(d, not, p(0, 0)), {}).wires['n.A'], undefined)
   const placed = place(d, not, { ...p(0, 0), r: 3 })
   assert.equal(layout(s, placed, {}).wires['n.A'], 'B')
-})
-test('hover includes the first tile of every painted lane in either direction', () => {
-  for (const width of [1, 2, 4, 8, 16])
-    for (const vertical of [false, true]) {
-      const start = p(-5, 1)
-      const preview = brushCells(start, width, vertical)
-      assert.equal(new Set(preview.map(key)).size, width)
-      for (const sign of [1, -1]) {
-        const end = vertical ? p(-5, 1 + sign * 6) : p(-5 + sign * 6, 1)
-        assert.deepEqual(
-          preview,
-          lanes([start, end], width).map((row) => row[0]),
-        )
-      }
-    }
 })
 
 test('touching edge pins dock after rotation and detach cleanly without tracks', () => {
@@ -387,4 +361,43 @@ test('changing an earlier layout gives the same board as laying out from nothing
     board = relayout(board, s, t, lib)
     assert.equal(seen(board), seen(layout(s, t, lib)))
   }
+})
+test('a stroke from across a bundle splits it in order, and from its end turns it', () => {
+  const s = { ins: [], outs: [] }
+  // Four wires on rows 5 to 8 from x 9 to 24.
+  let d = empty()
+  for (let y = 5; y < 9; y++) d = paint(d, layout(s, d, {}), [expand([p(9, y), p(24, y)])])
+  const split = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(14, 5), p(14, 2), 4))
+  // Column 14 + j joins row 5 + j and bridges the rows above it.
+  for (let j = 0; j < 4; j++) {
+    assert.equal(split.tiles.get(14 + j + ',' + (5 + j)), 13, 'join ' + j)
+    for (let i = 0; i < j; i++) assert.equal(split.tiles.get(14 + j + ',' + (5 + i)), 31, 'bridge ' + j + ' over ' + i)
+  }
+  const net = layout(s, split, {})
+  const top = (x) => net.cells.get(x + ',2').h
+  for (let j = 0; j < 4; j++) assert.deepEqual(top(14 + j), net.cells.get('9,' + (5 + j)).h)
+  // From the end, the lower wires are carried on, so nothing is bridged.
+  const turn = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(24, 5), p(24, 1), 4))
+  for (let j = 0; j < 4; j++) assert.equal(turn.tiles.get(24 + j + ',' + (5 + j)), 12)
+  assert.equal([...turn.tiles.cells()].filter(([, , m]) => m & 16).length, 0)
+  // Two lanes from the middle wire take rows 6 and 7 only.
+  const part = stroke(layout(s, d, {}), p(14, 6), p(14, 12), 2)
+  assert.deepEqual(part.map((q) => [q[0].x, q[0].y, q.at(-1).y]), [
+    [14, 6, 12],
+    [15, 7, 12],
+  ])
+  // In empty space the lanes start side by side.
+  assert.deepEqual(stroke(layout(s, d, {}), p(0, 0), p(5, 1), 3).map((q) => key(q[0]) + '>' + key(q.at(-1))), [
+    '0,0>5,0',
+    '0,1>5,1',
+    '0,2>5,2',
+  ])
+})
+test('a wire touching a part input or output joins it without pointing at it', () => {
+  const s = { ins: ['A'], outs: ['Y'] }
+  // A wire runs along the row above both ports.
+  const d = { ...empty(), ports: { A: p(0, 1), Y: p(4, 1) }, tiles: Tiles.of({ '0,0': 1, '1,0': 5, '2,0': 5, '3,0': 5, '4,0': 4 }) }
+  const board = layout(s, d, {})
+  assert.equal(board.wires.Y, 'A')
+  assert.equal(board.cells.get('0,0').reach, 2)
 })
