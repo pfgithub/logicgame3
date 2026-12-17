@@ -853,41 +853,58 @@ export function brush(board, f, n, spacing = 1, vertical = false) {
     at = horizontal ? (a, c) => point(a, c) : (a, c) => point(c, a),
     c = horizontal ? h.y : h.x,
     fc = horizontal ? f.y : f.x
+  // A stroke draws as many wires as it was asked for whenever the wires are
+  // there: spacing sets how far apart the new wires run, and the wires taken
+  // are that far apart too where enough of them are, else side by side.
+  // Only wires too few for the brush give fewer.
+  const steps = spacing > 1 ? [spacing, 1] : [1]
   let take = null
-  for (let k = n; k > 0 && !take; k--) {
-    const span = (k - 1) * spacing
-    let best = Infinity
-    for (let o = c - span; o <= c; o += spacing) {
-      const lanes = Array.from({ length: k }, (_, j) => o + j * spacing)
-      if (!lanes.every((q) => ways(...xy(at(along, q))) & way)) continue
-      const far = Math.abs(o + span / 2 - fc)
-      if (far < best) (best = far), (take = lanes)
+  for (let k = n; k > 0 && !take; k--)
+    for (const gap of steps) {
+      const span = (k - 1) * gap
+      let best = Infinity
+      for (let o = c - span; o <= c; o++) {
+        if ((c - o) % gap) continue
+        const lanes = Array.from({ length: k }, (_, j) => o + j * gap)
+        if (!lanes.every((q) => ways(...xy(at(along, q))) & way)) continue
+        const far = Math.abs(o + span / 2 - fc)
+        if (far < best) (best = far), (take = lanes)
+      }
+      if (take) break
     }
-  }
   const stack = take.map((q) => at(along, q))
-  // The longest diagonal on wires that frames the cursor, nearest it.
+  // The longest diagonal on wires that frames the cursor, nearest it. Its
+  // tiles are `spacing` apart along the wires, where the new wires leave
+  // them, and `spacing` or one apart across them, as the wires taken are.
   let diag = null,
     both = 0
   const corner = ways(h.x, h.y) === 3
-  for (let k = Math.min(n, 64); k >= take.length && !diag; k--) {
-    const span = (k - 1) * spacing
-    let best = Infinity
-    for (let x0 = h.x - span; x0 <= h.x; x0++)
-      for (let y0 = h.y - span; y0 <= h.y; y0++) {
-        let w = 3
-        for (let j = 0; j < k && w; j++) w &= joins(x0 + j * spacing, y0 + j * spacing)
-        if (!w) continue
-        // Ties go down and right, as centred() rounds. On a corner, the
-        // diagonal through it comes first.
-        const through = corner && x0 - y0 === h.x - h.y && !((h.x - x0) % spacing)
-        const far = Math.hypot(x0 + span / 2 - f.x, y0 + span / 2 - f.y) + (corner && !through ? 1e6 : 0)
-        if (far <= best) {
-          best = far
-          both = w
-          diag = Array.from({ length: k }, (_, j) => point(x0 + j * spacing, y0 + j * spacing))
+  const shapes = [[spacing, spacing, 3]]
+  if (spacing > 1) shapes.push([spacing, 1, 1], [1, spacing, 2])
+  for (let k = Math.min(n, 64); k >= take.length && !diag; k--)
+    for (const [sx, sy, allow] of shapes) {
+      let best = Infinity
+      for (let x0 = h.x - (k - 1) * sx; x0 <= h.x; x0++)
+        for (let y0 = h.y - (k - 1) * sy; y0 <= h.y; y0++) {
+          let w = allow
+          let through = false
+          for (let j = 0; j < k && w; j++) {
+            w &= joins(x0 + j * sx, y0 + j * sy)
+            if (x0 + j * sx === h.x && y0 + j * sy === h.y) through = true
+          }
+          if (!w) continue
+          // Ties go down and right, as centred() rounds. On a corner, the
+          // diagonal through it comes first.
+          const far =
+            Math.hypot(x0 + ((k - 1) * sx) / 2 - f.x, y0 + ((k - 1) * sy) / 2 - f.y) + (corner && !through ? 1e6 : 0)
+          if (far <= best) {
+            best = far
+            both = w
+            diag = Array.from({ length: k }, (_, j) => point(x0 + j * sx, y0 + j * sy))
+          }
         }
-      }
-  }
+      if (diag) break
+    }
   const bundle = horizontal ? 'x' : 'y'
   if (!diag) return { bundle, along: stack, starts: stack, vertical: !horizontal }
   return {
@@ -987,7 +1004,10 @@ function plan(board, f, pointer, n, spacing, vertical) {
   // In empty space the stroke runs whichever way the drag mostly goes; R
   // only turns the brush shown before a drag.
   if (!b.along && (to.x !== h.x || to.y !== h.y)) {
-    const v = Math.abs(to.y - h.y) > Math.abs(to.x - h.x)
+    // An exact diagonal keeps the brush the way it is shown.
+    const ay = Math.abs(to.y - h.y),
+      ax = Math.abs(to.x - h.x),
+      v = ay === ax ? b.vertical : ay > ax
     if (v !== b.vertical) b = brush(board, f, n, spacing, v)
   }
   if (!b.along) {
@@ -1004,7 +1024,7 @@ function plan(board, f, pointer, n, spacing, vertical) {
   const dx = Math.abs(to.x - h.x),
     dy = Math.abs(to.y - h.y)
   // Across wires along x the stroke runs in y, and the other way round.
-  const bundle = b.bundle ?? (dy > dx ? 'x' : 'y')
+  const bundle = b.bundle ?? (dy === dx ? (vertical ? 'x' : 'y') : dy > dx ? 'x' : 'y')
   const across = b.turns && (bundle === 'x' ? dy > dx : dx > dy)
   const at = bundle === 'x' ? (along, c) => point(along, c) : (along, c) => point(c, along)
   const A = (p) => (bundle === 'x' ? p.x : p.y),

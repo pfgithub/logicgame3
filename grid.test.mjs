@@ -625,3 +625,26 @@ test('a stroke from one bundle to another joins both, turning each end', () => {
   assert.equal(nets(40, 0, 1), nets(46, 0, 1))
   assert.notEqual(nets(39, 0, 1), nets(40, 0, 1))
 })
+test('a spaced stroke draws as many wires as asked whenever the wires are there', () => {
+  // From the recording alu.relay-recording2.json: sixteen wires, then a
+  // stroke sixteen wide, two apart, taken off them downward.
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(38.24, 7.12), p(71.19, 7.36), 16))
+  const board = layout(s, d, {})
+  const paths = stroke(board, p(51.4, 6.59), p(49.69, 20.19), 16, 2)
+  assert.equal(paths.length, 16)
+  // Each new wire leaves the next old wire, two columns along from the last.
+  paths.forEach((q, j) => assert.equal(key(q[0]), 38 + 2 * j + ',' + j))
+  const nets = tileNets(paint(d, board, paths).tiles)
+  for (let j = 0; j < 16; j++) assert.equal(nets(70, j, 2), nets(38 + 2 * j, 20, 3))
+  assert.equal(new Set(Array.from({ length: 16 }, (_, j) => nets(70, j, 2))).size, 16)
+  // Where enough wires are two apart, it still takes every second one.
+  assert.deepEqual(brush(board, p(51.4, 6.59), 4, 2).starts.map((q) => q.y), [4, 6, 8, 10])
+})
+test('a drag at exactly 45° keeps the brush the way it is shown', () => {
+  const s = { ins: [], outs: [] }
+  const board = layout(s, empty(), {})
+  assert.equal(stroke(board, p(3, 3), p(7, 7), 2, 1, true)[0][1].x, 3)
+  assert.equal(stroke(board, p(3, 3), p(7, 7), 2, 1, false)[0][1].y, 3)
+})
