@@ -15,6 +15,7 @@ import {
   copiesOf,
   convertV4,
   label,
+  starting,
 } from './solutions.mjs'
 
 const s = levels[0]
@@ -134,4 +135,27 @@ test('a workbench-v4 save becomes solutions, passing copies and a sidebar', () =
   assert.equal(db.serial > 2, true)
   assert.ok(byName.ECHO && !copiesOf(db, 'ECHO').length)
   assert.equal(empty().nodes.length, 0)
+})
+
+test('a sandbox design names its pins and goes in the sidebar as a lookup table', () => {
+  const db = fresh(),
+    l = byName.SANDBOX
+  const x = openSolution(db, l)
+  assert.deepEqual(x.design.pins, { ins: ['A', 'B'], outs: ['Y'] })
+  // An inverter with one input and a named output.
+  const d = { ...starting(l), ports: { X: p(-2, 0), Inv: p(2, 0) }, pins: { ins: ['X'], outs: ['Inv'] } }
+  d.nodes = [{ id: 'n', type: 'NOT', x: 0, y: 0 }]
+  const spec = { ...l, ins: ['X'], outs: ['Inv'] }
+  d.tiles.setAt(-1, 0, 0)
+  d.tiles.setAt(1, 0, 0)
+  d.wires = layout(spec, d, {}).wires
+  x.design = d
+  x.name = 'NEG'
+  const cid = shelveSolution(db, l, x)
+  assert.equal(label(db, cid), 'NEG')
+  assert.equal(db.lib[cid].name, 'NEG')
+  assert.deepEqual(db.lib[cid].ins, ['X'])
+  assert.deepEqual(db.lib[cid].table, [1, 0])
+  assert.equal(db.lib[cid].delay, 1)
+  assert.equal(db.lib[cid].untested, true)
 })

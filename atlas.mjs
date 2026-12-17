@@ -1,6 +1,6 @@
 import { levels, courseOrder, byName, missing } from './levels.mjs'
 import { vectors } from './engine.mjs'
-import { layout, initial, blueprint, copyDesign } from './grid.mjs'
+import { layout, blueprint, copyDesign } from './grid.mjs'
 import { render } from './render.mjs'
 import {
   wins as winsOf,
@@ -12,6 +12,8 @@ import {
   passing,
   label,
   describe,
+  starting,
+  specOf,
 } from './solutions.mjs'
 const groups = {
   Logic: 'OR NOR AND XOR MUX DEC DEMUX',
@@ -42,7 +44,8 @@ export function atlas(db, current, load, save, close) {
   const map = $('map'),
     wins = winsOf(db),
     latest = (name) => copiesOf(db, name)[0]
-  const status = (l) => (wins[l.name] ? 'Complete' : missing(l, wins).length ? 'Later' : 'Ready')
+  const status = (l) =>
+    l.sandbox ? 'Free build' : wins[l.name] ? 'Complete' : missing(l, wins).length ? 'Later' : 'Ready'
   const pos = {}
   let headings = ''
   const rows = [
@@ -66,6 +69,7 @@ export function atlas(db, current, load, save, close) {
     ['', 'BLINK FORMULA DOWN'],
     ['', 'CHASE SQUARE FIB'],
     ['Hardware sprint', 'MUL'],
+    ['Sandbox', 'SANDBOX'],
   ]
   let height = 0
   for (const [heading, list] of rows) {
@@ -88,7 +92,7 @@ export function atlas(db, current, load, save, close) {
     )
     .join('')
   map.hidden = false
-  map.innerHTML = `<div class="maptop"><button id="return">← Workbench</button><h2>Level map</h2><small>${levels.filter((l) => wins[l.name]).length} / ${levels.length} complete</small><span class="spacer"></span><select id="jump" aria-label="Find level">${courseOrder.map((l) => `<option value="${l.name}">${l.title}</option>`).join('')}</select><button id="outMap">−</button><button id="fitMap">Fit</button><button id="inMap">+</button></div>
+  map.innerHTML = `<div class="maptop"><button id="return">← Workbench</button><h2>Level map</h2><small>${levels.filter((l) => wins[l.name]).length} / ${levels.filter((l) => !l.sandbox).length} complete</small><span class="spacer"></span><select id="jump" aria-label="Find level">${courseOrder.map((l) => `<option value="${l.name}">${l.title}</option>`).join('')}</select><button id="outMap">−</button><button id="fitMap">Fit</button><button id="inMap">+</button></div>
  <div id="atlas"><section id="shelf"></section><div id="panMap"><div id="graph"><svg width="1250" height="${height}">${edges}</svg>${headings}${levels.map((l) => `<button data-level="${l.index}" style="left:${pos[l.name].x - 87}px;top:${pos[l.name].y}px;--mark:var(--${wins[l.name] ? 'green' : missing(l, wins).length ? 'muted' : 'accent'})"><small>${l.name} · ${status(l)}</small><span>${l.title}</span>${latest(l.name) ? '<canvas></canvas>' : ''}</button>`).join('')}</div></div><section id="mapDetail"></section></div>`
   const pan = $('panMap'),
     graph = $('graph')
@@ -118,7 +122,9 @@ export function atlas(db, current, load, save, close) {
       el.classList.toggle('lit', el.dataset.edge.split(' ').includes(name))
     for (const el of graph.querySelectorAll('button'))
       el.classList.toggle('current', +el.dataset.level === l.index)
-    const example = l.program
+    const example = l.sandbox
+      ? 'None: the sandbox has no tests.'
+      : l.program
       ? 'Input 3 → ' + l.fn(3).join(', ')
       : l.step
         ? (() => {
@@ -152,7 +158,7 @@ export function atlas(db, current, load, save, close) {
   <div class="entries">${solutions
     .map((x) => {
       const ok = passing(db, name, x)
-      return `<div class="entry" draggable="true" data-solution="${x.id}"><canvas></canvas><div><input value="${esc(x.name)}" aria-label="Solution name" data-rename="${x.id}"><small>${ok ? '✓ passing' : 'not passing as it is now'}${db.open[name] === x.id ? ' · open' : ''}</small><span><button data-open="${x.id}">Open</button><button data-copy="${x.id}">Copy</button><button data-delete="${x.id}">Delete</button></span></div></div>`
+      return `<div class="entry" draggable="true" data-solution="${x.id}"><canvas></canvas><div><input value="${esc(x.name)}" aria-label="Solution name" data-rename="${x.id}"><small>${l.sandbox ? 'no tests' : ok ? '✓ passing' : 'not passing as it is now'}${db.open[name] === x.id ? ' · open' : ''}</small><span><button data-open="${x.id}">Open</button><button data-copy="${x.id}">Copy</button><button data-delete="${x.id}">Delete</button></span></div></div>`
     })
     .join('')}</div>
   <h3>Passing copies</h3>
@@ -167,7 +173,7 @@ export function atlas(db, current, load, save, close) {
   <h3>Suggested first</h3><p>${l.needs.map((k) => `<button data-parent="${k}">${k}${wins[k] ? ' ✓' : ''}</button>`).join('') || 'Start here'}</p>`
     for (const el of $('mapDetail').querySelectorAll('[data-solution]')) {
       const x = solutions.find((y) => y.id === el.dataset.solution)
-      miniature(el.querySelector('canvas'), layout(l, x.design, db.lib))
+      miniature(el.querySelector('canvas'), layout(specOf(l, x.design), x.design, db.lib))
       el.ondragstart = (e) => e.dataTransfer.setData('text/plain', JSON.stringify({ level: name, solution: x.id }))
     }
     for (const el of $('mapDetail').querySelectorAll('[data-copy-id]')) {
@@ -181,7 +187,7 @@ export function atlas(db, current, load, save, close) {
     for (const b of $('mapDetail').querySelectorAll('[data-open]')) b.onclick = () => open({ solution: b.dataset.open })
     for (const b of $('mapDetail').querySelectorAll('[data-view]')) b.onclick = () => open({ copy: b.dataset.view })
     $('newSolution').onclick = () => {
-      addSolution(db, name, initial(l, !l.index))
+      addSolution(db, name, starting(l, !l.index))
       save()
       focus(l, false)
     }
@@ -245,7 +251,7 @@ export function atlas(db, current, load, save, close) {
       else if (o.solution) {
         const l = byName[o.level],
           x = db.solutions[o.level].find((y) => y.id === o.solution)
-        if (!passing(db, o.level, x))
+        if (!l.sandbox && !passing(db, o.level, x))
           warning = esc(l.name + ' · ' + x.name) + ' has not passed as it is now. It was added marked untested.'
         shelveSolution(db, l, x)
       } else return

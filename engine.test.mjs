@@ -417,7 +417,7 @@ test('a display must drive the correct physical lamps, not just matching output 
 })
 
 test('every challenge exposes expected samples before construction', () => {
-  for (const s of levels) {
+  for (const s of levels.filter((l) => !l.sandbox)) {
     const { rows, error } = s.program ? programReport(s, initial(s), {}) : analyze(s, initial(s), {})
     assert.ok(error, s.name)
     assert.ok(

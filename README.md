@@ -10,6 +10,8 @@ A level can have any number of solutions, managed on the levels screen: **+ New*
 
 The workbench sidebar offers NOT, Diode, Delay, Low, High and Lamp, and only the chips you put there. To add one, drag a passing copy or a solution from the right of the levels screen to **Workbench parts** on the left. Each one is a frozen copy, so later edits never change it or the chips already placed. A solution that has not passed as it is now goes in marked ⚠ untested, with a warning. You can add several solutions from the same level, and **Remove** takes one out of the sidebar.
 
+**Sandbox**, at the end of the level map, is for building any component you like. Name its inputs and outputs in the objective panel and choose **Apply pins**; new pins appear at the first free tile of their column, and undo reverses a change. The sandbox has no tests, so its designs go into the parts sidebar marked untested, with no warning, under the solution's name. Like every chip, a design with no Delay parts and at most ten inputs runs as a lookup table wherever it is placed.
+
 ## Playing
 
 Press W for the Wire tool and draw from the tile above B up to the wire between A and Y. A dot marks the junction, which combines signals with OR. Blue means 1.

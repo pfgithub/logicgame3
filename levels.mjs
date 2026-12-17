@@ -303,6 +303,18 @@ levels.push({
 // The computer comes just before the first program level.
 graph.COMPUTER = [graph.ECHO[0] - 0.5, graph.ECHO[1], 'CPU', 'CONTROL', 'EDITOR', 'BANK']
 levels.push(computerLevel)
+// Build any component: each sandbox design names its own inputs and
+// outputs, and there are no tests.
+graph.SANDBOX = [0, Math.max(...Object.values(graph).map((g) => g[1])) + 1]
+levels.push({
+  name: 'SANDBOX',
+  title: 'Sandbox',
+  sandbox: true,
+  ins: ['A', 'B'],
+  outs: ['Y'],
+  desc: 'Build any component you like. Name its inputs and outputs below. There are no tests: drag a design to the parts sidebar on the levels screen to use it as a chip.',
+  hint: 'A design with no Delay parts and at most ten inputs runs as a lookup table wherever you place it.',
+})
 levels.forEach((level, index) => {
   const [x, y, ...needs] = graph[level.name]
   Object.assign(level, { index, x, y, needs })
@@ -313,5 +325,5 @@ export const courseOrder = [...levels].sort((a, b) => a.y - b.y || a.x - b.x)
 export const missing = (l, wins) => l.needs.filter((name) => !wins[name])
 export const ready = (wins, from) =>
   courseOrder
-    .filter((l) => !wins[l.name] && !missing(l, wins).length)
+    .filter((l) => !l.sandbox && !wins[l.name] && !missing(l, wins).length)
     .sort((a, b) => Number(b.needs.includes(from)) - Number(a.needs.includes(from)))

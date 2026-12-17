@@ -30,6 +30,13 @@ export const copiesOf = (db, level) =>
     .sort((a, b) => b.time - a.time)
 
 const id = (db) => 'c' + ++db.serial
+// A sandbox design names its own pins; every other level has fixed ones.
+export const specOf = (l, design) => (l.sandbox ? { ...l, ins: design.pins.ins, outs: design.pins.outs } : l)
+export function starting(l, starter = false) {
+  const d = initial(l, starter)
+  if (l.sandbox) d.pins = { ins: l.ins, outs: l.outs }
+  return d
+}
 export function addSolution(db, level, design, name) {
   const list = (db.solutions[level] ??= [])
   let n = list.length + 1
@@ -42,7 +49,7 @@ export function addSolution(db, level, design, name) {
 // The solution open for a level, starting one if there is none.
 export function openSolution(db, s, starter) {
   const list = db.solutions[s.name] ?? []
-  return list.find((x) => x.id === db.open[s.name]) ?? list[0] ?? addSolution(db, s.name, initial(s, starter))
+  return list.find((x) => x.id === db.open[s.name]) ?? list[0] ?? addSolution(db, s.name, starting(s, starter))
 }
 export function removeSolution(db, level, sid) {
   db.solutions[level] = db.solutions[level].filter((x) => x.id !== sid)
@@ -113,11 +120,16 @@ export function shelveCopy(db, cid) {
 }
 // Put a solution in the sidebar as it is now: its passing copy if it
 // matches one, or else a frozen copy marked untested.
-export function shelveSolution(db, s, solution) {
+export function shelveSolution(db, l, solution) {
+  // A sandbox chip takes the design's name and pins.
+  const s = l.sandbox ? { ...specOf(l, solution.design), name: solution.name } : l
   const match = copiesOf(db, s.name).find((c) => c.solution === solution.id && same(db.lib[c.id].design, solution.design))
   if (match) return shelveCopy(db, match.id)
   const cid = id(db)
-  db.lib[cid] = { ...chipOf(s, solution.design, db.lib, true), label: s.name + ' · ' + solution.name }
+  db.lib[cid] = {
+    ...chipOf(s, solution.design, db.lib, true),
+    label: l.sandbox ? solution.name : s.name + ' · ' + solution.name,
+  }
   db.sidebar.push(cid)
   return cid
 }

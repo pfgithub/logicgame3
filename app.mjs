@@ -53,6 +53,7 @@ import {
   recordPass,
   label,
   describe,
+  specOf,
 } from './solutions.mjs'
 const $ = (id) => document.getElementById(id),
   on = (id, f) => ($(id).onclick = f)
@@ -209,6 +210,7 @@ function load(i, open = {}) {
   solution = openSolution(db, s, !i)
   readonly = open.copy ? db.copies[open.copy] : null
   d = readonly ? copyDesign(lib[readonly.id].design) : solution.design
+  s = specOf(s, d)
   bits = i ? 0 : 1
   undo = []
   redo = []
@@ -219,6 +221,7 @@ function load(i, open = {}) {
   dialog.close()
   resetTool('select')
   $('console').hidden = !s.program
+  $('test').disabled = !!s.sandbox
   sidebar()
   update()
   fit()
@@ -302,7 +305,45 @@ function targetGuide() {
     .join('')}</div>`
 }
 
+// A sandbox design names its inputs and outputs. New pins go at the
+// first free tile of their column; removed ones take their port away.
+function pinEditor() {
+  $('truth').innerHTML = `<div class="label">Inputs</div><input id="pinsIn" value="${s.ins.join(' ')}" aria-label="Input names">
+ <div class="label">Outputs</div><input id="pinsOut" value="${s.outs.join(' ')}" aria-label="Output names">
+ <button id="pinsApply">Apply pins</button><div id="pinsError"></div>`
+  on('pinsApply', () => {
+    try {
+      const names = (id) => $(id).value.split(/[\s,]+/).filter(Boolean)
+      const ins = names('pinsIn'),
+        outs = names('pinsOut')
+      for (const k of [...ins, ...outs])
+        if (!/^[A-Za-z][A-Za-z0-9_]{0,11}$/.test(k)) throw Error(k + ': start with a letter, then letters, digits or _.')
+      if (new Set([...ins, ...outs]).size < ins.length + outs.length) throw Error('Each pin needs its own name.')
+      if (!outs.length) throw Error('Name at least one output.')
+      if (ins.length > 32 || outs.length > 32) throw Error('Use at most 32 inputs and 32 outputs.')
+      const next = { ...d, ports: {}, pins: { ins, outs } }
+      const taken = (p) => board.cells.get(key(p)) || Object.values(next.ports).some((q) => q.x === p.x && q.y === p.y)
+      for (const [list, x] of [
+        [ins, Math.min(-5, ...s.ins.map((k) => d.ports[k].x))],
+        [outs, Math.max(5, ...s.outs.map((k) => d.ports[k].x))],
+      ])
+        for (const k of list) {
+          if (d.ports[k] && list === (s.ins.includes(k) ? ins : outs)) {
+            next.ports[k] = d.ports[k]
+            continue
+          }
+          let p = point(x, 0)
+          while (taken(p)) p = point(x, p.y + 1)
+          next.ports[k] = p
+        }
+      commit(next)
+    } catch (e) {
+      $('pinsError').textContent = e.message
+    }
+  })
+}
 function truth() {
+  if (s.sandbox) return pinEditor()
   if (s.program) {
     $('truth').innerHTML =
       '<span class="label">Place your COMPUTER and connect its pins. Program it with the console.</span>'
@@ -521,6 +562,8 @@ function warnBuried() {
     )
 }
 on('test', () => {
+  if (s.sandbox)
+    return notice('The sandbox has no tests. Drag a design to the parts sidebar on the levels screen to use it.')
   const result = report()
   $('verdict').textContent = ''
   if (result.error) return showTrace(result)
@@ -649,6 +692,8 @@ function add(type) {
 // already laid out its result does not do it twice.
 let laid = null
 function update(visualOnly = false) {
+  // A sandbox design carries its own pins, which undo can change.
+  if (s.sandbox && d.pins !== s.pins) s = { ...specOf(levels[db.level], d), pins: d.pins }
   queueTrace()
   $('verdict').textContent = ''
   board = laid?.d === d ? laid.board : relayout(board, s, d, lib)
