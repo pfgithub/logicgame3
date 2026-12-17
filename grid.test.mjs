@@ -477,3 +477,112 @@ test('a stroke ending on wires across it joins them as one started there would',
   for (let j = 0; j < 4; j++) assert.deepEqual(net.cells.get('25,' + (16 + j)).h, ['ABCD'[j]])
   assert.equal([...lines(stroke(board, p(25, 17.6), p(20.2, 17.6), 4)).tiles.cells()].filter(([, , m]) => m & 16).length, 0)
 })
+// Nets read from tile masks alone, independent of layout: a bridge has two
+// channels, any other wire tile one.
+function tileNets(tiles) {
+  const parent = new Map()
+  const find = (a) => {
+    while (parent.get(a) !== a) a = parent.get(a)
+    return a
+  }
+  const node = (x, y, i, m) => x + ',' + y + (m & 16 ? (i % 2 ? 'v' : 'h') : '')
+  const D = [p(1, 0), p(0, 1), p(-1, 0), p(0, -1)]
+  for (const [x, y, m] of tiles.cells())
+    for (let i = 0; i < 4; i++) if (m & (1 << i)) parent.set(node(x, y, i, m), node(x, y, i, m))
+  for (const [x, y, m] of tiles.cells())
+    for (let i = 0; i < 4; i++) {
+      const q = tiles.get(x + D[i].x + ',' + (y + D[i].y))
+      if (!(m & (1 << i)) || !(q & (1 << ((i + 2) % 4)))) continue
+      const a = find(node(x, y, i, m)),
+        b = find(node(x + D[i].x, y + D[i].y, (i + 2) % 4, q))
+      if (a !== b) parent.set(a, b)
+    }
+  return (x, y, i) => {
+    const m = tiles.get(x + ',' + y)
+    return m & (1 << i) ? find(node(x, y, i, m)) : null
+  }
+}
+test('random strokes join other wires only at their lanes’ ends, and never join two lanes', () => {
+  const s = { ins: [], outs: [] }
+  let seed = 7
+  const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648
+  const ri = (a, b) => a + Math.floor(rand() * (b - a + 1))
+  const dir = (a, b) => (b.x > a.x ? 0 : b.y > a.y ? 1 : b.x < a.x ? 2 : 3)
+  let accepted = 0
+  for (let run = 0; run < 100; run++) {
+    let d = empty()
+    const calls = []
+    for (let step = 0; step < 14; step++) {
+      const board = layout(s, d, {})
+      const at = () => p(ri(0, 20) + [0, 0.3, 0.5, 0.7][ri(0, 3)], ri(0, 20) + [0, 0.3, 0.5, 0.7][ri(0, 3)])
+      const f = at(),
+        jog = () => (rand() < 0.2 ? ri(-2, 2) : 0)
+      const to = rand() < 0.5 ? p(f.x + ri(-12, 12), f.y + jog()) : p(f.x + jog(), f.y + ri(-12, 12))
+      let paths
+      const args = [f, to, ri(1, 5), rand() < 0.8 ? 1 : 2, rand() < 0.5]
+      try {
+        paths = stroke(board, ...args)
+        calls.push(JSON.stringify(args))
+      } catch {
+        continue
+      }
+      if (!paths.length) continue
+      const next = paint(d, board, paths),
+        before = tileNets(d.tiles),
+        after = tileNets(next.tiles)
+      // The old nets each lane may join: at its ends, and along wires in its way.
+      // A tile's old net, by the channel a lane meets if it is a bridge.
+      const old = (t, i) => {
+        const m = d.tiles.get(t.x + ',' + t.y)
+        return m ? before(t.x, t.y, m & 16 ? i : [0, 1, 2, 3].find((k) => m & (1 << k))) : null
+      }
+      const joins = paths.map((q) => {
+        const i = dir(q[0], q[1]),
+          along = i % 2 ? 10 : 5,
+          found = new Set([old(q[0], i), old(q.at(-1), i)])
+        for (const t of q) {
+          const m = d.tiles.get(t.x + ',' + t.y)
+          if (m && !(m & 16) && !(m & 15 & ~along)) found.add(before(t.x, t.y, [0, 1, 2, 3].find((k) => m & (1 << k))))
+        }
+        found.delete(null)
+        return found
+      })
+      const lane = paths.map((q) => after(q[0].x, q[0].y, dir(q[0], q[1])))
+      const merged = new Map()
+      for (const [x, y, m] of d.tiles.cells())
+        for (let i = 0; i < 4; i++) {
+          if (!(m & (1 << i)) || !(next.tiles.get(x + ',' + y) & (1 << i))) continue
+          const now = after(x, y, i)
+          if (!merged.has(now)) merged.set(now, new Set())
+          merged.get(now).add(before(x, y, i))
+        }
+      for (const [now, olds] of merged) {
+        if (olds.size < 2) continue
+        const allowed = new Set(paths.flatMap((q, j) => (lane[j] === now ? [...joins[j]] : [])))
+        for (const o of olds) assert.ok(allowed.has(o), 'joins ' + o + '\n' + calls.join('\n'))
+      }
+      for (let i = 0; i < paths.length; i++)
+        for (let j = i + 1; j < paths.length; j++)
+          if (lane[i] === lane[j]) assert.ok([...joins[i]].some((o) => joins[j].has(o)), 'lanes ' + i + ',' + j + ' join')
+      accepted++
+      d = next
+    }
+  }
+  assert.ok(accepted > 600, 'most strokes are drawn: ' + accepted)
+})
+test('a stroke across the end of a bundle is refused, with the ends it would join', () => {
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  // Four wires from 22 to 31 on rows 33 to 36.
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(22, 34.5), p(31, 34.5), 4))
+  const board = layout(s, d, {})
+  let refused
+  try {
+    stroke(board, p(23.5, 38), p(23.5, 31), 4, 1, true)
+  } catch (e) {
+    refused = e
+  }
+  assert.match(refused.message, /join the wires they pass/)
+  assert.deepEqual(refused.cells.map(key).sort(), ['22,33', '22,34', '22,35', '22,36'])
+  assert.equal(refused.paths.length, 4)
+})

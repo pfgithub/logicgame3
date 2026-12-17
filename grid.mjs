@@ -905,6 +905,79 @@ const xy = (p) => [p.x, p.y]
 // wires it leaves. Where it turns the end of the wires, the dead ends past
 // each join that lie under the brush are dropped.
 export function stroke(board, f, pointer, n, spacing = 1, vertical = false) {
+  const paths = plan(board, f, pointer, n, spacing, vertical)
+  check(board, paths)
+  return paths
+}
+// A stroke's lanes may join other wires only at their ends, or where they
+// run along a wire lying in their way. Passing the end, corner or junction
+// of a wire would join it unseen, and two lanes reaching one wire would
+// join each other: both are refused, with the tiles at fault.
+function check(board, paths) {
+  const trim = paths.trim || new Set(),
+    conflicts = new Map(),
+    label = new Map()
+  // The wire, as one channel of a bridge, that a tile's side belongs to.
+  const node = (x, y, i, v) => x + ',' + y + (v.mask & bridge ? (i % 2 ? 'v' : 'h') : '')
+  function net(p, i) {
+    const v = board.cells.get(key(p)),
+      start = node(p.x, p.y, i, v)
+    if (label.has(start)) return label.get(start)
+    const todo = [[p.x, p.y, i]]
+    label.set(start, start)
+    while (todo.length) {
+      const [x, y, k] = todo.pop(),
+        w = board.cells.at(x, y)
+      for (let j = 0; j < 4; j++) {
+        if (!(w.mask & (1 << j)) || (w.mask & bridge && j % 2 !== k % 2)) continue
+        const n = board.cells.at(x + dirs[j].x, y + dirs[j].y)
+        if (!isWire(n) || !(n.mask & (1 << ((j + 2) % 4)))) continue
+        const id = node(n.x, n.y, (j + 2) % 4, n)
+        if (label.has(id)) continue
+        label.set(id, start)
+        todo.push([n.x, n.y, (j + 2) % 4])
+      }
+    }
+    return start
+  }
+  const reach = new Map()
+  const touch = (id, j, p, designed) => {
+    if (!reach.has(id)) reach.set(id, [])
+    reach.get(id).push({ j, p, designed })
+  }
+  paths.forEach((path, j) => {
+    if (path.length < 2) return
+    const i = dirs.findIndex((v) => v.x === path[1].x - path[0].x && v.y === path[1].y - path[0].y),
+      along = i % 2 ? 10 : 5
+    path.forEach((p, t) => {
+      const v = board.cells.get(key(p))
+      if (!v || trim.has(key(p))) return
+      const end = t === 0 || t === path.length - 1
+      if (!isWire(v)) {
+        if (!end) conflicts.set(key(p), p)
+        return
+      }
+      const m = v.mask & 15
+      if (end) return touch(net(p, i), j, p, t === 0 && paths.designed)
+      if (v.mask & bridge || m === (15 ^ along)) return
+      if (!(m & ~along)) return touch(net(p, i), j, p, false)
+      conflicts.set(key(p), p)
+    })
+  })
+  let message = conflicts.size ? 'These wires would join the wires they pass.' : ''
+  for (const list of reach.values()) {
+    const lanes = new Set(list.map((r) => r.j))
+    if (lanes.size < 2 || list.every((r) => r.designed)) continue
+    for (const r of list) if (!r.designed) conflicts.set(key(r.p), r.p)
+    message ||= 'These wires would join each other.'
+  }
+  if (!conflicts.size) return
+  const e = Error(message)
+  e.cells = [...conflicts.values()]
+  e.paths = paths
+  throw e
+}
+function plan(board, f, pointer, n, spacing, vertical) {
   const b = brush(board, f, n, spacing, vertical)
   const h = point(Math.round(f.x), Math.round(f.y)),
     to = point(Math.round(pointer.x), Math.round(pointer.y))
@@ -915,8 +988,8 @@ export function stroke(board, f, pointer, n, spacing = 1, vertical = false) {
     // started there would, keeping to the lanes it started in.
     const back = b.vertical ? point(f.x, pointer.y) : point(pointer.x, f.y),
       r = brush(board, back, n, spacing, vertical)
-    if (r.turns && (r.bundle === null || r.bundle === (b.vertical ? 'x' : 'y')))
-      return stroke(board, back, h, n, spacing, vertical)
+    if (r.turns && r.starts.length === b.starts.length && (r.bundle === null || r.bundle === (b.vertical ? 'x' : 'y')))
+      return plan(board, back, h, n, spacing, vertical)
     return b.starts.map((s) => expand([s, b.vertical ? point(s.x, end) : point(end, s.y)]))
   }
   const dx = Math.abs(to.x - h.x),
@@ -932,7 +1005,9 @@ export function stroke(board, f, pointer, n, spacing = 1, vertical = false) {
     const B = b.alongBundle ?? b.bundle,
       end = B === 'x' ? to.x : to.y
     if (end === (B === 'x' ? h.x : h.y)) return []
-    return b.along.map((s) => expand([s, B === 'x' ? point(end, s.y) : point(s.x, end)]))
+    const paths = b.along.map((s) => expand([s, B === 'x' ? point(end, s.y) : point(s.x, end)]))
+    paths.designed = true
+    return paths
   }
   const end = C(to),
     arms = bundle === 'x' ? 5 : 10,
@@ -976,6 +1051,7 @@ export function stroke(board, f, pointer, n, spacing = 1, vertical = false) {
     }
   }
   lanes.trim = trim
+  lanes.designed = true
   return lanes
 }
 export function paint(d, board, paths) {

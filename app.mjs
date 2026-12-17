@@ -35,6 +35,7 @@ import {
   clash,
 } from './grid.mjs'
 import { exposeSlice } from './routing.mjs'
+import { changes } from './tiles.mjs'
 import { stretcher, isAttached, differences } from './stretch.mjs'
 import { render, value, overview as drawOverview } from './render.mjs'
 import { createGpu } from './gpu.mjs'
@@ -388,6 +389,7 @@ function stopClock() {
   $('playClock').title = 'Play'
 }
 function notice(msg = '') {
+  if (msg) record({ e: 'notice', msg })
   $('toast').hidden = !msg
   $('toast').textContent = msg
 }
@@ -653,9 +655,10 @@ on(
     modal(
       'Workbench controls',
       `
-<p>Drag from a terminal edge or wire to connect. Drag across a track to bridge it, or end there to join. Click a switch to toggle it. Drag parts by their centers. Use Wire to start anywhere or click successive corners. Tab changes the bend and Backspace removes a corner.</p>
+<p>Click a switch to toggle it. Drag parts to move them, and right-drag to erase wires. Wires join inputs and outputs they touch.</p>
 <p>Box-select on empty space. Shift adds or removes items. Drag the blue + handle to repeat. Hold Shift to vary gaps or type a count. Alt-drag duplicates. Select a lamp and pull its corners to resize its area.</p>
 <p>Press W for the Wire tool. Drag to draw straight wires from the brush centred on the pointer: 1–9 set how many, Shift+1–9 how far apart, R turns it. Drag across existing wires to take them off in order: the leftmost new wire joins the topmost one. Esc returns to Select. Right-click to probe a signal. Double-click to inspect a chip. Space-drag pans and scrolling zooms.</p>
+<p>Found something wrong? Press the record button at the top, show the problem, and press it again to save a file to attach to your report.</p>
 <p>The timeline follows your edits. Run tests to save a passing design. Open Settings to change keys and themes.</p><button id="showSettings" class="primary">Keyboard settings</button>`,
     ) || on('showSettings', settings),
 )
@@ -781,7 +784,16 @@ function stats() {
 }
 // The tool each edit was made with, so undo and redo return to it.
 const madeWith = new WeakMap()
+// What an edit changed, for a recording: wire tiles one by one, and the
+// whole design when anything else changed.
+function edit(kind, before, after) {
+  if (!recording) return
+  const tiles = [...changes(before.tiles, after.tiles)].map(([x, y]) => [x, y, before.tiles.at(x, y) ?? 0, after.tiles.at(x, y) ?? 0])
+  const other = before.nodes !== after.nodes || before.ports !== after.ports || before.lamps !== after.lamps
+  record({ e: kind, tiles, ...(other ? { design: after } : {}) })
+}
 function commit(next, visualOnly = false) {
+  edit('commit', d, next)
   madeWith.set(next, ['wire', 'pick', 'pan'].includes(tool) ? tool : 'select')
   undo.push(d)
   if (undo.length > 80) undo.shift()
@@ -796,6 +808,7 @@ function historyMove(a, b) {
   // Undo returns to the tool of the edit it reverses, redo to the one it repeats.
   resetTool(madeWith.get(a === undo ? d : a.at(-1)) || 'select')
   b.push(d)
+  edit(a === undo ? 'undo' : 'redo', d, a.at(-1))
   d = a.pop()
   update()
 }
@@ -939,6 +952,19 @@ function redraw() {
       lifted = null
     }
   }
+  if (recording) {
+    // What the player saw: the settings, the brush, and any preview.
+    record({ e: 'state', tool, width, spacing, vertical: strokeVertical })
+    record({ e: 'brush', cells: brush ? brush.map((q) => [q.x, q.y]) : null })
+    record({
+      e: 'preview',
+      cells: preview?.cells?.slice(0, 400).map((q) => q && [q.x, q.y]),
+      message: preview?.message,
+      error: preview?.error,
+      conflicts: preview?.conflicts?.map((q) => [q.x, q.y]),
+    })
+  }
+  $('record').classList.toggle('recording', !!recording)
   render(canvas, {
     board: (stretching && drag.view) || (drag?.stroke && preview?.view) || lifted || board,
     gpu,
@@ -1186,6 +1212,11 @@ function strokePreview(a, p) {
     preview.cells = preview.cells.map((q) => candidate.cells.get(key(q))).filter(Boolean)
   } catch (e) {
     preview.error = e.message
+    // A refused stroke still shows its lanes, with the tiles at fault boxed.
+    if (e.cells) {
+      preview.cells = e.paths.flat()
+      preview.conflicts = e.cells
+    }
   }
 }
 const plural = (n) => (n === 1 ? '1 wire' : n + ' wires')
@@ -1762,6 +1793,7 @@ function beginMove(p, e) {
   drag = { p, part: center(part, p), rest: copying ? d : rest, copying, free: !e.shiftKey }
 }
 canvas.onpointerdown = (e) => {
+  record({ e: 'down', at: at2(exact(e)), button: e.button, shift: e.shiftKey })
   document.activeElement?.blur()
   if (drag?.repeat) {
     canvas.setPointerCapture(e.pointerId)
@@ -1873,6 +1905,7 @@ function hoverAction(p, e) {
         : ''
 }
 canvas.onpointermove = (e) => {
+  record({ e: 'move', at: at2(exact(e)), buttons: e.buttons, shift: e.shiftKey })
   const p = tile(e)
   if (drag?.pan) {
     const a = mouse(e)
@@ -2004,6 +2037,7 @@ function terminalLabel(v) {
   return v.inside ? name + '.' + v.pin.split('.').pop() : name
 }
 canvas.onpointerup = (e) => {
+  record({ e: 'up', at: at2(exact(e)), button: e.button, shift: e.shiftKey })
   const a = drag
   if (!a) return
   const p = (hover = tile(e))
@@ -2167,7 +2201,8 @@ function settings() {
 on('settings', settings)
 // Save the current level as a file to share: the draft, the input switches and
 // every saved chip it uses, including chips nested inside them.
-on('download', () => {
+// Every saved chip a design uses, including chips nested inside them.
+function chipsOf(design) {
   const chips = {}
   const visit = (design) => {
     for (const n of design.nodes)
@@ -2176,7 +2211,24 @@ on('download', () => {
         visit(lib[n.type].design)
       }
   }
-  visit(d)
+  visit(design)
+  return chips
+}
+function saveFile(name, file) {
+  const text = JSON.stringify(
+    file,
+    (k, v) => (ArrayBuffer.isView(v) ? Array.from(v) : typeof v === 'bigint' ? v.toString() : v),
+    1,
+  )
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+const fileName = () => (s.name || 'level').toLowerCase().replace(/[^a-z0-9]+/g, '-')
+on('download', () => {
+  const chips = chipsOf(d)
   const file = {
     format: 'relay-level',
     version: 3,
@@ -2187,16 +2239,47 @@ on('download', () => {
     design: d,
     chips,
   }
-  const text = JSON.stringify(
-    file,
-    (k, v) => (ArrayBuffer.isView(v) ? Array.from(v) : typeof v === 'bigint' ? v.toString() : v),
-    1,
-  )
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
-  a.download = (s.name || 'level').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.relay.json'
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  saveFile(fileName() + '.relay.json', file)
+})
+// A recording logs what the player does and what the game shows back, from
+// the design it started on, so a problem can be replayed exactly: see
+// replay.mjs. Pointer positions are in tiles, as the status bar shows them.
+let recording = null
+function record(event) {
+  if (!recording) return
+  const t = Math.round(performance.now() - recording.t0),
+    text = JSON.stringify(event)
+  // Repeats, such as a redraw that changed nothing recorded, are dropped.
+  if (recording.last[event.e] === text) return
+  recording.last[event.e] = text
+  recording.file.events.push({ t, ...event })
+}
+const at2 = (q) => [Math.round(q.x * 100) / 100, Math.round(q.y * 100) / 100]
+on('record', () => {
+  if (!recording) {
+    recording = {
+      t0: performance.now(),
+      last: {},
+      file: {
+        format: 'relay-recording',
+        version: 1,
+        started: new Date().toISOString(),
+        level: { index: db.level, name: s.name, title: s.title },
+        design: d,
+        chips: chipsOf(d),
+        events: [],
+      },
+    }
+    notice('Recording. Show the problem, then press record again to save the file.')
+    return draw()
+  }
+  const file = recording.file
+  recording = null
+  file.note = prompt('What went wrong? (optional)') || ''
+  file.ended = new Date().toISOString()
+  saveFile(fileName() + '.relay-recording.json', file)
+  notice('Saved the recording. Attach the file to your report.')
+  draw()
 })
 function contact(e, pressed) {
   const i = s.keys?.indexOf(e.key.length === 1 ? e.key.toLowerCase() : e.key)
@@ -2227,6 +2310,7 @@ window.onblur = () => {
 }
 window.onkeydown = (e) => {
   if (dialog.open) return
+  record({ e: 'key', key: e.key, code: e.code, shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey, alt: e.altKey })
   if ((drag?.stretch || drag?.part) && e.key === 'Shift') return setCut(false)
   if (!$('map').hidden) {
     if (e.key === 'Escape') $('return').click()

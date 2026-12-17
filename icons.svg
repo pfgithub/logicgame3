@@ -292,6 +292,10 @@
   <path d="M22 12h-2" />
   <path d="M4 12H2" />
 </symbol>
+<symbol id="circle-dot" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="10" />
+  <circle cx="12" cy="12" r="1" />
+</symbol>
 <symbol id="target" viewBox="0 0 24 24">
   <circle cx="12" cy="12" r="10" />
   <circle cx="12" cy="12" r="6" />
