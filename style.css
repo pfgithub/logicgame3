@@ -81,7 +81,6 @@ footer,
 .traceNav,
 .search,
 button,
-.missionTools,
 #time,
 .spacing,
 .wave,
@@ -327,8 +326,7 @@ th:last-child {
   display: none;
 }
 .requires button,
-#lampTools button,
-.missionTools button {
+#lampTools button {
   display: inline-flex;
   padding: 4px 6px;
   min-height: 23px;
@@ -341,13 +339,6 @@ th:last-child {
   font-size: 12px;
   color: var(--muted);
   margin-bottom: 10px;
-}
-.missionTools {
-  flex-wrap: wrap;
-  margin-bottom: 8px;
-}
-.missionTools:empty {
-  display: none;
 }
 input[type='number'] {
   width: 56px;

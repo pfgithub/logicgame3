@@ -4,7 +4,6 @@ import {
   containsLamp,
   setLampArea,
   repeatPart,
-  stackSlices,
   point,
   key,
   unpack,
@@ -34,7 +33,6 @@ import {
   buried,
   clash,
 } from './grid.mjs'
-import { exposeSlice } from './routing.mjs'
 import { changes } from './tiles.mjs'
 import { stretcher, isAttached, differences } from './stretch.mjs'
 import { render, value, overview as drawOverview } from './render.mjs'
@@ -259,31 +257,6 @@ function sidebar() {
 
   if (s.program) return
   setupLamps()
-  if ($('align'))
-    on('align', () => {
-      try {
-        const next = exposeSlice(s, d, lib)
-        if (next === d) return notice('Edge pins are already aligned for stacking.')
-        resetTool('select')
-        commit(next)
-        fit()
-      } catch (e) {
-        notice(e.message)
-      }
-    })
-  if (s.slice)
-    on('stack', () => {
-      try {
-        const type = db.wins[s.slice]
-        if (!type) throw Error('Complete ' + s.slice + ' first.')
-        const stack = stackSlices(s, type, lib)
-        resetTool('select')
-        commit(stack)
-        fit()
-      } catch (e) {
-        notice(e.message)
-      }
-    })
   palette()
 }
 function setupLamps() {
@@ -584,7 +557,6 @@ function missionHeader() {
   const needs = missing(s, db.wins)
   const reached = db.wins[s.name]
   return ` <h1>${s.title}</h1><p>${s.desc}</p>${needs.length && !reached ? `<p class="requires">Suggested first · ${needs.map((k) => `<button data-level="${byName[k].index}">${k}</button>`).join(' ')}</p>` : ''}<div id="truth"></div>${s.panel ? '<div id="lampTools"></div>' : ''}
- <div class="missionTools">${['FULL', 'SLICE4'].includes(s.name) ? '<button id="align" title="Route terminals to opposite edges for stacking">Align pins</button>' : ''}${s.slice ? '<button id="stack" title="Rebuild with touching slices · Undo to restore">Stack ' + s.slice + '</button>' : ''}</div>
  <details><summary>${icon('lightbulb')}Show hint<span class="spacer"></span>${icon('chevron-down')}</summary><p>${s.hint}</p></details>`
 }
 function bindLevels(root) {

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { compile, verify, primitives } from './engine.mjs'
 import { levels, byName, courseOrder, ready } from './levels.mjs'
 
-import { initial, stackSlices, layout, repeatPart } from './grid.mjs'
+import { initial, layout, repeatPart, blueprint, empty, point } from './grid.mjs'
 import { computer, softwareReport } from './machine.mjs'
 import { hardware } from './projects.mjs'
 import { analyze } from './engine.mjs'
@@ -213,7 +213,7 @@ test('compose the original course, tile to 32 bits and program the resulting com
   // when embedding it as a folded instance.
   full.design = initial(byName.FULL)
   for (const s of [byName.SLICE4, byName.ADD32]) {
-    const d = stackSlices(s, s.slice, library)
+    const d = stackSlices(s, s.name === 'SLICE4' ? 'FULL' : 'SLICE4', library)
     assert.deepEqual(d.tiles.toJSON(), {})
     assert.equal(d.wires['g2.Cin'], 'g1.Cout')
     library[s.name] = verify(s, d, library)
@@ -410,3 +410,44 @@ test('a diode passes its input forward and keeps joined signals from flowing bac
   const joined = compile(s, { nodes: [], wires: { Y: ['A', 'B'], Z: ['A', 'B'] } }, {})
   assert.notEqual(joined.run(2), s.fn(2))
 })
+
+// Lay copies of an adder slice side by side, each carry touching the next.
+function stackSlices(s, type, lib) {
+  const c = lib[type],
+    f = blueprint(c, lib).shape,
+    p = c.design.ports
+  if (p.Cin.y !== f.top || p.Cout.y !== f.bottom || p.Cin.x !== p.Cout.x)
+    throw Error('Place Cin at the top and Cout directly below on the bottom edge of ' + c.name + '.')
+  const d = empty(),
+    width = c.name === 'FULL' ? 1 : 4,
+    count = (s.outs.length - 1) / width
+  function contact(name, k, i, dx, dy = 0) {
+    const { x, y } = p[k]
+    if (dx && x !== (dx < 0 ? f.left : f.right))
+      throw Error(
+        'Move ' +
+          k +
+          ' to the ' +
+          (dx < 0 ? 'left' : 'right') +
+          ' edge of ' +
+          c.name +
+          ' and verify it again.',
+      )
+    d.ports[name] = point(x + dx, y + i * f.h + dy)
+  }
+  for (let i = 0; i < count; i++) {
+    d.nodes.push({ id: 'g' + (i + 1), type, x: f.x, y: f.y + i * f.h })
+    for (let j = 0; j < width; j++)
+      for (const k of ['A', 'B', 'S'])
+        contact(
+          k + (i * width + j),
+          width === 1 ? (k === 'S' ? 'Sum' : k) : k + j,
+          i,
+          k === 'S' ? 1 : -1,
+        )
+  }
+  contact('Cin', 'Cin', 0, 0, -1)
+  contact('Cout', 'Cout', count - 1, 0, 1)
+  d.wires = layout(s, d, lib).wires
+  return d
+}

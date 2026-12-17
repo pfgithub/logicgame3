@@ -72,7 +72,7 @@ In Wire, press 8 and drag from beside the first pin of a column of eight to draw
 
 Drag the blue plus handle on a selection to repeat it in either direction or in two dimensions. Hold Shift to adjust gaps or type a count. For precise control, choose a chip or select a region, then open **Array**. Set rows, columns and gaps. Click **Preview array** and place the whole group in one edit. With no gap, an output on one chip’s boundary connects to a facing input on its neighbor, by the same touch rule as every other part. Moving the parts apart breaks the contact.
 
-For a ripple adder, build **FULL** with A and B on the left, Sum on the right, Cin on top and Cout directly below on the bottom edge. **Align pins** attempts to extend existing connections to those edges without changing the netlist. Verify FULL and choose **Stack FULL** in SLICE4. Verify the slice and choose **Stack SLICE4** in ADD32. Stack replaces the workbench in one undoable edit. The original ADD4 still has no carry input.
+For a ripple adder, build **FULL** with A and B on the left, Sum on the right, Cin on top and Cout directly below on the bottom edge. Then place copies of it in SLICE4 so each one's Cout touches the next one's Cin, and do the same with SLICE4 in ADD32. The original ADD4 still has no carry input.
 
 ## Reading test results
 

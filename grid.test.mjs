@@ -160,16 +160,6 @@ test('moving a selection rotates its edges and detaches external wires', () => {
   assert.equal(moved.tiles.get('7,-3'), 2)
   assert.equal(layout(s, moved, {}).wires.Y, undefined)
 })
-import { route, exposeSlice } from './routing.mjs'
-test('automatic gate approach avoids occupied tiles', () => {
-  const d = initial(levels[1])
-  d.nodes.push({ type: 'NOT', id: 'g', x: 0, y: 0 })
-  const board = layout(levels[1], d, {})
-  const path = route(board, d.ports.A, p(0, 0))
-  assert.equal(path.at(-2).y, 0)
-  const e = paint(d, board, [path])
-  assert.equal(layout(levels[1], e, {}).wires['g.A'], 'A')
-})
 test('erasing an approach to a crossing leaves the other lane isolated', () => {
   const s = levels[0]
   const d = wire(s, initial(s, true), p(0, 2), p(0, -4))
@@ -234,20 +224,6 @@ test('touching edge pins dock after rotation and detach cleanly without tracks',
   assert.deepEqual(pair.tiles.toJSON(), {})
 })
 
-test('aligning old adder pins maintains connected signals', () => {
-  const s = levels.find((l) => l.name === 'FULL')
-  const d = wire(
-    s,
-    { ...empty(), ports: { A: p(-5, -1), B: p(-5, 0), Cin: p(-5, 1), Sum: p(5, 0), Cout: p(5, 1) } },
-    p(-5, 0),
-    p(5, 0),
-  )
-  const aligned = exposeSlice(s, d, {})
-  assert.deepEqual(aligned.wires, d.wires)
-  assert.equal(aligned.ports.Cin.x, aligned.ports.Cout.x)
-  assert.equal(aligned.ports.Cin.y, layout(s, aligned, {}).shape.top)
-  assert.equal(exposeSlice(s, aligned, {}), aligned)
-})
 test('a chip is a solid rectangle whose terminals connect only out of its edges', () => {
   // An AND whose top-right corner is empty, with Y in the corner below it.
   const and = { name: 'AND', ins: ['A', 'B'], outs: ['Y'], fn: (x) => +(x === 3) }
