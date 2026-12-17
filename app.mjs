@@ -950,7 +950,21 @@ function draw() {
   $('rotate').disabled = $('mirror').disabled && !busBrush
   $('rotate').title = busBrush ? 'Turn brush preview (R)' : 'Rotate chip (R)'
   const f = board.shape
-  $('count').textContent = f.w + ' × ' + f.h + ' · ' + board.cells.size + ' tiles'
+  // Coordinates match the design file, so a tile or box can be named exactly.
+  const sel = selection.size ? selectionBounds() : null
+  $('count').textContent =
+    (hover ? 'x ' + hover.x + ', y ' + hover.y + ' · ' : '') +
+    (sel
+      ? 'selected ' +
+        (sel.w * sel.h > 1 ? sel.left + ',' + sel.top + ' to ' + sel.right + ',' + sel.bottom : sel.left + ',' + sel.top) +
+        ' · '
+      : '') +
+    f.w +
+    ' × ' +
+    f.h +
+    ' · ' +
+    board.cells.size +
+    ' tiles'
   const msg =
     preview?.error ||
     preview?.message ||
@@ -1820,16 +1834,12 @@ canvas.onpointerdown = (e) => {
         selection = $('filter').value === 'wires' ? new Set([key(p)]) : selectionAt(p)
         lastOffset = null
       }
-      const owner = v.owner
-      const single =
-        owner &&
-        $('filter').value !== 'wires' &&
-        [...selection].every((k) => board.cells.get(k)?.owner === owner)
-      // A drag moves the part freely and may change its connections. Holding
-      // Shift at any point keeps them: a wired part then drags along its
-      // wires, and letting go of Shift goes back to a free move.
-      if (single && !e.altKey && isAttached(board, d, owner)) {
-        drag = { p, owner, stretch: stretcher(s, d, lib, owner) }
+      // A drag moves the selection freely and may change its connections.
+      // Holding Shift at any point keeps them: wires leading to the selection
+      // stretch, and letting go of Shift goes back to a free move.
+      const group = [...selection]
+      if (!e.altKey && isAttached(board, d, group)) {
+        drag = { p, stretch: stretcher(s, d, lib, group) }
         setCut(!e.shiftKey)
       } else beginMove(p, e)
       if (drag) {
@@ -2037,10 +2047,7 @@ canvas.onpointerup = (e) => {
     if (a.view && !a.result) notice('Not moved: that spot would change a connection.')
     if (a.result) {
       commit(a.result.d)
-      if (!a.fresh)
-        selection = new Set(
-          [...board.cells].filter(([, v]) => v.owner === a.owner).map(([k]) => k),
-        )
+      if (!a.fresh) selection = new Set(a.result.keys)
     } else if (!a.moved) {
       const cell = board.cells.get(key(p))
       if (cell?.kind === 'port' && cell.source && !cell.inside) {

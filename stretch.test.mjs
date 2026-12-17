@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { point as p, initial, layout, paint, lanes } from './grid.mjs'
+import { point as p, empty, initial, layout, paint, lanes } from './grid.mjs'
 import { stretcher, isAttached } from './stretch.mjs'
 import { verify } from './engine.mjs'
 import { levels } from './levels.mjs'
@@ -123,4 +123,24 @@ test('a drag passes a spot that would make a new connection and stops only at a 
   assert.equal(past.changed, false)
   assert.equal(past.d.tiles['2,0'], 5)
   assert.deepEqual(past.d.wires, d.wires)
+})
+
+test('a selection of ports and wire tiles stretches the wires leading to it', () => {
+  // From a reported half adder: Sum, Cout and the two wire tiles above them
+  // move right together, and the wire into Cout grows.
+  const s = levels[5]
+  const d = {
+    ...empty(),
+    ports: { A: p(-3, 0), B: p(-3, 2), Sum: p(0, -1), Cout: p(0, 0) },
+    tiles: { '-2,0': 5, '-1,0': 5, '0,-3': 6, '0,-2': 10 },
+  }
+  d.wires = layout(s, d, {}).wires
+  const to = stretcher(s, d, {}, ['0,-1', '0,0', '0,-3', '0,-2'])
+  const r = to(0, 2)
+  assert.equal(r.reached, 2)
+  assert.equal(r.changed, false)
+  assert.deepEqual(r.d.ports.Sum, p(2, -1))
+  assert.deepEqual(r.d.ports.Cout, p(2, 0))
+  assert.deepEqual(r.d.tiles, { '-2,0': 5, '-1,0': 5, '0,0': 5, '1,0': 5, '2,-3': 6, '2,-2': 10 })
+  assert.deepEqual(new Set(r.keys), new Set(['2,-1', '2,0', '2,-3', '2,-2']))
 })

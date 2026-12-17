@@ -1,4 +1,4 @@
-import { point, key, dirs, step, layout } from './grid.mjs'
+import { point, key, dirs, step, layout, side } from './grid.mjs'
 
 // Dragging a wired part keeps its connections. The move is one axis at a
 // time. Wires along that axis grow behind the part and shrink in front of
@@ -8,27 +8,39 @@ import { point, key, dirs, step, layout } from './grid.mjs'
 const opposite = (i) => (i + 2) % 4
 const straight = (i) => (1 << i) | (1 << opposite(i))
 
-// Cells of one part, the wire ends that face it, and the other parts that
-// connect to it by touching.
-function footprintOf(board, d, owner) {
-  const cells = [...board.cells.values()].filter((v) => v.owner === owner)
+const isWire = (v) => v?.kind === 'wire' && !v.inside
+// The group being moved: whole parts for any selected tile of a part, plus
+// selected wire tiles. Returns its cells, the outside wire ends that connect
+// to it, and the outside parts that connect to it by touching.
+function footprintOf(board, d, group) {
+  const picked = typeof group === 'string' ? null : new Set(group)
+  const owners = new Set(picked ? [...picked].map((k) => board.cells.get(k)?.owner) : [group])
+  const cells = [...board.cells.values()].filter(
+    (v) => (v.owner && owners.has(v.owner)) || (picked?.has(key(v)) && isWire(v)),
+  )
   const keys = new Set(cells.map(key))
   const attachments = [],
     contacts = []
   for (const c of cells)
     for (let j = 0; j < 4; j++) {
       const n = step(c, j),
-        v = board.cells.get(key(n))
-      if (!v) continue
-      if (v.kind === 'wire' && !v.inside) {
-        if (d.tiles[key(n)] & (1 << opposite(j))) attachments.push({ c, j, n })
-      } else if (v.owner !== owner && c.mask & (1 << j)) contacts.push({ c, j, n })
+        q = key(n),
+        v = board.cells.get(q)
+      if (!v || keys.has(q)) continue
+      if (isWire(c)) {
+        // A selected wire carries the arms that leave the group.
+        if (!(d.tiles[key(c)] & (1 << j))) continue
+        if (isWire(v)) attachments.push({ c, j, n })
+        else if (side(v, opposite(j))) contacts.push({ c, j, n, wire: true })
+      } else if (isWire(v)) {
+        if (d.tiles[q] & (1 << opposite(j))) attachments.push({ c, j, n })
+      } else if (c.mask & (1 << j)) contacts.push({ c, j, n })
     }
-  return { cells, keys, attachments, contacts }
+  return { cells, keys, owners, attachments, contacts }
 }
 
-export function isAttached(board, d, owner) {
-  const { attachments, contacts } = footprintOf(board, d, owner)
+export function isAttached(board, d, group) {
+  const { attachments, contacts } = footprintOf(board, d, group)
   return attachments.length + contacts.length > 0
 }
 
@@ -42,10 +54,10 @@ function plain(board, d, p, mask) {
 // only connections the board already had are carried along. Throws an Error
 // when something blocks the way. A move that is clear but would connect or
 // disconnect something is returned with changed set, so a drag can pass it.
-export function stretchJump(s, d, lib, board, owner, i, k) {
+export function stretchJump(s, d, lib, board, group, i, k) {
   const v = dirs[i]
   const at = (p, t) => point(p.x + v.x * t, p.y + v.y * t)
-  const { cells, keys, attachments, contacts } = footprintOf(board, d, owner)
+  const { cells, keys, owners, attachments, contacts } = footprintOf(board, d, group)
   if (!cells.length) throw Error('Nothing to move.')
   const removes = new Set()
   const writes = new Map()
@@ -103,8 +115,13 @@ export function stretchJump(s, d, lib, board, owner, i, k) {
       }
     }
   }
-  // A touching connection acts as a wire of length zero.
-  for (const { c, j } of contacts) if (j !== i) grow(c, j)
+  // A touching connection acts as a wire of length zero. A selected wire
+  // ending against a part beside it could not keep that end.
+  for (const { c, j, wire } of contacts) {
+    if (j === i) continue
+    if (wire && j !== opposite(i)) throw Error('A selected wire touching a part beside it would come loose.')
+    grow(c, j)
+  }
   // The part sweeps every tile on its way, so it never jumps over anything.
   const landing = new Set(cells.map((c) => key(at(c, k))))
   for (const c of cells)
@@ -115,11 +132,15 @@ export function stretchJump(s, d, lib, board, owner, i, k) {
   for (const q of writes.keys())
     if (!free(q) || landing.has(q)) throw Error('A sliding wire would hit something.')
   const tiles = { ...d.tiles }
+  const carried = cells.filter(isWire).map((c) => [key(at(c, k)), d.tiles[key(c)]])
+  for (const c of cells) if (isWire(c)) delete tiles[key(c)]
   for (const q of removes) delete tiles[q]
   for (const [q, m] of writes) tiles[q] = m
-  const next = { ...d, tiles, ports: { ...d.ports }, nodes: d.nodes.map((n) => n) }
-  if (next.ports[owner]) next.ports[owner] = { ...next.ports[owner], ...at(next.ports[owner], k) }
-  else next.nodes = next.nodes.map((n) => (n.id === owner ? { ...n, ...at(n, k) } : n))
+  for (const [q, m] of carried) tiles[q] = m
+  const next = { ...d, tiles, ports: { ...d.ports } }
+  for (const name of owners)
+    if (next.ports[name]) next.ports[name] = { ...next.ports[name], ...at(next.ports[name], k) }
+  next.nodes = d.nodes.map((n) => (owners.has(n.id) ? { ...n, ...at(n, k) } : n))
   let after
   try {
     after = layout(s, next, lib)
@@ -128,7 +149,7 @@ export function stretchJump(s, d, lib, board, owner, i, k) {
   }
   const changes = differences(board.wires, after.wires)
   next.wires = after.wires
-  return { d: next, board: after, changed: changes.length > 0, changes }
+  return { d: next, board: after, changed: changes.length > 0, changes, keys: [...landing] }
 }
 
 function sorted(wires) {
@@ -152,7 +173,7 @@ export function differences(a, b) {
 // Drag distances along one direction, computed lazily and cached for a drag.
 // The drag reaches every tile up to the first block. A tile where the
 // connections would change is reported with changed set, not as a block.
-export function stretcher(s, d, lib, owner) {
+export function stretcher(s, d, lib, group) {
   const base = layout(s, d, lib)
   const chains = new Map()
   return function to(i, count) {
@@ -161,7 +182,7 @@ export function stretcher(s, d, lib, owner) {
     const chain = chains.get(i)
     while (chain.states.length <= count && !chain.error) {
       try {
-        chain.states.push(stretchJump(s, d, lib, base, owner, i, chain.states.length))
+        chain.states.push(stretchJump(s, d, lib, base, group, i, chain.states.length))
       } catch (e) {
         chain.error = e.message
       }
