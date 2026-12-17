@@ -8,17 +8,17 @@ Open **Levels** to see the 55 challenges. Each connection points from an earlier
 
 ## Playing
 
-Drag from B to the wire between A and Y. A dot marks the junction, which combines signals with OR. Blue means 1.
+Drag from the top edge of B to the wire between A and Y. A dot marks the junction, which combines signals with OR. Blue means 1.
 
 **Crossing wires** is a single stroke. Drag straight through an existing wire to make an insulated bridge. Stop on a wire to join it. Click a bridge or a four-way junction to switch between them. Hover over a bridge to inspect both signals. Erasing along one lane leaves the other connected.
 
 Choose a component from the sidebar, then click a tile to place it. NOT and Delay take input on the left and drive the right edge. Drop either gate on a straight wire or draw the wire through the gate. Press R to align it with a vertical wire. A bend, junction or bridge cannot hold an inline gate.
 
-Drag a part by its center to move it. Drag a terminal edge or wire to start wiring. Shift-click a terminal before moving it by its center. Click an input to toggle it. Box-select on empty space and use Shift to extend or reduce the selection. The layer filter isolates components or wires. Moving or deleting a gate leaves the wire underneath connected. Erasing the wire leaves the gate in place. Box-select the wire tiles too if you want to move them together. Saved chips keep their physical cells, including nested chips. You can build in the empty spaces. Connect to violet terminals on an unused edge.
+There is no separate wire tool. Each tile has five parts: a center and four edges. Drag a part's center to move it, or click an input's center to toggle it. Drag an edge with a connection point to start a wire. Those edges are highlighted as you hover. NOT and Delay only connect on their input and output sides. A chip only connects on its terminal edges. Drag anywhere on an unselected wire to branch from it. Click a wire to select it, then drag its center to move it. Box-select on empty space and use Shift to extend or reduce the selection. The layer filter isolates components or wires. Moving or deleting a gate leaves the wire underneath connected. Erasing the wire leaves the gate in place. Box-select the wire tiles too if you want to move them together. Saved chips keep their physical cells, including nested chips. You can build in the empty spaces. Connect to violet terminals on an unused edge.
 
 | Control | Action |
 | --- | --- |
-| V / W / E | Select, wire or erase |
+| V / E | Select or erase |
 | Tab | Find a component or change the bend while wiring |
 | 1–9 | Place a starred component |
 | R / X / Y | Rotate or mirror across either axis |
@@ -47,11 +47,9 @@ Run tests to save a passing design to your component library. Use **+** beside C
 
 ## Wiring multiple bits
 
-Choose **Wire** and set the lane count to 8. Start on the first pin of a column. Drag to the first pin of a second column. Check the preview and release to connect the eight pairs. The brush also recognizes rows. Extra lanes start below a horizontal stroke or to the right of a vertical stroke. Leave room for the whole bus to turn. Enter any lane count from 1 to 128 in the numeric field. A single undo reverses the whole stroke. Switch back to 1 for branches and individual connections.
+Set the lane count to 8. While it is above 1, dragging from any tile that is not selected paints parallel wires. Start on the first pin of a column. Drag to the first pin of a second column. Check the preview and release to connect the eight pairs. The brush also recognizes rows. Extra lanes start below a horizontal stroke or to the right of a vertical stroke. Leave room for the whole bus to turn. Enter any lane count from 1 to 128 in the numeric field. A single undo reverses the whole stroke. Switch back to 1 for branches and individual connections.
 
 At width 1, drag along a row or column of terminals and release. Drag from the highlighted bank to the first destination terminal. The editor follows the pin spacing and previews the bends. Shift constrains a normal wire instead of selecting a bank.
-
-Click a start tile in **Wire**, then click empty tiles to add bends. Finish on a terminal or wire. Backspace removes a corner and Escape cancels the route.
 
 Use **Pitch** to space lanes 1–128 tiles apart. A pitch of 3 leaves two free tiles between tracks. Set pitch before drawing. The hover preview, bends and offset bank connections all use this distance.
 
@@ -77,7 +75,7 @@ Type a mnemonic and optional hexadecimal digit or click the keys. Enter writes t
 
 Display levels start with square lamps on the grid. Wire them directly and move them with Select. The default pitch of three leaves two routing tiles between lamps. Pitch 1 places lamps side by side. **Arrange lamps** changes the pitch and moves the level lamps while leaving the wire layer in place. Undo restores the previous layout.
 
-Select a lamp and drag a corner of its rectangle to resize it. Choose **Lamp area** (Z), click a lamp and drag a rectangle that includes its tile. You can also drag directly from a lamp to use it as one corner. The area can cover wires and other components. Press Delete with a lamp chosen to reset it to a single tile. Press Escape to return to wiring.
+Select a lamp and drag a corner of its rectangle to resize it. Choose **Lamp area** (Z), click a lamp and drag a rectangle that includes its tile. You can also drag directly from a lamp to use it as one corner. The area can cover wires and other components. Press Delete with a lamp chosen to reset it to a single tile. Press Escape to return to Select.
 
 Zoom out or turn on **Display view** to see solid rectangles. Overlapping areas light up whenever any covering lamp is on. For a seven-segment digit, give three lamps horizontal strips and four lamps vertical strips. For a screen, **Arrange lamps** gives each pixel a square matching the pitch and preserves manually drawn areas. Rectangles move, rotate and mirror with their lamps, including inside saved chips.
 

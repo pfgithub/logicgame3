@@ -215,6 +215,7 @@ export function render(
     cy,
     size,
     hover,
+    hoverZone = -1,
     brush,
     preview,
     selection,
@@ -380,9 +381,15 @@ export function render(
     if (v && (v.pin || (v.kind === 'gate' && !v.inside)) && size >= 20)
       dirs.forEach((a, i) => {
         if ((v.input && i % 2 !== v.dir % 2) || v.internal & (1 << i)) return
-        dot(g, v.x + a.x * 0.46, v.y + a.y * 0.46, 3.6 / size, '#298aff')
-        dot(g, v.x + a.x * 0.46, v.y + a.y * 0.46, 1.8 / size, 'white')
+        const r = i === hoverZone ? 1.8 : 1
+        dot(g, v.x + a.x * 0.46, v.y + a.y * 0.46, (3.6 * r) / size, '#298aff')
+        dot(g, v.x + a.x * 0.46, v.y + a.y * 0.46, (1.8 * r) / size, 'white')
       })
+    else if (v && hoverZone >= 0 && size >= 20) {
+      const a = dirs[hoverZone]
+      dot(g, v.x + a.x * 0.46, v.y + a.y * 0.46, 5 / size, '#298aff')
+      dot(g, v.x + a.x * 0.46, v.y + a.y * 0.46, 2.5 / size, 'white')
+    }
   }
   if (guide && !display && !fade) {
     g.setLineDash([0.12, 0.11])

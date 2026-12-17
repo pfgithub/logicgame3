@@ -123,13 +123,14 @@ let s,
   time,
   undo = [],
   redo = [],
-  tool = 'paint',
+  tool = 'select',
   width = 1,
   verticalBrush = false,
   size = pitch,
   cx = 0,
   cy = 0
 let hover,
+  hoverZone = -1,
   drag,
   preview,
   stamp,
@@ -787,7 +788,7 @@ on('clearArea', () => {
 })
 on('display', () => {
   notice()
-  if (tool === 'zone') resetTool('paint')
+  if (tool === 'zone') resetTool('select')
   display = !display
   draw()
 })
@@ -801,12 +802,12 @@ canvas.onwheel = (e) => {
   scale(size * Math.exp(-Math.max(-1, Math.min(1, e.deltaY * 0.002))), mouse(e))
   hover = tile(e)
 }
-for (const t of ['paint', 'erase', 'pan', 'select', 'pick']) on(t, () => choose(t))
+for (const t of ['erase', 'pan', 'select', 'pick']) on(t, () => choose(t))
 for (const el of document.querySelectorAll('[data-width]'))
   el.onclick = () => {
     width = +el.dataset.width
     $('lanes').value = width
-    choose('paint')
+    choose('select')
   }
 function detail(v) {
   if (!v) return ''
@@ -824,11 +825,7 @@ function detail(v) {
     }
   }
   if (v.kind === 'port' && v.source && !v.inside && tool === 'select')
-    return (
-      v.name +
-      ' · Click to toggle · Drag ' +
-      (selection.has(key(v)) ? 'center to move or edge to wire' : 'to wire · Shift-click to select')
-    )
+    return v.name + ' · Click to toggle · Drag the center to move or an edge to wire'
   return (
     label +
     (v.lamp ? (v.name ? 'Lamp ' + v.name : 'Probe lamp') : v.name || v.type || 'Wire') +
@@ -843,13 +840,13 @@ function draw() {
     !db.level &&
     !drag &&
     !pending &&
-    ['paint', 'select'].includes(tool) &&
+    tool === 'select' &&
     d.tiles['0,-2'] === 5 &&
     equal(d.ports.B, point(0, 2)) &&
     !d.tiles['0,2'] &&
     !board.cells.has('0,0')
   const brush =
-    tool === 'paint' && hover && !preview && !drag?.pan
+    tool === 'select' && width > 1 && hover && !preview && !drag && !stamp && !bank
       ? brushCells(hover, width, verticalBrush, spacing())
       : null
   const areaPreview = drag?.zone && hover ? bounds([drag.zone, hover]) : null
@@ -861,6 +858,7 @@ function draw() {
     cy,
     size,
     hover,
+    hoverZone: drag || stamp || tool !== 'select' ? -1 : hoverZone,
     brush,
     preview,
     selection,
@@ -887,16 +885,16 @@ function draw() {
       else if (loop.length) dialog.addEventListener('close', draw, { once: true })
     }, 65)
   }
-  $('wireTools').hidden = tool !== 'paint'
+  $('wireTools').hidden = tool !== 'select'
   $('actions').hidden = !(selection.size || stamp) || !!drag
   $('filter').hidden = tool !== 'select'
   inspector()
   overview()
   canvas.dataset.tool = tool
-  for (const t of ['paint', 'pan', 'erase', 'select', 'pick'])
+  for (const t of ['pan', 'erase', 'select', 'pick'])
     $(t).classList.toggle('active', tool === t)
   for (const el of document.querySelectorAll('[data-width]'))
-    el.classList.toggle('active', +el.dataset.width === width && tool === 'paint')
+    el.classList.toggle('active', +el.dataset.width === width)
   for (const el of document.querySelectorAll('[data-type]'))
     el.classList.toggle('active', stamp?.type === el.dataset.type)
   $('zoom').textContent = +((size / pitch) * 100).toPrecision(3) + '%'
@@ -905,8 +903,9 @@ function draw() {
   $('redo').disabled = !redo.length
   $('remove').disabled = $('copy').disabled = !selection.size
   $('mirror').disabled = !selection.size && !stamp
-  $('rotate').disabled = $('mirror').disabled && !(tool === 'paint' && width > 1)
-  $('rotate').title = tool === 'paint' ? 'Turn brush preview (R)' : 'Rotate chip (R)'
+  const busBrush = tool === 'select' && width > 1 && !selection.size && !stamp
+  $('rotate').disabled = $('mirror').disabled && !busBrush
+  $('rotate').title = busBrush ? 'Turn brush preview (R)' : 'Rotate chip (R)'
   const f = board.shape
   $('count').textContent = f.w + ' × ' + f.h + ' · ' + board.cells.size + ' tiles'
   const msg =
@@ -929,13 +928,12 @@ function draw() {
       : selection.size
         ? selection.size + ' tiles selected · Drag to move'
         : {
-            paint:
-              width > 1
-                ? 'Paint ' + width + ' parallel wires · R to turn preview'
-                : 'Drag to wire · Click a switch to toggle',
             erase: 'Drag over wire tiles to erase',
             pan: 'Drag to pan',
-            select: 'Drag pins to wire · Drag parts to move · Tab finds components',
+            select:
+              width > 1
+                ? 'Drag to paint ' + width + ' parallel wires · R turns the preview'
+                : 'Drag an edge to wire · Drag a center to move · Click a switch to toggle',
             place: 'Click to place · R rotate · F mirror · Shift repeat',
             pick: 'Click a tile to pick it up',
           }[tool])
@@ -978,7 +976,7 @@ function paste() {
   draw()
 }
 function orient(flip, vertical = false) {
-  if (tool === 'paint' && width > 1 && !flip) {
+  if (tool === 'select' && width > 1 && !flip && !selection.size && !stamp) {
     verticalBrush = !verticalBrush
     draw()
     return
@@ -1041,7 +1039,7 @@ function wirePreview(a, p, shift) {
   if (!equal(turns.at(-1), corner)) turns.push(corner)
   if (!equal(turns.at(-1), p)) turns.push(p)
   a.path = turns
-  const lanesCount = tool === 'paint' ? width : 1
+  const lanesCount = tool === 'select' ? width : 1
   if (lanesCount > 1 && turns.length > 1) verticalBrush = turns[0].x === turns[1].x
   const paths =
     (turns.length <= 3 && bankRoute(board, turns[0], p, lanesCount, spacing())) ||
@@ -1309,7 +1307,7 @@ canvas.oncontextmenu = (e) => {
         ((v.mask | v.internal) & bridge ? '<button id="vertical">Probe vertical lane</button>' : '') +
         '<button id="focus">Inspect</button><button data-do="duplicate">Duplicate</button><button data-do="remove">Delete</button>'
       : '') +
-      '<button data-do="paint">Wire</button><button id="pasteHere">Paste</button><button data-do="fit">Fit circuit</button>',
+      '<button id="pasteHere">Paste</button><button data-do="fit">Fit circuit</button>',
   )
   if (v) {
     on('watch', () => probe(k))
@@ -1514,7 +1512,7 @@ on('turn', () => orient(false))
 $('lanes').onchange = (e) => {
   width = Math.max(1, Math.min(128, Math.floor(+e.target.value) || 1))
   e.target.value = width
-  choose('paint')
+  choose('select')
 }
 function repeatPreview(a, p, shift) {
   const { part, f } = a
@@ -1617,15 +1615,30 @@ function fanPreview(p) {
     preview.error = e.message
   }
 }
-function edge(p, e) {
-  const a = mouse(e)
-  return Math.max(Math.abs(cx + a.x / size - p.x), Math.abs(cy + a.y / size - p.y)) > 0.3
+// Each tile has five parts: the center and four edges, numbered like wire
+// masks (0 right, 1 bottom, 2 left, 3 top). The center returns -1.
+function zoneAt(p, e) {
+  const a = mouse(e),
+    dx = cx + a.x / size - p.x,
+    dy = cy + a.y / size - p.y
+  if (Math.max(Math.abs(dx), Math.abs(dy)) <= 0.3) return -1
+  return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 0 : 2) : dy > 0 ? 1 : 3
 }
+// Edges that accept a wire. Inline gates only connect along their axis and a
+// chip only exposes terminal edges that are not wired inside.
+function sockets(v) {
+  if (!v) return 0
+  if (v.inside) return v.pin ? 15 & ~v.internal : 0
+  if (v.kind === 'gate' && v.input) return (1 << v.dir) | (1 << ((v.dir + 2) % 4))
+  return 15
+}
+// Pressing an edge with a socket starts a wire. A wire tile branches from
+// anywhere until it is selected, after which its center moves it.
 function isWireTarget(v, p, e) {
   if (!v) return false
-  if (v.kind === 'wire') return !v.inside
-  if (v.inside) return !!v.pin
-  return (v.kind === 'port' && !selection.has(key(p))) || edge(p, e)
+  const z = zoneAt(p, e)
+  if (v.kind === 'wire' && !v.inside) return z >= 0 || !selection.has(key(p))
+  return z >= 0 && !!(sockets(v) & (1 << z))
 }
 function wireStart(p) {
   drag = { p, turns: [p] }
@@ -1678,12 +1691,12 @@ canvas.onpointerdown = (e) => {
     fanPreview(p)
   } else if (pending) {
     drag = { route: true, p }
-  } else if (tool === 'paint') wireStart(p)
-  else {
+  } else {
     const pos = mouse(e)
     const hs = handles(),
       i = hs.findIndex((h) => Math.hypot((h.x - cx) * size - pos.x, (h.y - cy) * size - pos.y) < 10)
-    if (i >= 0) {
+    if (i < 0 && width > 1 && !e.shiftKey && !e.altKey && !selection.has(key(p))) wireStart(p)
+    else if (i >= 0) {
       if (i === hs.length - 1) startRepeat(p)
       else {
         areaLamp = currentLamp()
@@ -1703,19 +1716,15 @@ canvas.onpointerdown = (e) => {
       for (const k of keys)
         if (remove) selection.delete(k)
         else selection.add(k)
-    } else if (
-      !e.altKey &&
-      $('filter').value === 'all' &&
-      isWireTarget(v, p, e) &&
-      (!selection.has(key(p)) || (edge(p, e) && v.kind !== 'wire'))
-    )
-      wireStart(p)
+    } else if (!e.altKey && $('filter').value === 'all' && isWireTarget(v, p, e)) wireStart(p)
     else {
-      if (!selection.has(key(p))) {
+      const fresh = !selection.has(key(p))
+      if (fresh) {
         selection = $('filter').value === 'wires' ? new Set([key(p)]) : selectionAt(p)
         lastOffset = null
       }
       beginMove(p, e)
+      if (drag) drag.fresh = fresh
     }
   }
   draw()
@@ -1724,16 +1733,25 @@ function hoverAction(p, e) {
   const v = board.cells.get(key(p))
   const a = mouse(e)
   const h = handles().some((p) => Math.hypot((p.x - cx) * size - a.x, (p.y - cy) * size - a.y) < 10)
+  const z = v ? zoneAt(p, e) : -1
+  const wiring = !h && (width > 1 ? !selection.has(key(p)) : isWireTarget(v, p, e))
   canvas.style.cursor =
     tool === 'select'
       ? h
         ? 'nwse-resize'
-        : v
-          ? isWireTarget(v, p, e) && !selection.has(key(p))
-            ? 'crosshair'
-            : 'move'
-          : 'default'
+        : wiring
+          ? 'crosshair'
+          : v
+            ? z < 0 && v.kind === 'port' && v.source && !v.inside
+              ? 'pointer'
+              : 'move'
+            : 'default'
       : ''
+  const next = wiring && z >= 0 && v ? z : -1
+  if (next !== hoverZone) {
+    hoverZone = next
+    if (hover && equal(hover, p)) draw()
+  }
 }
 canvas.onpointermove = (e) => {
   const p = tile(e)
@@ -1755,7 +1773,7 @@ canvas.onpointermove = (e) => {
   else if (bank) fanPreview(p)
   else if (pending) wirePreview(pending, p, e.shiftKey)
   else if (drag?.turns) {
-    const pins = tool === 'paint' && !e.shiftKey && width === 1 && wireBank(drag.p, p)
+    const pins = tool === 'select' && !e.shiftKey && width === 1 && wireBank(drag.p, p)
     if (pins) preview = { cells: pins, message: 'Release to select ' + pins.length + ' terminals' }
     else wirePreview(drag, p, e.shiftKey)
   }
@@ -1810,8 +1828,10 @@ canvas.onpointerup = (e) => {
     lastOffset = null
   } else if (a.part) {
     const cell = board.cells.get(key(p))
-    if (equal(a.p, p) && cell?.kind === 'port' && cell.source && !cell.inside && !a.copying)
+    if (equal(a.p, p) && cell?.kind === 'port' && cell.source && !cell.inside && !a.copying) {
       inspectClick(p)
+      if (a.fresh) selection.clear()
+    }
     if (!equal(a.p, p)) {
       if (a.copying) lastOffset = point(p.x - a.p.x, p.y - a.p.y)
       return finishPlacement(false, true)
@@ -1836,20 +1856,15 @@ canvas.onpointerup = (e) => {
       pending.axis = null
     }
   } else if (a.turns) {
-    const pins = tool === 'paint' && !e.shiftKey && width === 1 && wireBank(a.p, p)
+    const pins = tool === 'select' && !e.shiftKey && width === 1 && wireBank(a.p, p)
     if (pins) bank = pins
     else if (!equal(a.p, p)) finishWire(a, p, e.shiftKey)
     else {
+      // A click on an edge selects without starting a wire.
       const v = board.cells.get(key(p))
-      if (v?.kind === 'port' && v.source && !v.inside) {
-        if (tool === 'paint') pending = { turns: [p], click: true, history: [] }
-        else {
-          inspectClick(p)
-          if (tool === 'select') selection = selectionAt(p)
-        }
-      } else if (v?.kind === 'wire' && !v.inside && (v.mask & 15) === 15) inspectClick(p)
-      else if (tool === 'select') selection = selectionAt(p)
-      else pending = { turns: [p], click: true, history: [] }
+      if (v?.kind === 'wire' && !v.inside && (v.mask & 15) === 15) inspectClick(p)
+      else if (v) selection = selectionAt(p)
+      else selection.clear()
     }
   }
   marquee = preview = null
@@ -1864,7 +1879,6 @@ canvas.onpointerleave = () => {
 canvas.onpointercancel = () => choose('select')
 const bindings = {
   select: ['Select', 'v'],
-  paint: ['Wire', 'w'],
   erase: ['Erase', 'e'],
   pan: ['Pan', 'h'],
   pick: ['Pick', 'i'],
