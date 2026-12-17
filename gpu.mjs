@@ -2,7 +2,7 @@
 // sprite drawn once by the 2D cell painter, so the look stays identical.
 // Signal values live in a small texture of nets, so a simulation step
 // uploads only that texture and panning uploads nothing at all.
-import { glyph, theme, rgba } from './render.mjs'
+import { glyph, theme, rgba, chipPicture } from './render.mjs'
 
 // A sprite covers a tile plus a margin, since leads and glows overhang.
 const PAD = 0.125,
@@ -24,12 +24,18 @@ uniform sampler2D nets;
 uniform int level; // 0-3 small, 4 detailed
 uniform int perRow;
 uniform int perLayer;
+// A chip's tiles are drawn from one mesh per chip, moved to each placement,
+// with the placement's nets numbered from netBase.
+uniform vec2 offset;
+uniform uint netBase;
 out vec3 uv;
 float net(uint i) {
+  if (i == 0u) return 0.0;
+  i += netBase;
   return texelFetch(nets, ivec2(int(i) % ${NET_WIDTH}, int(i) / ${NET_WIDTH}), 0).r;
 }
 void main() {
-  vec2 p = (pos - view.xy + (corner - 0.5) * ${SPAN.toFixed(3)}) * view.z + screen * 0.5;
+  vec2 p = (pos + offset - view.xy + (corner - 0.5) * ${SPAN.toFixed(3)}) * view.z + screen * 0.5;
   gl_Position = vec4(p.x / screen.x * 2.0 - 1.0, 1.0 - p.y / screen.y * 2.0, 0.0, 1.0);
   int state = (net(hNet) > 0.5 ? 2 : 0) + (net(vNet) > 0.5 ? 1 : 0);
   int s = level == 4 ? int(sprite) * 4 + state : int(sprite) * 16 + level * 4 + state;
@@ -92,6 +98,28 @@ void main() {
   vec4 f = vec4(vFill.rgb * vFill.a, vFill.a) * inside;
   vec4 s = vec4(vStroke.rgb * vStroke.a, vStroke.a) * edge;
   color = (s + f * (1.0 - s.a)) * alpha;
+}`
+
+// A chip seen from far away: its picture at one texel per tile.
+const PICTURE_VERTEX = `#version 300 es
+in vec2 corner;
+uniform vec4 view;
+uniform vec2 screen;
+uniform vec4 box; // left, top, width, height in tiles
+out vec2 uv;
+void main() {
+  uv = corner;
+  vec2 p = (box.xy - 0.5 + corner * box.zw - view.xy) * view.z + screen * 0.5;
+  gl_Position = vec4(p.x / screen.x * 2.0 - 1.0, 1.0 - p.y / screen.y * 2.0, 0.0, 1.0);
+}`
+const PICTURE_FRAGMENT = `#version 300 es
+precision highp float;
+in vec2 uv;
+uniform sampler2D picture;
+uniform float alpha;
+out vec4 color;
+void main() {
+  color = texture(picture, uv) * alpha;
 }`
 
 // Grid lines, matching the 2D board: one CSS pixel wide, a heavier line
@@ -298,6 +326,50 @@ export function createGpu(canvas) {
   gl.bindBuffer(gl.ARRAY_BUFFER, quad)
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW)
 
+  const pictures = compileProgram(gl, PICTURE_VERTEX, PICTURE_FRAGMENT)
+  const pictureVao = gl.createVertexArray()
+  gl.bindVertexArray(pictureVao)
+  gl.bindBuffer(gl.ARRAY_BUFFER, quad)
+  gl.enableVertexAttribArray(pictures.a('corner'))
+  gl.vertexAttribPointer(pictures.a('corner'), 2, gl.FLOAT, false, 0, 0)
+  gl.bindVertexArray(null)
+  let chipTextures = new Map()
+  function chipTexture(e) {
+    let tex = chipTextures.get(e)
+    if (tex) return tex
+    tex = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D, tex)
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, chipPicture(e, themeKey).canvas)
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    chipTextures.set(e, tex)
+    return tex
+  }
+  // Far away, each chip's insides are one picture instead of its tiles.
+  function drawPictures(view, screen, alpha) {
+    gl.useProgram(pictures.p)
+    gl.uniform4fv(pictures.u.view, view)
+    gl.uniform2fv(pictures.u.screen, screen)
+    gl.uniform1f(pictures.u.alpha, alpha)
+    gl.uniform1i(pictures.u.picture, 0)
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindVertexArray(pictureVao)
+    const halfW = screen[0] / 2 / view[2] + 2,
+      halfH = screen[1] / 2 / view[2] + 2
+    for (const R of regions) {
+      const b = R.box
+      if (b.left > view[0] + halfW || b.right < view[0] - halfW) continue
+      if (b.top > view[1] + halfH || b.bottom < view[1] - halfH) continue
+      gl.bindTexture(gl.TEXTURE_2D, chipTexture(R.e))
+      gl.uniform4f(pictures.u.box, b.left, b.top, b.w, b.h)
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+    }
+  }
   const gridVao = gl.createVertexArray()
   gl.bindVertexArray(gridVao)
   gl.enableVertexAttribArray(grid.a('corner'))
@@ -386,6 +458,12 @@ export function createGpu(canvas) {
   // The instances of each chunk of tiles, under and over the veil, kept while
   // the board being drawn still has that chunk.
   let resident = new Map()
+  // One mesh for each chip and turn, shared by its placements. A mesh numbers
+  // its own nets from 1; a placement on screen gets a block of board nets
+  // for them, read under its own prefix.
+  let meshes = new Map(),
+    blocks = new Map(),
+    regions = []
 
   function netOf(prefix, list) {
     if (!list?.length) return 0
@@ -419,7 +497,7 @@ export function createGpu(canvas) {
     const lists = [[], []]
     let x = 0,
       y = 0
-    for (const v of c.cells) {
+    for (const v of c.cells || []) {
       if (!v) continue
       x = v.x - (v.x & 31)
       y = v.y - (v.y & 31)
@@ -440,6 +518,48 @@ export function createGpu(canvas) {
     nets = [[]]
     netIndex = new Map()
     live = -1
+    for (const m of meshes.values()) if (m.layer) spare.push(m.layer)
+    meshes = new Map()
+    blocks = new Map()
+  }
+  function meshOf(e) {
+    let m = meshes.get(e)
+    if (m) return m
+    const local = new Map(),
+      lists = []
+    const id = (rel, list) => {
+      if (!list?.length) return 0
+      const k = rel + '\u0001' + list.join(',')
+      if (!local.has(k)) {
+        lists.push([rel, list])
+        local.set(k, lists.length)
+      }
+      return local.get(k)
+    }
+    const list = []
+    for (const v of e.list)
+      if (v.kind !== 'fill') list.push(v.x, v.y, glyphOf(v), id(v.rel, v.h), id(v.rel, v.v))
+    m = { lists, layer: null }
+    if (list.length) fill((m.layer = layer()), list)
+    meshes.set(e, m)
+    return m
+  }
+  // Give each chip on screen its nets, the first time it is seen.
+  function claimNets(view, screen) {
+    const halfW = screen[0] / 2 / view[2] + 2,
+      halfH = screen[1] / 2 / view[2] + 2
+    let grew = false
+    for (const R of regions) {
+      const b = R.box
+      if (b.left > view[0] + halfW || b.right < view[0] - halfW) continue
+      if (b.top > view[1] + halfH || b.bottom < view[1] - halfH) continue
+      const m = meshOf(R.e)
+      if (!m.layer || blocks.has(R)) continue
+      blocks.set(R, nets.length - 1)
+      for (const [rel, list] of m.lists) nets.push(list.map((n) => R.id + '.' + rel + n))
+      grew = true
+    }
+    if (grew) stamped = null
   }
   function release(e) {
     for (const target of e.layers) if (target) spare.push(target)
@@ -458,9 +578,7 @@ export function createGpu(canvas) {
     }
     for (const [c, e] of resident) if (next.get(c) !== e) release(e)
     resident = next
-    // How many nets a whole board needed, measured on the first build after
-    // renumbering.
-    if (live < 0) live = nets.length
+    regions = board.cells.regions()
     large.upload()
     small.upload()
     built = board
@@ -516,7 +634,7 @@ export function createGpu(canvas) {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, target.count)
   }
 
-  function drawTiles(which, view, screen, level, alpha) {
+  function drawTiles(which, view, screen, level, alpha, far) {
     const atlas = level === 4 ? large : small
     gl.useProgram(tiles.p)
     gl.uniform4fv(tiles.u.view, view)
@@ -525,6 +643,8 @@ export function createGpu(canvas) {
     gl.uniform1i(tiles.u.perRow, atlas.perRow)
     gl.uniform1i(tiles.u.perLayer, atlas.perLayer)
     gl.uniform1f(tiles.u.alpha, alpha)
+    gl.uniform2f(tiles.u.offset, 0, 0)
+    gl.uniform1ui(tiles.u.netBase, 0)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, netTexture)
     gl.uniform1i(tiles.u.nets, 0)
@@ -543,6 +663,22 @@ export function createGpu(canvas) {
       gl.bindVertexArray(target.vao)
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, target.count)
     }
+    // Every chip's insides are under its veil.
+    if (which === 0 && !far)
+      for (const R of regions) {
+        const base = blocks.get(R)
+        if (base === undefined) continue
+        const b = R.box
+        if (b.left > view[0] + halfW || b.right < view[0] - halfW) continue
+        if (b.top > view[1] + halfH || b.bottom < view[1] - halfH) continue
+        const m = meshOf(R.e)
+        gl.uniform2f(tiles.u.offset, R.x, R.y)
+        gl.uniform1ui(tiles.u.netBase, base)
+        gl.bindVertexArray(m.layer.vao)
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, m.layer.count)
+      }
+    gl.uniform2f(tiles.u.offset, 0, 0)
+    gl.uniform1ui(tiles.u.netBase, 0)
   }
 
   return {
@@ -562,9 +698,18 @@ export function createGpu(canvas) {
         large.reset()
         small.reset()
         renumber()
+        for (const tex of chipTextures.values()) gl.deleteTexture(tex)
+        chipTextures = new Map()
         built = null
       }
       if (board !== built) build(board)
+      const far = size < 4
+      if (!far) claimNets([cx, cy, size], [w, h])
+      // How many nets a board needed, measured on the first frame after
+      // renumbering.
+      if (live < 0) live = nets.length
+      large.upload()
+      small.upload()
       signals(vm, stamp)
       gl.viewport(0, 0, canvas.width, canvas.height)
       gl.clearColor(0, 0, 0, 0)
@@ -592,7 +737,8 @@ export function createGpu(canvas) {
       fillRects(above, rectangles.above)
       const level = size >= 14 ? 4 : size >= 10 ? 3 : size >= 8 ? 2 : size >= 5 ? 1 : 0
       drawRects(below, view, screen, alpha)
-      drawTiles(0, view, screen, level, alpha)
+      drawTiles(0, view, screen, level, alpha, far)
+      if (far) drawPictures(view, screen, alpha)
       drawRects(veils, view, screen, 1)
       drawTiles(1, view, screen, level, alpha)
       drawRects(above, view, screen, 1)

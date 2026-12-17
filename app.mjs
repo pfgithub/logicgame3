@@ -15,6 +15,9 @@ import {
   bounds,
   layout,
   relayout,
+  tally,
+  touching,
+  insideChip,
   copyDesign,
   revive,
   ownedBy,
@@ -573,7 +576,7 @@ on('test', () => {
     db.best[s.name] = {
       area: Math.min(prev.area ?? Infinity, board.cells.size),
       depth: Math.min(prev.depth ?? Infinity, vm.depth),
-      gates: Math.min(prev.gates ?? Infinity, [...board.cells.values()].filter((v) => v.input).length),
+      gates: Math.min(prev.gates ?? Infinity, tally(board).gates),
     }
   }
   save()
@@ -763,21 +766,18 @@ function update(visualOnly = false) {
   truth()
   draw()
 }
-// Counting reads every tile, so it waits until the stats are open.
+// Counting reads every tile outside chips, so it waits until the stats are open.
 $('statistics').ontoggle = () => stats()
 function stats() {
   if (!$('statistics').open) return
-  const cells = [...board.cells.values()]
+  const n = tally(board)
   $('stats').innerHTML = [
-    ['Occupied tiles', cells.length],
+    ['Occupied tiles', n.tiles],
     ['Lamps', board.lamps.length],
-    [
-      'Wire tiles',
-      cells.filter((v) => v.kind === 'wire').length,
-    ],
-    ['Bridges', cells.filter((v) => (v.internal | v.mask) & bridge).length],
-    ['NOT gates', cells.filter((v) => v.type === 'NOT').length],
-    ['Stored bits', cells.filter((v) => v.type === 'DELAY').length],
+    ['Wire tiles', n.wires],
+    ['Bridges', n.bridges],
+    ['NOT gates', n.nots],
+    ['Stored bits', n.delays],
     ['Compiled depth', vm?.depth ?? '—'],
   ]
     .map(([name, n]) => '<div><span>' + name + '</span><strong>' + n + '</strong></div>')
@@ -1063,12 +1063,14 @@ function placement(p) {
     y: c.y + p.y,
     ...(c.area && { area: move(c.area) }),
   }))
-  preview = { cells, ghost: true, frames: ghost.frames.map(move) }
+  // Chips go along whole, drawn from their own tiles.
+  const chips = ghost.cells.regions().map((R) => ({ e: R.e, x: R.x + p.x, y: R.y + p.y, box: move(R.box) }))
+  preview = { cells, chips, ghost: true, frames: ghost.frames.map(move) }
   // A move that may change connections only has to fit where it lands, so
   // check those tiles and lay out the whole board once, on drop.
   if (item === stamp || item.copying || item.free) {
     const rest = item.rest && item.rest !== d ? (item.restView ||= relayout(board, s, item.rest, lib)) : board
-    preview.error = clash(rest, cells) || undefined
+    preview.error = clash(rest, cells, chips) || undefined
     preview.make = () => place(base, item.part, t)
     return
   }
@@ -1082,11 +1084,7 @@ function placement(p) {
     if (item === drag && !item.copying && !item.free) {
       const names = new Set(differences(board.wires, candidate.wires))
       if (names.size) {
-        const labels = [...candidate.cells.values()]
-          .filter((v) =>
-            v.inside ? names.has(v.pin) : [v.pin, v.out, v.input].some((k) => names.has(k)),
-          )
-          .map(terminalLabel)
+        const labels = touching(candidate, names).map(terminalLabel)
         preview.error =
           'Here this would change what ' +
           [...new Set(labels)].slice(0, 4).join(', ') +
@@ -1523,7 +1521,7 @@ function inspect(v) {
   crumbs.push({ id: path[i], name: chip.name, cx, cy, size })
   focusPath = prefix
   fitRegion(
-    bounds([...board.cells.values()].filter((cell) => cell.prefix?.startsWith(prefix + '.'))),
+    bounds(insideChip(board, prefix)),
     100,
     true,
   )
@@ -1555,7 +1553,7 @@ canvas.ondblclick = (e) => {
 const gateCounts = new WeakMap()
 function gateCount(c) {
   if (!gateCounts.has(c))
-    gateCounts.set(c, Array.from(blueprint(c, lib).cells.values()).filter((v) => v.input).length)
+    gateCounts.set(c, tally(blueprint(c, lib)).gates)
   return gateCounts.get(c)
 }
 function inspector() {
@@ -1634,7 +1632,7 @@ function inspector() {
     }
   for (const b of el.querySelectorAll('[data-zoom]'))
     b.onclick = () => {
-      const v = [...board.cells.values()].find((v) => v.prefix?.startsWith(b.dataset.zoom + '.'))
+      const v = insideChip(board, b.dataset.zoom)[0]
       if (v) inspect(v)
     }
 }
@@ -1643,9 +1641,12 @@ function layerPatch(keys, ports = true) {
   if (filter === 'parts') keys = new Set([...keys].filter((k) => board.cells.get(k)?.owner))
   if (filter !== 'wires') return patch(d, board, keys, ports)
   // Select only the wire tiles.
-  const cells = new Map(
-    [...board.cells].map(([k, v]) => [k, { ...v, inside: false, kind: 'wire', owner: null }]),
-  )
+  const cells = {
+    get(k) {
+      const v = board.cells.get(k)
+      return v && { ...v, inside: false, kind: 'wire', owner: null }
+    },
+  }
   return patch(d, { cells }, new Set([...keys].filter((k) => d.tiles.has(k))), false)
 }
 function offsetSelection(dx, dy, copy) {
@@ -2061,11 +2062,7 @@ function stretchPreview(a, p) {
   else if (r.reached && r.changed) {
     const names = new Set(r.changes)
     // Gates inside a chip keep the chip's own names, so match them by terminal only.
-    // A pin is named after its part, as in g1.A, or is a level port.
-    const owners = new Set([...names].map((k) => k.split('.')[0]))
-    const cells = [...owners]
-      .flatMap((o) => ownedBy(r.board, o).map((p) => r.board.cells.at(p.x, p.y)))
-      .filter((v) => (v.inside ? names.has(v.pin) : [v.pin, v.out, v.input].some((k) => names.has(k))))
+    const cells = touching(r.board, names)
     const labels = [...new Set(cells.map(terminalLabel))].slice(0, 4)
     preview = {
       cells,
@@ -2374,7 +2371,7 @@ window.onkeydown = (e) => {
     if (k === 'v') paste()
     if (k === 'a') {
       choose('select')
-      selection = layerPatch(new Set(board.cells.keys())).chosen
+      selection = layerPatch(new Set([...board.cells.within(board.shape)].map(key))).chosen
       draw()
     }
     return

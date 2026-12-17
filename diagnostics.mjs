@@ -11,7 +11,10 @@ export function traceFeedback(board) {
     vertices.push(v)
     return v
   }
-  for (const [k, c] of board.cells) {
+  // Every tile, including those inside chips.
+  const all = [...board.cells.all()]
+  for (const c of all) {
+    const k = key(c)
     const a = vertex(c)
     let sides = [a, a, a, a]
     if (c.kind === 'gate' && c.input) {
@@ -28,8 +31,9 @@ export function traceFeedback(board) {
     }
     parts.set(k, sides)
   }
-  for (const [k, c] of board.cells)
+  for (const c of all)
     for (let i = 0; i < 2; i++) {
+      const k = key(c)
       if (!((c.mask | c.internal) & (1 << i))) continue
       // Both sides must conduct: a wire can end against a blank side.
       const n = board.cells.get(key(step(c, i)))

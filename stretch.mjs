@@ -14,8 +14,8 @@ const isWire = (v) => v?.kind === 'wire' && !v.inside
 // to it, and the outside parts that connect to it by touching.
 function footprintOf(board, d, group) {
   const picked = typeof group === 'string' ? null : new Set(group)
-  const owners = new Set(picked ? [...picked].map((k) => board.cells.get(k)?.owner) : [group])
-  const cells = [...owners].filter(Boolean).flatMap((o) => ownedBy(board, o).map((p) => board.cells.at(p.x, p.y)))
+  const owners = new Set((picked ? [...picked].map((k) => board.cells.get(k)?.owner) : [group]).filter(Boolean))
+  const cells = [...owners].flatMap((o) => ownedBy(board, o).map((p) => board.cells.at(p.x, p.y)))
   if (picked) for (const k of picked) if (isWire(board.cells.get(k))) cells.push(board.cells.get(k))
   const keys = new Set(cells.map(key))
   const attachments = [],
@@ -25,7 +25,7 @@ function footprintOf(board, d, group) {
       const n = step(c, j),
         q = key(n),
         v = board.cells.get(q)
-      if (!v || keys.has(q)) continue
+      if (!v || keys.has(q) || owners.has(v.owner)) continue
       if (isWire(c)) {
         // A selected wire carries the arms that leave the group.
         if (!(d.tiles.at(c.x, c.y) & (1 << j))) continue
@@ -65,7 +65,7 @@ export function stretchJump(s, d, lib, board, group, i, k) {
     if (writes.has(q)) throw Error('The wires would overlap.')
     writes.set(q, mask)
   }
-  const free = (q) => keys.has(q) || removes.has(q) || (!board.cells.has(q) && !d.tiles.get(q))
+  const free = (q) => keys.has(q) || owners.has(board.cells.get(q)?.owner) || removes.has(q) || (!board.cells.has(q) && !d.tiles.get(q))
   // A connection behind or beside the part grows a wire through the tiles it
   // leaves: a bend or straight tile where it was, then straight tiles.
   const grow = (c, j) => {

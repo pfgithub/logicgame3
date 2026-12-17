@@ -126,9 +126,19 @@ export function side(cell, i) {
 // Whether cells laid out on their own could join a board, checked only
 // where they land and at their edges: the same errors a full layout would
 // raise for overlap and for wire edges that do not pair up.
-export function clash(board, cells) {
+export function clash(board, cells, chips = []) {
   const at = new Map(cells.map((c) => [key(c), c]))
   const wire = (v) => v?.kind === 'wire' && !v.inside
+  // A chip needs its whole rectangle, checked as one piece.
+  for (const { box: b } of chips)
+    for (const id of chunksOver(b)) {
+      const c = board.cells.chunks.get(id)
+      if (!c) continue
+      for (const r of c.regions || [])
+        if (r.box.left <= b.right && b.left <= r.box.right && r.box.top <= b.bottom && b.top <= r.box.bottom)
+          return 'That tile is occupied.'
+      if (c.n) for (const v of c.cells) if (v && inBox(b, v.x, v.y)) return wire(v) ? 'A wire cannot run under a part.' : 'That tile is occupied.'
+    }
   for (const c of cells) {
     const v = board.cells.get(key(c))
     if (v) return wire(v) !== wire(c) ? 'A wire cannot run under a part.' : 'That tile is occupied.'
@@ -166,21 +176,58 @@ export function blueprint(c, lib) {
   return cache.get(c)
 }
 const spot = (x, y) => (x + 1048576) * 2097152 + (y + 1048576)
+// The tile a chip has at (x, y) in its own coordinates, shared by every
+// placement of that chip and turn.
+export const chipTile = (e, x, y) => e.at.get(spot(x, y))
 // Tiles are grouped in 32×32 chunks. A new layout shares every chunk it
 // does not change with the layout it came from, so earlier boards (undo,
 // previews) stay valid and an edit copies only the chunks it touches.
 // Chunk numbers stay small integers for tiles within ±500,000 of the origin.
 const chunkOf = (x, y) => ((x >> 5) + 16384) * 32768 + ((y >> 5) + 16384)
 const slot = (x, y) => ((x & 31) << 5) | (y & 31)
-const blank = () => ({ cells: new Array(1024).fill(undefined), n: 0, by: null })
-// The occupied tiles of a layout, read like a Map keyed by "x,y".
+// A chunk holding only chips' rectangles has no array of tiles.
+const blank = () => ({ cells: null, n: 0, by: null, regions: null })
+const inBox = (b, x, y) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom
+// A placed chip is one region: its rectangle, kept in every chunk it
+// overlaps, and its tiles, which are the same for every placement of that
+// chip and turn. A tile inside is made the first time something asks for it.
+function view(R, x, y) {
+  const local = spot(x - R.x, y - R.y)
+  let v = R.views.get(local)
+  if (v) return v
+  const t = R.e.at.get(local)
+  if (!t) return undefined
+  v = { ...t, x, y, owner: R.id, prefix: R.id + '.' + t.rel }
+  if (v.lamp) v.area = areaOf(v)
+  R.views.set(local, v)
+  return v
+}
+function areaOf(v) {
+  const z = v.zone
+  return z ? bounds([point(v.x + z.left, v.y + z.top), point(v.x + z.right, v.y + z.bottom)]) : bounds([v])
+}
+function lookup(c, x, y, quick) {
+  if (!c) return undefined
+  const v = c.cells?.[slot(x, y)]
+  if (v || !c.regions) return v
+  for (const R of c.regions) if (inBox(R.box, x, y)) return quick ? R.blocked : view(R, x, y)
+  return undefined
+}
+// The chunks a rectangle overlaps.
+function* chunksOver(b) {
+  for (let cx = b.left >> 5; cx <= b.right >> 5; cx++)
+    for (let cy = b.top >> 5; cy <= b.bottom >> 5; cy++) yield chunkOf(cx * 32, cy * 32)
+}
+// The occupied tiles of a layout, read like a Map keyed by "x,y". Iterating
+// gives the tiles outside chips and chips' terminals; all() adds every tile
+// inside the chips too.
 class Cells {
   constructor(chunks, size) {
     this.chunks = chunks
     this.size = size
   }
   at(x, y) {
-    return this.chunks.get(chunkOf(x, y))?.cells[slot(x, y)]
+    return lookup(this.chunks.get(chunkOf(x, y)), x, y)
   }
   get(k) {
     if (typeof k !== 'string') return undefined
@@ -191,20 +238,39 @@ class Cells {
     return this.get(k) !== undefined
   }
   *values() {
-    for (const c of this.chunks.values()) for (const v of c.cells) if (v) yield v
+    for (const c of this.chunks.values()) if (c.n) for (const v of c.cells) if (v) yield v
+  }
+  // Every placed chip on the board.
+  regions() {
+    const found = new Set()
+    for (const c of this.chunks.values()) if (c.regions) for (const R of c.regions) found.add(R)
+    return [...found]
+  }
+  *all() {
+    yield* this.values()
+    for (const R of this.regions()) for (const t of R.e.list) yield view(R, t.x + R.x, t.y + R.y)
   }
   *keys() {
     for (const v of this.values()) yield v.x + ',' + v.y
   }
-  // The cells inside a rectangle, reading only the chunks it overlaps.
-  *within({ left, top, right, bottom }) {
-    for (let cx = left >> 5; cx <= right >> 5; cx++)
-      for (let cy = top >> 5; cy <= bottom >> 5; cy++) {
-        const c = this.chunks.get(chunkOf(cx * 32, cy * 32))
-        if (c)
-          for (const v of c.cells)
-            if (v && v.x >= left && v.x <= right && v.y >= top && v.y <= bottom) yield v
+  // The cells inside a rectangle, reading only the chunks it overlaps. A
+  // chip that reaches into it is given by one of its tiles there.
+  *within(b) {
+    const chips = new Set()
+    for (const id of chunksOver(b)) {
+      const c = this.chunks.get(id)
+      if (!c) continue
+      if (c.n) for (const v of c.cells) if (v && inBox(b, v.x, v.y)) yield v
+      for (const R of c.regions || []) {
+        if (chips.has(R)) continue
+        const x = Math.max(b.left, R.box.left),
+          y = Math.max(b.top, R.box.top)
+        if (x > Math.min(b.right, R.box.right) || y > Math.min(b.bottom, R.box.bottom)) continue
+        chips.add(R)
+        const v = this.at(x, y)
+        if (v) yield v
       }
+    }
   }
   *entries() {
     for (const v of this.values()) yield [v.x + ',' + v.y, v]
@@ -220,29 +286,28 @@ class Cells {
 function writer(prev) {
   const chunks = new Map(prev?.chunks),
     token = {}
-  let size = prev ? prev.size : 0,
-    lastId = NaN,
-    last
-  function find(x, y) {
-    const id = chunkOf(x, y)
-    if (id !== lastId) {
-      lastId = id
-      last = chunks.get(id)
-    }
-    return last
-  }
-  function own(x, y) {
-    let c = find(x, y)
+  let size = prev ? prev.size : 0
+  const find = (x, y) => chunks.get(chunkOf(x, y))
+  function own(id) {
+    let c = chunks.get(id)
     if (c?.by === token) return c
-    c = c ? { cells: c.cells.slice(), n: c.n, by: token } : { ...blank(), by: token }
-    chunks.set(lastId, c)
-    return (last = c)
+    c = c ? { cells: c.cells && c.cells.slice(), n: c.n, by: token, regions: c.regions } : { ...blank(), by: token }
+    chunks.set(id, c)
+    return c
+  }
+  function tidy(id, c) {
+    if (!c.n && !c.regions) chunks.delete(id)
   }
   return {
-    get: (x, y) => find(x, y)?.cells[slot(x, y)],
+    // Layout only needs to know that a tile inside a chip is taken and
+    // connects to nothing, so one stand-in serves for all of them.
+    get: (x, y) => lookup(find(x, y), x, y, true),
+    slot: (x, y) => find(x, y)?.cells?.[slot(x, y)],
+    chunk: (id) => chunks.get(id),
     set(cell) {
-      const c = own(cell.x, cell.y),
+      const c = own(chunkOf(cell.x, cell.y)),
         i = slot(cell.x, cell.y)
+      c.cells ||= new Array(1024).fill(undefined)
       if (!c.cells[i]) {
         c.n++
         size++
@@ -250,86 +315,121 @@ function writer(prev) {
       c.cells[i] = cell
     },
     remove(x, y) {
-      if (!find(x, y)?.cells[slot(x, y)]) return
-      const c = own(x, y)
+      if (!find(x, y)?.cells?.[slot(x, y)]) return
+      const id = chunkOf(x, y),
+        c = own(id)
       c.cells[slot(x, y)] = undefined
       size--
-      if (!--c.n) {
-        chunks.delete(lastId)
-        lastId = NaN
+      c.n--
+      tidy(id, c)
+    },
+    addRegion(R) {
+      for (const id of chunksOver(R.box)) {
+        const c = own(id)
+        c.regions = c.regions ? [...c.regions, R] : [R]
       }
+      size += R.e.list.length
+    },
+    removeRegion(R) {
+      for (const id of chunksOver(R.box)) {
+        const c = own(id),
+          rest = c.regions.filter((r) => r !== R)
+        c.regions = rest.length ? rest : null
+        tidy(id, c)
+      }
+      size -= R.e.list.length
     },
     done: () => new Cells(chunks, size),
   }
 }
-// The tiles of one placed chip, positioned and turned. A chip that has not
-// moved keeps the same tiles between layouts, so they are made once. The
-// connection pass never writes to the inner tiles, only to the terminals,
-// which every layout copies.
-const serials = new WeakMap()
-let serial = 0
-const expansions = new Map()
-let expanded = 0
+// The tiles of a chip placed at the origin with a given turn, made once per
+// chip and turn: its rectangle, its nested frames, its terminals and every
+// tile inside it, keyed by position. Placements share them.
+const shapes = new WeakMap()
 function placed(n, c, lib) {
-  if (!serials.has(c)) serials.set(c, ++serial)
-  const k = serials.get(c) + '|' + n.id + '|' + n.x + '|' + n.y + '|' + (n.r || 0) + '|' + (n.flip ? 1 : 0)
-  let e = expansions.get(k)
-  if (e) {
-    expansions.delete(k)
-    expansions.set(k, e)
-    return e
-  }
+  if (!shapes.has(c)) shapes.set(c, new Map())
+  const made = shapes.get(c),
+    k = (n.r || 0) + (n.flip ? 'f' : '')
+  if (made.has(k)) return made.get(k)
+  const t = { x: 0, y: 0, r: n.r || 0, flip: !!n.flip }
   const sub = blueprint(c, lib),
     f = sub.shape
-  const pos = (p) => transform(point(p.x - f.x, p.y - f.y), n)
+  const pos = (p) => transform(point(p.x - f.x, p.y - f.y), t)
   const frame = (b) => bounds([pos(point(b.left, b.top)), pos(point(b.right, b.bottom))])
   const box = frame(f)
-  const frames = [{ ...box, owner: n.id, name: c.name, depth: 1 }]
-  for (const b of sub.frames) frames.push({ ...frame(b), owner: n.id, name: b.name, depth: b.depth + 1 })
-  const cells = [],
+  const frames = [{ ...box, name: c.name, depth: 1 }]
+  for (const b of sub.frames) frames.push({ ...frame(b), name: b.name, depth: b.depth + 1 })
+  const at = new Map(),
+    list = [],
     terminals = [],
-    own = new Set()
-  const prefix = n.id + '.'
-  for (const v of sub.cells.values()) {
+    lamps = []
+  for (const v of sub.cells.all()) {
     const cell = {
       ...v,
       ...pos(v),
-      owner: n.id,
       inside: true,
-      prefix: prefix + (v.prefix || ''),
+      rel: v.prefix || '',
       pin: null,
-      dir: direction(v.dir || 0, n),
-      internal: turn(v.internal || 0, n) | turn(v.mask, n),
-      inward: v.kind === 'port' ? turn(v.inside ? v.inward : v.mask, n) : 0,
+      dir: direction(v.dir || 0, t),
+      internal: turn(v.internal || 0, t) | turn(v.mask, t),
+      inward: v.kind === 'port' ? turn(v.inside ? v.inward : v.mask, t) : 0,
       mask: 0,
     }
-    if (v.zone) cell.zone = turnZone(v.zone, n)
+    delete cell.prefix
+    delete cell.owner
+    delete cell.mark
+    delete cell.area
+    if (v.zone) cell.zone = turnZone(v.zone, t)
+    if (v.kind === 'wire' && t.r % 2) [cell.h, cell.v] = [v.v, v.h]
     if ((v.kind === 'port' && !v.inside) || v.exportAs) {
       // A chip is a solid rectangle. A terminal connects only on the sides
       // that face out of it, so a terminal off the edge cannot be reached.
       cell.faces = outward(cell, box)
-      cell.pin = n.id + '.' + (v.exportAs || v.name)
+      cell.terminal = v.exportAs || v.name
       delete cell.exportAs
       terminals.push(cell)
-    } else cells.push(cell)
-    if (v.kind === 'wire' && n.r % 2) [cell.h, cell.v] = [v.v, v.h]
-    own.add(spot(cell.x, cell.y))
+      at.set(spot(cell.x, cell.y), null)
+      continue
+    }
+    list.push(cell)
+    at.set(spot(cell.x, cell.y), cell)
+    if (cell.lamp) lamps.push(cell)
   }
   // Empty tiles inside the rectangle still belong to the chip.
   for (let y = box.top; y <= box.bottom; y++)
     for (let x = box.left; x <= box.right; x++)
-      if (!own.has(spot(x, y)))
-        cells.push({ x, y, kind: 'fill', owner: n.id, inside: true, pin: null, mask: 0, internal: 0 })
-  e = { frames, cells, terminals }
-  expansions.set(k, e)
-  expanded += cells.length
-  // Keep recent placements only, up to a bounded number of tiles.
-  for (const [old, x] of expansions) {
-    if (expanded <= 400000 || old === k) break
-    expansions.delete(old)
-    expanded -= x.cells.length
-  }
+      if (!at.has(spot(x, y))) {
+        const cell = { x, y, kind: 'fill', inside: true, rel: '', pin: null, mask: 0, internal: 0 }
+        list.push(cell)
+        at.set(spot(x, y), cell)
+      }
+  for (const [k, v] of at) if (!v) at.delete(k)
+  const e = { box, frames, terminals, list, at, lamps }
+  made.set(k, e)
   return e
+}
+// A chip placed by a node: its tiles moved to the node.
+function region(n, e) {
+  const move = (b) => ({
+    ...b,
+    left: b.left + n.x,
+    right: b.right + n.x,
+    top: b.top + n.y,
+    bottom: b.bottom + n.y,
+    x: b.x + n.x,
+    y: b.y + n.y,
+  })
+  return {
+    id: n.id,
+    n,
+    e,
+    x: n.x,
+    y: n.y,
+    box: move(e.box),
+    frames: e.frames.map((b) => ({ ...move(b), owner: n.id })),
+    views: new Map(),
+    blocked: { kind: 'fill', inside: true, pin: null, owner: n.id, mask: 0, internal: 0 },
+  }
 }
 // A layout contains only occupied tiles. Nested cells retain their path into
 // the simulator and their internal wire edges, separate from external pins.
@@ -378,6 +478,12 @@ export function relayout(prev, s, d, lib) {
   let lamps = prev ? prev.lamps : [],
     added = [],
     shrunk = false
+  // Corners of chips placed by this layout, which may widen the board.
+  const corners = []
+  const onEdge = (b) => {
+    const s = prev.shape
+    return b.left <= s.left || b.right >= s.right || b.top <= s.top || b.bottom >= s.bottom
+  }
   const touch = (x, y) => changed.push(x, y)
   function take(x, y) {
     const v = w.get(x, y)
@@ -389,7 +495,8 @@ export function relayout(prev, s, d, lib) {
     w.remove(x, y)
     touch(x, y)
   }
-  function put(cell, wire, shared) {
+  // A terminal lies inside its own chip's rectangle, already claimed.
+  function put(cell, wire, terminal) {
     if (cell.lamp) {
       if (!cell.zone && cell.kind === 'port' && !cell.inside && d.lampPitch) cell.zone = pixelZone(d.lampPitch)
       const z = cell.zone
@@ -398,12 +505,26 @@ export function relayout(prev, s, d, lib) {
         : bounds([cell])
       added.push(cell)
     }
-    const there = w.get(cell.x, cell.y)
-    if (there)
-      throw Error(wire || isWire(there) ? 'A wire cannot run under a part.' : 'That tile is occupied.')
+    const there = terminal ? w.slot(cell.x, cell.y) : w.get(cell.x, cell.y)
+    if (there) refuse(there, wire)
     w.set(cell)
-    if (!shared) mark(cell, 8)
+    mark(cell, 8)
     touch(cell.x, cell.y)
+  }
+  function refuse(there, wire) {
+    throw Error(wire || isWire(there) ? 'A wire cannot run under a part.' : 'That tile is occupied.')
+  }
+  // A chip needs its whole rectangle free.
+  function claim(R) {
+    const b = R.box
+    for (const id of chunksOver(b)) {
+      const c = w.chunk(id)
+      if (!c) continue
+      for (const r of c.regions || [])
+        if (r.box.left <= b.right && b.left <= r.box.right && r.box.top <= b.bottom && b.top <= r.box.bottom)
+          throw Error('That tile is occupied.')
+      if (c.n) for (const v of c.cells) if (v && inBox(b, v.x, v.y)) refuse(v)
+    }
   }
   // Take away whatever changed.
   const kept = new Set()
@@ -420,10 +541,12 @@ export function relayout(prev, s, d, lib) {
     for (const [id, r] of old.parts) {
       if (kept.has(id)) continue
       gone.add(id)
-      if (!r.e) take(r.n.x, r.n.y)
+      const R = r.region
+      if (!R) take(r.n.x, r.n.y)
       else {
-        for (const v of r.e.cells) take(v.x, v.y)
-        for (const v of r.e.terminals) take(v.x, v.y)
+        for (const v of R.e.terminals) take(v.x + R.x, v.y + R.y)
+        w.removeRegion(R)
+        if (onEdge(R.box)) shrunk = true
       }
     }
     for (const [x, y] of changes(old.tiles, d.tiles)) take(x, y)
@@ -458,11 +581,20 @@ export function relayout(prev, s, d, lib) {
       parts.set(id, { n })
       continue
     }
-    const e = placed(n, c, lib)
-    for (const cell of e.cells) put(cell, false, true)
-    // Terminals get their links written below, so each layout has its own.
-    for (const terminal of e.terminals) put({ ...terminal })
-    parts.set(id, { n, c, e })
+    const R = region(n, placed(n, c, lib))
+    claim(R)
+    w.addRegion(R)
+    // Terminals get their links written below, so each placement has its own.
+    for (const v of R.e.terminals)
+      put(
+        { ...v, x: v.x + n.x, y: v.y + n.y, owner: n.id, prefix: n.id + '.' + v.rel, pin: n.id + '.' + v.terminal },
+        false,
+        true,
+      )
+    for (const v of R.e.lamps) added.push(view(R, v.x + n.x, v.y + n.y))
+    const b = R.box
+    corners.push(point(b.left, b.top), point(b.right, b.bottom))
+    parts.set(id, { n, c, region: R })
   }
   if (prev)
     for (const [x, y] of changes(old.tiles, d.tiles)) {
@@ -570,7 +702,7 @@ export function relayout(prev, s, d, lib) {
   // Lamps whose tiles were copied are read again from the new layout.
   lamps = [...lamps, ...added].map((v) => cells.at(v.x, v.y))
   const frames = []
-  for (const { e } of parts.values()) if (e) for (const b of e.frames) frames.push(b)
+  for (const { region: R } of parts.values()) if (R) for (const b of R.frames) frames.push(b)
   let lampError
   if (d.lampGrid === 'nested') {
     try {
@@ -588,10 +720,13 @@ export function relayout(prev, s, d, lib) {
     }
   }
   let shape
-  if (!prev || shrunk) shape = bounds(cells.values())
-  else {
+  if (!prev || shrunk) {
+    const all = [...cells.values()]
+    for (const R of cells.regions()) all.push(point(R.box.left, R.box.top), point(R.box.right, R.box.bottom))
+    shape = bounds(all)
+  } else {
     shape = prev.shape
-    const grown = []
+    const grown = corners.filter((p) => !inBox(shape, p.x, p.y))
     for (let j = 0; j < changed.length; j += 2) {
       const x = changed[j],
         y = changed[j + 1]
@@ -709,9 +844,60 @@ export function ownedBy(board, owner) {
     found = []
   if (ports[owner]) found.push(ports[owner])
   const r = parts.get(owner)
-  if (r?.e) found.push(...r.e.cells, ...r.e.terminals)
-  else if (r) found.push(r.n)
+  // A chip is a solid rectangle, so its edge stands for all of it.
+  const R = r?.region
+  if (R) {
+    const b = R.box
+    for (let x = b.left; x <= b.right; x++) found.push(point(x, b.top), point(x, b.bottom))
+    for (let y = b.top + 1; y < b.bottom; y++) found.push(point(b.left, y), point(b.right, y))
+  } else if (r) found.push(r.n)
   return found.filter((p) => board.cells.at(p.x, p.y)?.owner === owner)
+}
+// The cells whose pins are among the given names, found through the parts
+// that own them rather than by reading the board.
+export function touching(board, names) {
+  const { ports, parts } = board.source,
+    found = []
+  for (const owner of new Set([...names].map((k) => k.split('.')[0]))) {
+    if (ports[owner]) found.push(board.cells.at(ports[owner].x, ports[owner].y))
+    const r = parts.get(owner),
+      R = r?.region
+    if (R) for (const v of R.e.terminals) found.push(board.cells.at(v.x + R.x, v.y + R.y))
+    else if (r) found.push(board.cells.at(r.n.x, r.n.y))
+  }
+  return found.filter(
+    (v) => v && (v.inside ? names.has(v.pin) : [v.pin, v.out, v.input].some((k) => names.has(k))),
+  )
+}
+// The tiles inside the chip at a path such as g1 or g1.h2.
+export function insideChip(board, path) {
+  const [first, ...rest] = path.split('.'),
+    R = board.source.parts.get(first)?.region
+  if (!R) return []
+  const start = rest.length ? rest.join('.') + '.' : ''
+  return R.e.list.filter((t) => t.rel.startsWith(start)).map((t) => board.cells.at(t.x + R.x, t.y + R.y))
+}
+// Counts over every tile, including those inside chips. A chip's own counts
+// are made once for each chip and turn.
+const tallies = new WeakMap()
+function count(list, into = { tiles: 0, wires: 0, bridges: 0, nots: 0, delays: 0, gates: 0 }) {
+  for (const v of list) {
+    into.tiles++
+    if (v.kind === 'wire') into.wires++
+    if ((v.internal | v.mask) & bridge) into.bridges++
+    if (v.type === 'NOT') into.nots++
+    if (v.type === 'DELAY') into.delays++
+    if (v.input) into.gates++
+  }
+  return into
+}
+export function tally(board) {
+  const total = count(board.cells.values())
+  for (const R of board.cells.regions()) {
+    if (!tallies.has(R.e)) tallies.set(R.e, count(R.e.list))
+    for (const [k, n] of Object.entries(tallies.get(R.e))) total[k] += n
+  }
+  return total
 }
 // A copied patch owns complete selected chips and internal edges only.
 export function patch(d, board, keys, ports = true) {

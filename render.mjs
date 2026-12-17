@@ -1,4 +1,4 @@
-import { dirs, bridge, key, unpack, side } from './grid.mjs'
+import { dirs, bridge, key, unpack, side, chipTile } from './grid.mjs'
 let dark,
   blue = '#245ffd',
   ink = '#203353',
@@ -307,7 +307,17 @@ export function render(
   }
   // A chip's internals sit under a veil. Its terminals, its name and
   // everything outside it draw above, so the outer layer reads first.
-  const chips = board.frames.filter((b) => b.depth === 1)
+  // Frames on screen, leaving out nested ones too small to see.
+  const seen = (b) =>
+    !(
+      b.right + 0.5 < cx - w / (2 * size) ||
+      b.left - 0.5 > cx + w / (2 * size) ||
+      b.bottom + 0.5 < cy - h / (2 * size) ||
+      b.top - 0.5 > cy + h / (2 * size)
+    ) &&
+    (b.depth === 1 || mini || Math.min(b.w, b.h) * size >= 6)
+  const frames = board.frames.filter(seen)
+  const chips = frames.filter((b) => b.depth === 1)
   const veilColor = dark ? '#10151ec4' : '#f5f8fcc9'
   const visible = (p) =>
     Math.abs((p.x - cx) * size) <= w / 2 + size && Math.abs((p.y - cy) * size) <= h / 2 + size
@@ -361,14 +371,14 @@ export function render(
     const frameBox = (b, fill) =>
       box(b.left - 0.49, b.top - 0.49, b.w - 0.02, b.h - 0.02, fill, frameColor(b), 0.13, Math.min(0.12, 1.6 / size))
     const area = (a, color, k) => box(a.left - 0.5, a.top - 0.5, a.w, a.h, color, null, 0, 0, k)
-    const below = board.frames.map((b) => frameBox(b, frameColor(b) + '09'))
+    const below = frames.map((b) => frameBox(b, frameColor(b) + '09'))
     if (!loop.length) {
       for (const v of shown) if (!active.includes(v)) below.push(area(v.area, '#17345110'))
       for (const v of active) below.push(area(v.area, (v.tint || '#20d99d') + '48'))
     }
     const above = []
     if (!loop.length && fade) {
-      for (const v of board.lamps) above.push(area(v.area, '#203952', fade))
+      for (const v of shown) above.push(area(v.area, '#203952', fade))
       for (const v of active) above.push(area(v.area, v.tint || '#60f5bb', fade))
     }
     gpu.draw({
@@ -388,9 +398,10 @@ export function render(
   } else {
     // Thumbnails: frames, internals under the veil, then the outer layer.
     for (const b of board.frames) frameRect(b, frameColor(b) + '09')
-    for (const v of board.cells.values()) if (under(v) && visible(v)) drawCell(g, v, vm, size, mini)
+    const all = [...board.cells.all()]
+    for (const v of all) if (under(v) && visible(v)) drawCell(g, v, vm, size, mini)
     veil(chips, mini)
-    for (const v of board.cells.values()) if (!under(v) && visible(v)) drawCell(g, v, vm, size, mini)
+    for (const v of all) if (!under(v) && visible(v)) drawCell(g, v, vm, size, mini)
   }
   function outline(a, color, width) {
     g.strokeStyle = color
@@ -461,11 +472,23 @@ export function render(
   }
   const tint = (p, color) =>
     rect(g, p.x - 0.47, p.y - 0.47, 0.94, 0.94, 0.07, color + '27', color, 0.035)
-  if (selection)
+  if (selection) {
+    // A selected chip is lit as one rectangle.
+    const lit = new Set()
     for (const k of selection) {
+      const owner = board.cells.get(k)?.owner,
+        R = owner && board.source?.parts.get(owner)?.region
+      if (R) {
+        if (lit.has(R)) continue
+        lit.add(R)
+        const b = R.box
+        if (seen({ ...b, depth: 1 })) rect(g, b.left - 0.48, b.top - 0.48, b.w - 0.04, b.h - 0.04, 0.05, '#4985ff25')
+        continue
+      }
       const p = unpack(k)
       if (visible(p)) rect(g, p.x - 0.48, p.y - 0.48, 0.96, 0.96, 0.05, '#4985ff25')
     }
+  }
   if (marquee)
     rect(
       g,
@@ -481,7 +504,27 @@ export function render(
   if (preview) {
     // A ghost chip is layered like a placed one: internals, veil, then face.
     const color = preview.error ? '#e34242' : '#2663ff'
-    const frames = preview.ghost ? preview.frames || [] : []
+    const frames = preview.ghost ? (preview.frames || []).filter(seen) : []
+    // A whole chip carried along is drawn from its own tiles, only where
+    // the screen shows them, or as one picture when zoomed out.
+    for (const chip of preview.chips || []) {
+      const b = chip.box
+      if (!seen({ ...b, depth: 1 })) continue
+      if (size < 10) {
+        g.imageSmoothingEnabled = false
+        g.drawImage(chipPicture(chip.e, theme().key).canvas, b.left - 0.5, b.top - 0.5, b.w, b.h)
+        continue
+      }
+      const left = Math.max(b.left, Math.floor(cx - w / (2 * size)) - 1),
+        right = Math.min(b.right, Math.ceil(cx + w / (2 * size)) + 1),
+        top = Math.max(b.top, Math.floor(cy - h / (2 * size)) - 1),
+        bottom = Math.min(b.bottom, Math.ceil(cy + h / (2 * size)) + 1)
+      for (let x = left; x <= right; x++)
+        for (let y = top; y <= bottom; y++) {
+          const t = chipTile(chip.e, x - chip.x, y - chip.y)
+          if (t && t.kind !== 'fill') drawCell(g, { ...t, x, y }, null, size, false)
+        }
+    }
     if (frames.length) {
       for (const p of preview.cells) if (p && under(p) && visible(p)) drawCell(g, p, null, size, false)
       for (const b of frames) frameRect(b, color + '09')
@@ -520,14 +563,7 @@ export function render(
 // The minimap shows each tile as one pixel. A chunk of tiles is painted once
 // and kept with the chunk, which later layouts share until they change it.
 const chunkPictures = new WeakMap()
-function chunkPicture(c, key) {
-  const kept = chunkPictures.get(c)
-  if (kept?.key === key) return kept
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = 32
-  const g = canvas.getContext('2d'),
-    img = g.createImageData(32, 32)
-  const color = (v) =>
+const minimapColor = (v) =>
     v.kind === 'fill'
       ? [132, 98, 207, 60]
       : v.inside && !v.pin
@@ -539,9 +575,17 @@ function chunkPicture(c, key) {
             : v.kind === 'gate'
               ? [...rgba(ink).slice(0, 3).map((n) => n * 255), 255]
               : [152, 114, 205, 255]
+function chunkPicture(c, key) {
+  const kept = chunkPictures.get(c)
+  if (kept?.key === key) return kept
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 32
+  const g = canvas.getContext('2d'),
+    img = g.createImageData(32, 32)
+  const color = minimapColor
   let x0 = 0,
     y0 = 0
-  c.cells.forEach((v, i) => {
+  c.cells?.forEach((v, i) => {
     if (!v) return
     x0 = v.x - (v.x & 31)
     y0 = v.y - (v.y & 31)
@@ -550,6 +594,25 @@ function chunkPicture(c, key) {
   g.putImageData(img, 0, 0)
   const picture = { key, canvas, x: x0, y: y0 }
   chunkPictures.set(c, picture)
+  return picture
+}
+// A chip's insides, painted once for each chip and turn.
+export function chipPicture(e, key) {
+  const kept = chunkPictures.get(e)
+  if (kept?.key === key) return kept
+  const b = e.box,
+    canvas = document.createElement('canvas')
+  canvas.width = b.w
+  canvas.height = b.h
+  const g = canvas.getContext('2d'),
+    img = g.createImageData(b.w, b.h)
+  // Drawn like tiles outside a chip; the veil over it dims it already.
+  for (const v of e.list)
+    if (v.kind !== 'fill')
+      img.data.set(minimapColor({ ...v, inside: false }), ((v.y - b.top) * b.w + (v.x - b.left)) * 4)
+  g.putImageData(img, 0, 0)
+  const picture = { key, canvas }
+  chunkPictures.set(e, picture)
   return picture
 }
 // Draw a whole board as a minimap, with the tile at (cx, cy) in the middle
@@ -565,9 +628,11 @@ export function overview(canvas, board, cx, cy, z) {
   g.setTransform(z * ratio, 0, 0, z * ratio, ratio * (w / 2 - (cx + 0.5) * z), ratio * (h / 2 - (cy + 0.5) * z))
   g.imageSmoothingEnabled = z < 1
   for (const c of board.cells.chunks.values()) {
+    if (!c.n) continue
     const p = chunkPicture(c, key)
     g.drawImage(p.canvas, p.x, p.y)
   }
+  for (const R of board.cells.regions()) g.drawImage(chipPicture(R.e, key).canvas, R.box.left, R.box.top)
   g.lineWidth = 1.5 / z
   for (const b of board.frames)
     if (b.depth === 1) {
