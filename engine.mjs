@@ -46,7 +46,7 @@ export function compile(spec, design, library, strict = true, unfold = false) {
     }
     for (const out of s.outs) aliases.set(path + out, src(out))
     for (const n of d.nodes) {
-      if (n.type === 'LAMP' || n.type === 'CABLE') continue
+      if (n.type === 'LAMP') continue
       if (n.type === '0' || n.type === '1') {
         ids.set(path + n.id + '.Y', Number(n.type))
         continue

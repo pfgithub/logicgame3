@@ -489,6 +489,7 @@ kbd {
 }
 .toolbar,
 #actions,
+#wireTools,
 #toast,
 #fault {
   position: absolute;
@@ -498,10 +499,18 @@ kbd {
   width: max-content;
   max-width: 96%;
 }
-#actions {
+#actions,
+#wireTools {
   top: 62px;
   font-size: 12px;
   gap: 4px;
+}
+#wireTools {
+  padding-inline: 10px;
+  color: var(--muted);
+}
+#widths {
+  display: flex;
 }
 #fault,
 #toast {
@@ -577,19 +586,6 @@ kbd {
 }
 #popover input {
   width: 100%;
-}
-#popover .field {
-  display: grid;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted);
-}
-#popover .field label {
-  display: grid;
-  gap: 4px;
-}
-#popover .field button {
-  justify-content: center;
 }
 #inspectors {
   position: absolute;
@@ -1065,6 +1061,10 @@ article input {
   }
   #speed {
     width: 52px;
+  }
+  #wireTools {
+    max-width: 100%;
+    overflow: auto;
   }
   .toolbar {
     left: 56%;

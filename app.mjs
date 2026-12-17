@@ -1,14 +1,14 @@
 import { atlas, category, miniature } from './atlas.mjs'
-import { signalGroups } from './editing.mjs'
+import { bankFan, signalGroups } from './editing.mjs'
 import {
   containsLamp,
   setLampArea,
   repeatPart,
+  stackSlices,
   point,
   key,
   unpack,
   equal,
-  dirs,
   bridge,
   empty,
   initial,
@@ -23,23 +23,18 @@ import {
   ownedBy,
   blueprint,
   footprint,
-  expand,
+  lanes,
+  bankRoute,
+  brushCells,
   paint,
   erase,
   patch,
   place,
   side,
-  step,
   buried,
   clash,
-  transform,
-  stripOf,
-  cableLanes,
-  cableTiles,
-  shiftTurns,
-  dropCables,
 } from './grid.mjs'
-import { route } from './routing.mjs'
+import { route, exposeSlice } from './routing.mjs'
 import { stretcher, isAttached, differences } from './stretch.mjs'
 import { render, value, overview as drawOverview } from './render.mjs'
 import { createGpu } from './gpu.mjs'
@@ -49,7 +44,6 @@ import { timeline } from './timeline.mjs'
 import { mountConsole } from './machine.mjs'
 import { compile, verify, analyze, bitAt } from './engine.mjs'
 import { levels, byName, ready, missing, courseOrder } from './levels.mjs'
-import { wordOf } from './buses.mjs'
 const $ = (id) => document.getElementById(id),
   on = (id, f) => ($(id).onclick = f)
 const icon = (name) => '<svg class="icon" aria-hidden="true"><use href="icons.svg#' + name + '"/></svg>'
@@ -69,10 +63,7 @@ const readSave = (name) =>
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => resolve(null)
   })
-// Raise this whenever a change means earlier saves can no longer be read.
-// Saves under any other key are ignored.
-const SAVE = 'workbench-v6'
-const db = (await readSave(SAVE)) || {
+const db = (await readSave('workbench-v3')) || {
   level: 0,
   drafts: {},
   lib: {},
@@ -98,6 +89,7 @@ let probes = [],
   crumbs = [],
   lastOffset,
   focusPath,
+  bank,
   repeatCount = ''
 const compact = () => document.body.classList.toggle('compact', db.collapsed ?? innerWidth < 750)
 compact()
@@ -149,6 +141,11 @@ let consoleUI,
   display = false,
   loop = [],
   animation
+const spacing = () => Math.min(128, Math.max(1, Math.floor(+$('spacing').value) || 1))
+$('spacing').onchange = () => {
+  $('spacing').value = spacing()
+  draw()
+}
 const pitch = 52
 let s,
   d,
@@ -159,6 +156,8 @@ let s,
   undo = [],
   redo = [],
   tool = 'select',
+  width = 1,
+  verticalBrush = false,
   size = pitch,
   cx = 0,
   cy = 0
@@ -181,7 +180,7 @@ function save() {
   tx.oncomplete = () => {
     $('saved').innerHTML = '<i></i>Saved locally'
   }
-  tx.objectStore('game').put(db, SAVE)
+  tx.objectStore('game').put(db, 'workbench-v3')
 }
 function load(i) {
   stopClock()
@@ -221,6 +220,8 @@ function load(i) {
   bits = i ? 0 : 1
   undo = []
   redo = []
+  width = 1
+  $('lanes').value = 1
   hover = null
   dialog.close()
   resetTool('select')
@@ -260,6 +261,31 @@ function sidebar() {
 
   if (s.program) return
   setupLamps()
+  if ($('align'))
+    on('align', () => {
+      try {
+        const next = exposeSlice(s, d, lib)
+        if (next === d) return notice('Edge pins are already aligned for stacking.')
+        resetTool('select')
+        commit(next)
+        fit()
+      } catch (e) {
+        notice(e.message)
+      }
+    })
+  if (s.slice)
+    on('stack', () => {
+      try {
+        const type = db.wins[s.slice]
+        if (!type) throw Error('Complete ' + s.slice + ' first.')
+        const stack = stackSlices(s, type, lib)
+        resetTool('select')
+        commit(stack)
+        fit()
+      } catch (e) {
+        notice(e.message)
+      }
+    })
   palette()
 }
 function setupLamps() {
@@ -559,7 +585,7 @@ function missionHeader() {
   const needs = missing(s, db.wins)
   const reached = db.wins[s.name]
   return ` <h1>${s.title}</h1><p>${s.desc}</p>${needs.length && !reached ? `<p class="requires">Suggested first · ${needs.map((k) => `<button data-level="${byName[k].index}">${k}</button>`).join(' ')}</p>` : ''}<div id="truth"></div>${s.panel ? '<div id="lampTools"></div>' : ''}
- <div class="missionTools"></div>
+ <div class="missionTools">${['FULL', 'SLICE4'].includes(s.name) ? '<button id="align" title="Route terminals to opposite edges for stacking">Align pins</button>' : ''}${s.slice ? '<button id="stack" title="Rebuild with touching slices · Undo to restore">Stack ' + s.slice + '</button>' : ''}</div>
  <details><summary>${icon('lightbulb')}Show hint<span class="spacer"></span>${icon('chevron-down')}</summary><p>${s.hint}</p></details>`
 }
 function bindLevels(root) {
@@ -591,7 +617,6 @@ on('library', () => {
           'DIODE',
           'DELAY',
           'LAMP',
-          'CABLE',
           ...levels.map((l) => l.name),
           ...Object.keys(db.extra),
         ].includes(name)
@@ -633,7 +658,7 @@ on(
       `
 <p>Drag from a terminal edge or wire to connect. Drag across a track to bridge it, or end there to join. Click a switch to toggle it. Drag parts by their centers. Use Wire to start anywhere or click successive corners. Tab changes the bend and Backspace removes a corner.</p>
 <p>Box-select on empty space. Shift adds or removes items. Drag the blue + handle to repeat. Hold Shift to vary gaps or type a count. Alt-drag duplicates. Select a lamp and pull its corners to resize its area.</p>
-<p>Drag out of a bus port to draw a cable as wide as the port, or from a cable's end to carry it on. Drag from one tile of a cable to take just that bit; Ctrl-drag takes one bit straight from a port. Click a bit of an input to flip it. Right-click to probe a signal. Double-click to inspect a chip. Space-drag pans and scrolling zooms.</p>
+<p>In Wire, drag along a bank of pins to select the row or column, then drag to the first destination pin. Right-click to probe a signal. Double-click to inspect a chip. Space-drag pans and scrolling zooms.</p>
 <p>The timeline follows your edits. Run tests to save a passing design. Open Settings to change keys and themes.</p><button id="showSettings" class="primary">Keyboard settings</button>`,
     ) || on('showSettings', settings),
 )
@@ -686,6 +711,7 @@ function single(type) {
   return { ...empty(), nodes: [{ id: 'g1', type, x: 0, y: 0 }] }
 }
 function resetTool(t) {
+  bank = null
   repeatCount = ''
   focusPath = null
   hideMenu()
@@ -844,69 +870,19 @@ canvas.onwheel = (e) => {
   hover = tile(e)
 }
 for (const t of ['pan', 'select', 'pick']) on(t, () => choose(t))
-// The number on a bus: its bits read in order, bit 0 lowest.
-function busWord(cells) {
-  return wordOf((v) => !!v && value(v, vm), cells)
-}
-function formatWord(x, n) {
-  const binary = x.toString(2).padStart(n, '0')
-  return n <= 8 ? x + ' · ' + binary : x + ' · 0x' + x.toString(16).toUpperCase()
-}
-// The cells of a bus port's bits, or of a cable's lanes, bit 0 first.
-function portBits(v) {
-  if (!v.inside) return stripOf(d.ports[v.name], v.width).map((p) => board.cells.get(key(p)))
-  return Array.from({ length: v.width }, (_, j) => {
-    for (const u of [v, ...dirs.map((q, i) => step(v, i))]) {
-      // A terminal's strip runs along the chip's edge from bit 0.
-      const c = board.cells.get(key(u))
-      if (c?.owner === v.owner && c.name === v.name && c.bit === v.bit) {
-        const along = dirs.find((q) => board.cells.get(key(point(c.x + q.x, c.y + q.y)))?.bit === c.bit + 1)
-        const back = dirs.find((q) => board.cells.get(key(point(c.x + q.x, c.y + q.y)))?.bit === c.bit - 1)
-        const t = along || (back && point(-back.x, -back.y))
-        if (!t) return c
-        return board.cells.get(key(point(c.x + t.x * (j - c.bit), c.y + t.y * (j - c.bit))))
-      }
-    }
-    return null
-  })
-}
-const cableOf = (k) => {
-  const c = board.cables?.get(k)
-  return c && { n: d.nodes.find((n) => n.id === c[0]), bit: c[1] }
-}
-const cableBits = (n) =>
-  cableLanes(n).map((path) => board.cells.get(key(path[n.ends?.[0] ? 1 : 0])))
+for (const el of document.querySelectorAll('[data-width]'))
+  el.onclick = () => {
+    width = +el.dataset.width
+    $('lanes').value = width
+    choose('select')
+  }
 function detail(v) {
   if (!v) return ''
-  const cable = !v.inside && cableOf(key(v))
-  if (cable && !((v.mask | v.internal) & bridge)) {
-    const n = cable.n.width
-    return 'Cable · bit ' + cable.bit + ' = ' + Number(value(v, vm)) + ' · ' + n + ' bits = ' + formatWord(busWord(cableBits(cable.n)), n)
-  }
-  if (v.kind === 'port' && v.width > 1) {
-    const label = v.inside ? lib[d.nodes.find((n) => n.id === v.owner).type].name + ' / ' : ''
-    return (
-      label +
-      v.name +
-      v.bit +
-      ' = ' +
-      Number(value(v, vm)) +
-      ' · ' +
-      v.name +
-      ' = ' +
-      formatWord(busWord(portBits(v)), v.width) +
-      (v.source && !v.inside && tool === 'select' ? ' · Click a bit to flip it' : '')
-    )
-  }
   const label = v.inside ? lib[d.nodes.find((n) => n.id === v.owner).type].name + ' / ' : ''
   if (v.kind === 'fill') return label.slice(0, -3)
   if ((v.mask | v.internal) & bridge)
     return (
-      label +
-      'Bridge · horizontal ' +
-      Number(value(v, vm)) +
-      ' · vertical ' +
-      Number(value(v, vm, true))
+      label + 'Bridge · horizontal ' + Number(value(v, vm)) + ' · vertical ' + Number(value(v, vm, true))
     )
   if (v.lamp && s.panel && (!v.inside || v.exportAs)) {
     try {
@@ -943,6 +919,10 @@ function redraw() {
     equal(d.ports.B, point(0, 2)) &&
     !d.tiles.get('0,2') &&
     !board.cells.has('0,0')
+  const brush =
+    tool === 'select' && width > 1 && hover && !preview && !drag && !stamp && !bank
+      ? brushCells(hover, width, verticalBrush, spacing())
+      : null
   const areaPreview = drag?.zone && hover ? bounds([drag.zone, hover]) : null
   const invalidArea = areaPreview && !containsLamp(areaPreview, areaLamp)
   const dragging = (drag?.stretch || (drag?.part && !drag.copying)) && drag.moved,
@@ -966,6 +946,7 @@ function redraw() {
     size,
     hover,
     hoverZone: drag || stamp || tool !== 'select' ? -1 : hoverZone,
+    brush,
     preview,
     selection: dragging ? null : selection,
     marquee,
@@ -975,6 +956,7 @@ function redraw() {
     failures,
     handles: dragging ? [] : handles(),
     box: selection.size && !dragging ? selectionBounds() : null,
+    bank,
     areaTool: tool === 'zone' || !!currentLamp(),
     areaLamp: areaLamp || currentLamp(),
     areaPreview,
@@ -990,6 +972,7 @@ function redraw() {
       else if (loop.length) dialog.addEventListener('close', draw, { once: true })
     }, 65)
   }
+  $('wireTools').hidden = tool !== 'select'
   controls()
   $('actions').hidden = !(selection.size || stamp) || !!drag
   $('filter').hidden = tool !== 'select'
@@ -998,6 +981,8 @@ function redraw() {
   canvas.dataset.tool = tool
   for (const t of ['pan', 'select', 'pick'])
     $(t).classList.toggle('active', tool === t)
+  for (const el of document.querySelectorAll('[data-width]'))
+    el.classList.toggle('active', +el.dataset.width === width)
   for (const el of document.querySelectorAll('[data-type]'))
     el.classList.toggle('active', stamp?.type === el.dataset.type)
   $('zoom').textContent = +((size / pitch) * 100).toPrecision(3) + '%'
@@ -1006,7 +991,9 @@ function redraw() {
   $('redo').disabled = !redo.length
   $('remove').disabled = $('copy').disabled = !selection.size
   $('mirror').disabled = !selection.size && !stamp
-  $('rotate').disabled = $('mirror').disabled
+  const busBrush = tool === 'select' && width > 1 && !selection.size && !stamp
+  $('rotate').disabled = $('mirror').disabled && !busBrush
+  $('rotate').title = busBrush ? 'Turn brush preview (R)' : 'Rotate chip (R)'
   const f = board.shape
   // Coordinates match the design file, so a tile or box can be named exactly.
   const sel = selection.size ? selectionBounds() : null
@@ -1026,6 +1013,7 @@ function redraw() {
   const msg =
     preview?.error ||
     preview?.message ||
+    (bank ? 'Drag from the selected bank to the first destination pin' : '') ||
     (tool === 'zone'
       ? areaPreview
         ? (invalidArea ? 'Include the lamp tile · ' : 'Lamp area · ') +
@@ -1041,7 +1029,10 @@ function redraw() {
       ? selection.size + ' tiles selected · Drag to move'
       : {
           pan: 'Drag to pan',
-          select: 'Drag an edge to wire · Drag a center to move · Right-drag to erase',
+          select:
+            width > 1
+              ? 'Drag to paint ' + width + ' parallel wires · R turns the preview'
+              : 'Drag an edge to wire · Drag a center to move · Right-drag to erase',
           place: stamp?.sticky
             ? 'Click to place · Esc to stop · R rotate · X mirror'
             : 'Click to place · R rotate · X mirror · Shift repeat',
@@ -1124,6 +1115,11 @@ function paste() {
   draw()
 }
 function orient(flip, vertical = false) {
+  if (tool === 'select' && width > 1 && !flip && !selection.size && !stamp) {
+    verticalBrush = !verticalBrush
+    draw()
+    return
+  }
   if (stamp) {
     if (flip) {
       stamp.flip = !stamp.flip
@@ -1186,16 +1182,18 @@ function wirePreview(a, p, shift) {
   const turns = [...a.turns]
   if (!equal(turns.at(-1), p)) turns.push(p)
   a.path = turns
-  const paths = turns.length > 1 ? [expand(turns)] : []
+  const lanesCount = tool === 'select' ? width : 1
+  if (lanesCount > 1 && turns.length > 1) verticalBrush = turns[0].x === turns[1].x
+  const paths =
+    (a.turns.length === 1 && bankRoute(board, turns[0], p, lanesCount, spacing())) ||
+    lanes(turns, lanesCount, spacing())
   preview = { cells: paths.flat() }
-  a.cable ??= a.single ? false : cableStart(turns[0])
-  if (a.cable) return cablePreview(a, turns)
   try {
     let next
     try {
       next = paint(d, board, paths)
     } catch (error) {
-      if (shift || a.turns.length > 1 || !board.cells.has(key(p))) throw error
+      if (lanesCount !== 1 || shift || a.turns.length > 1 || !board.cells.has(key(p))) throw error
       // The search can be long, so a stroke keeps each answer it found.
       const k = key(turns[0]) + '>' + key(p)
       a.routes ||= new Map()
@@ -1213,100 +1211,9 @@ function wirePreview(a, p, shift) {
     preview.error = e.message
   }
 }
-// A stroke from a bus port draws a cable of the pressed bit and the bits
-// after it, and a stroke from the end of a cable carries it on. The pressed
-// bit follows the pointer; the others run beside it in the strip's order.
-function cableStart(p) {
-  const k = key(p),
-    v = board.cells.get(k),
-    c = cableOf(k)
-  if (c) {
-    const lanes = cableLanes(c.n),
-      lane = lanes[c.bit],
-      first = c.n.ends?.[0] ? 1 : 0,
-      last = lane.length - (c.n.ends?.[1] ? 2 : 1)
-    if (equal(lane[last], p) && !c.n.ends?.[1]) return { n: plainCable(c.n), bit: c.bit, width: c.n.width }
-    if (equal(lane[first], p) && !c.n.ends?.[0]) return { n: reverseCable(c.n), bit: c.bit, width: c.n.width }
-    return false
-  }
-  if (!(v?.width > 1) || v.kind !== 'port' || (v.inside && !v.pin)) return false
-  const bits = portBits(v)
-  const next = bits[v.bit + 1] || bits[v.bit - 1]
-  if (!next) return false
-  const u = bits[v.bit + 1] ? point(next.x - v.x, next.y - v.y) : point(v.x - next.x, v.y - next.y)
-  // The pressed bit and those after it; [ and ] narrow or widen it.
-  return { u, bit: 0, from: v.bit, most: v.width - v.bit, width: v.width - v.bit }
-}
-// A cable with its turns written where they lie, unturned.
-function plainCable(n) {
-  const t = { x: n.x, y: n.y, r: n.r || 0, flip: !!n.flip }
-  return { ...n, x: 0, y: 0, r: 0, flip: false, side: (n.side || 1) * (n.flip ? -1 : 1), turns: n.turns.map((q) => transform(q, t)) }
-}
-// A cable written from its other end, so that it runs the other way.
-function reverseCable(n) {
-  const c = plainCable(n)
-  return { ...c, side: -c.side, ends: [c.ends?.[1] || false, c.ends?.[0] || false], turns: c.turns.reverse() }
-}
-function cablePreview(a, turns) {
-  const { bit, width } = a.cable
-  try {
-    if (turns.length < 2) throw Error('')
-    const leg = point(Math.sign(turns[1].x - turns[0].x), Math.sign(turns[1].y - turns[0].y))
-    let node
-    if (a.cable.n) {
-      // Carry the cable on from the end that was pressed.
-      const n = a.cable.n,
-        sign = n.side || 1,
-        own = shiftTurns(n.turns, bit * sign)
-      const tail = own.at(-1)
-      const back = point(Math.sign(tail.x - own.at(-2).x), Math.sign(tail.y - own.at(-2).y))
-      if (back.x === -leg.x && back.y === -leg.y) throw Error('A cable cannot turn back on itself.')
-      const joined = back.x === leg.x && back.y === leg.y ? [...own.slice(0, -1), ...turns.slice(1)] : [...own, ...turns.slice(1)]
-      node = { ...n, turns: shiftTurns(joined, -bit * sign), ends: [n.ends?.[0] || false, reaches(turns.at(-1))] }
-    } else {
-      const u = a.cable.u,
-        sign = u.x * -leg.y + u.y * leg.x
-      if (!sign) throw Error('Drag a cable out of the side of its port, across its bits.')
-      node = {
-        id: freeId('w'),
-        type: 'CABLE',
-        x: 0,
-        y: 0,
-        width,
-        side: sign,
-        ends: [true, reaches(turns.at(-1))],
-        turns: shiftTurns(turns, -bit * sign),
-      }
-    }
-    const next = { ...d, nodes: [...d.nodes.filter((n) => n.id !== node.id), node] }
-    const candidate = relayout(board, s, next, lib)
-    preview.next = next
-    preview.ghost = true
-    preview.cells = cableTiles(node).map((p) => candidate.cells.get(key(p))).filter(Boolean)
-    preview.message = a.cable.u
-      ? 'Cable · bits ' + a.cable.from + (width > 1 ? '–' + (a.cable.from + width - 1) : '') + ' · [ and ] change its width'
-      : 'Cable · ' + width + ' bits'
-  } catch (e) {
-    preview.cells = []
-    if (e.message) preview.error = e.message
-  }
-}
-// Whether a cable's end lands on a part or port, which its bits then reach.
-const reaches = (p) => {
-  const v = board.cells.get(key(p))
-  return !!v && (v.kind !== 'wire' || v.inside)
-}
-function freeId(prefix) {
-  const ids = new Set(d.nodes.map((n) => n.id))
-  let serial = 1
-  while (ids.has(prefix + serial)) serial++
-  return prefix + serial
-}
 function selectionAt(p) {
   const v = board.cells.get(key(p))
   if (!v) return new Set()
-  const c = !v.owner && cableOf(key(p))
-  if (c) return new Set(cableTiles(c.n).map(key))
   if (!v.owner) return new Set([key(p)])
   return new Set(ownedBy(board, v.owner).map(key))
 }
@@ -1314,8 +1221,8 @@ function inspectClick(p) {
   const v = board.cells.get(key(p))
   if (v?.kind === 'port' && !v.inside && v.source) {
     if (!$('drawer').hidden) closeTrace()
-    const index = s.ins.indexOf(v.pin)
-    setInput(index, !bitAt(bits, index))
+    const index = s.ins.indexOf(v.name)
+    bits = s.ins.length > 32 ? BigInt(bits) ^ (1n << BigInt(index)) : bits ^ (1 << index)
     truth()
   } else if (v?.kind === 'wire' && !v.inside && (v.mask & 15) === 15) {
     const next = { ...d, tiles: d.tiles.copy() }
@@ -1323,14 +1230,6 @@ function inspectClick(p) {
     commit(next)
   }
 }
-function setInput(index, on) {
-  if (index < 0) return
-  if (s.ins.length > 32) {
-    const m = 1n << BigInt(index)
-    bits = on ? BigInt(bits) | m : BigInt(bits) & ~m
-  } else bits = (on ? bits | (1 << index) : bits & ~(1 << index)) >>> 0
-}
-const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's')
 function sweep(p) {
   const a = drag.last
   const steps = Math.max(Math.abs(a.x - p.x), Math.abs(a.y - p.y))
@@ -1341,15 +1240,12 @@ function sweep(p) {
       drag.keys.add(k)
       if (d.tiles.get(k) & bridge && steps)
         drag.axes.set(k, Math.abs(p.x - a.x) >= Math.abs(p.y - a.y) ? 5 : 10)
-    } else if (board.cables?.has(k)) drag.cables.add(board.cables.get(k)[0])
+    }
   }
   drag.last = p
-  // A cable is erased whole.
-  const whole = d.nodes.filter((n) => drag.cables.has(n.id)).flatMap(cableTiles)
-  const parts = [drag.keys.size && drag.keys.size + ' wire tiles', drag.cables.size && plural(drag.cables.size, 'cable')]
   preview = {
-    cells: [...[...drag.keys].map(unpack), ...whole],
-    error: parts.some(Boolean) ? 'Erase ' + parts.filter(Boolean).join(' and ') : '',
+    cells: [...drag.keys].map(unpack),
+    error: drag.keys.size ? 'Erase ' + drag.keys.size + ' wire tiles' : '',
   }
 }
 canvas.ondragover = (e) => {
@@ -1771,6 +1667,12 @@ function duplicate() {
 }
 on('duplicate', duplicate)
 on('flipY', () => orient(true, true))
+on('turn', () => orient(false))
+$('lanes').onchange = (e) => {
+  width = Math.max(1, Math.min(128, Math.floor(+e.target.value) || 1))
+  e.target.value = width
+  choose('select')
+}
 function repeatPreview(a, p, shift) {
   const { part, f } = a
   const dx = p.x - a.p.x,
@@ -1822,6 +1724,43 @@ function startRepeat(p) {
   repeatCount = ''
   drag = { p, repeat: true, part, f, gapX: 0, gapY: 0 }
 }
+function wireBank(a, b) {
+  if (
+    !board.cells.get(key(a))?.pin ||
+    !board.cells.get(key(b))?.pin ||
+    equal(a, b) ||
+    (a.x !== b.x && a.y !== b.y)
+  )
+    return
+  const field = a.x === b.x ? 'y' : 'x',
+    dir = Math.sign(b[field] - a[field])
+  const list = []
+  for (let i = a[field]; i !== b[field] + dir; i += dir) {
+    const v = board.cells.get(key({ ...a, [field]: i }))
+    if (v?.pin) list.push(v)
+  }
+  if (
+    list.length > 1 &&
+    list.every((v) => v.source === list[0].source && !!v.inside === !!list[0].inside)
+  )
+    return list
+}
+function fanPreview(p) {
+  preview = { cells: [...bank, p] }
+  try {
+    const paths = bankFan(board, bank, p)
+    for (const path of paths)
+      for (const p of path.slice(1, -1)) {
+        const v = board.cells.get(key(p))
+        if (v && v.kind !== 'wire') throw Error('Clear the space between the banks.')
+      }
+    const next = paint(d, board, paths),
+      view = relayout(board, s, next, lib)
+    preview = { next, ghost: true, cells: paths.flat().map((v) => view.cells.get(key(v))) }
+  } catch (e) {
+    preview.error = e.message
+  }
+}
 // Each tile has five parts: the center and four edges, numbered like wire
 // masks (0 right, 1 bottom, 2 left, 3 top). The center returns -1.
 function zoneAt(p, e) {
@@ -1850,8 +1789,8 @@ function isWireTarget(v, p, e) {
 // A wire drag keeps pinned anchors in turns and runs straight along one axis
 // from the last anchor. The pressed edge sets the first axis. Turning pins
 // the current end and continues along the other axis.
-function wireStart(p, z = -1, single = false) {
-  drag = { p, turns: [p], axis: z < 0 ? null : z % 2 ? 'y' : 'x', single }
+function wireStart(p, z = -1) {
+  drag = { p, turns: [p], axis: z < 0 ? null : z % 2 ? 'y' : 'x' }
 }
 function turnWire(a) {
   if (a.path && !equal(a.path.at(-1), a.turns.at(-1))) a.turns = a.path.slice()
@@ -1904,8 +1843,8 @@ canvas.onpointerdown = (e) => {
   if (e.button === 3) return back()
   if (e.button === 2) {
     // Right-drag erases wire tiles. A right-click without moving opens the menu.
-    if (stamp || tool === 'zone') choose('select')
-    else drag = { erase: true, right: mouse(e), last: p, keys: new Set(), axes: new Map(), cables: new Set() }
+    if (stamp || bank || tool === 'zone') choose('select')
+    else drag = { erase: true, right: mouse(e), last: p, keys: new Set(), axes: new Map() }
     return
   }
   if (e.button === 1 || tool === 'pan' || spaceHeld) {
@@ -1928,11 +1867,16 @@ canvas.onpointerdown = (e) => {
     if (n) add(n.type)
     else choose('select')
     return
+  } else if (bank) {
+    drag = { fan: true, p }
+    fanPreview(p)
   } else {
     const pos = mouse(e)
     const hs = handles(),
       i = hs.findIndex((h) => Math.hypot((h.x - cx) * size - pos.x, (h.y - cy) * size - pos.y) < 10)
-    if (i >= 0) {
+    if (i < 0 && width > 1 && !e.shiftKey && !e.altKey && !selection.has(key(p)))
+      wireStart(p, v ? zoneAt(p, e) : -1)
+    else if (i >= 0) {
       if (i === hs.length - 1) startRepeat(p)
       else {
         areaLamp = currentLamp()
@@ -1949,7 +1893,7 @@ canvas.onpointerdown = (e) => {
     } else if (e.shiftKey && !v.owner) {
       toggleSelection(p)
     } else if (!e.altKey && $('filter').value === 'all' && isWireTarget(v, p, e))
-      wireStart(p, zoneAt(p, e), e.ctrlKey || e.metaKey)
+      wireStart(p, zoneAt(p, e))
     else {
       // Shift-click still toggles a part in the selection. A Shift drag
       // moves it while keeping its connections.
@@ -1980,7 +1924,7 @@ function hoverAction(p, e) {
   const a = mouse(e)
   const h = handles().some((p) => Math.hypot((p.x - cx) * size - a.x, (p.y - cy) * size - a.y) < 10)
   const z = v ? zoneAt(p, e) : -1
-  const wiring = !h && isWireTarget(v, p, e)
+  const wiring = !h && (width > 1 ? !selection.has(key(p)) : isWireTarget(v, p, e))
   canvas.style.cursor =
     tool === 'select'
       ? h
@@ -2032,7 +1976,12 @@ canvas.onpointermove = (e) => {
   else if (drag?.stretch && !drag.cut) stretchPreview(drag, p)
   else if (stamp || drag?.part) placement(p)
   else if (drag?.box) marquee = bounds([drag.box, p])
-  else if (drag?.turns) wirePreview(drag, p, e.shiftKey)
+  else if (bank) fanPreview(p)
+  else if (drag?.turns) {
+    const pins = tool === 'select' && !e.shiftKey && width === 1 && wireBank(drag.p, p)
+    if (pins) preview = { cells: pins, message: 'Release to select ' + pins.length + ' terminals' }
+    else wirePreview(drag, p, e.shiftKey)
+  }
   draw()
 }
 // Show the keys that change the drag in progress.
@@ -2189,8 +2138,8 @@ canvas.onpointerup = (e) => {
     preview = null
     return menu(e)
   }
-  if (a.erase && (a.keys.size || a.cables.size)) {
-    const next = dropCables(d, a.cables)
+  if (a.erase && a.keys.size) {
+    const next = { ...d, tiles: d.tiles.copy() }
     erase(next, a.keys, a.axes)
     commit(next)
   } else if (a.box && marquee) {
@@ -2209,8 +2158,18 @@ canvas.onpointerup = (e) => {
       // Keep a selection only if it existed before this drag.
       return finishPlacement(false, !a.fresh || a.copying)
     }
+  } else if (a.fan) {
+    if (!bank.some((v) => equal(v, p))) {
+      fanPreview(p)
+      if (preview.next) {
+        bank = null
+        commit(preview.next)
+      } else notice(preview.error)
+    }
   } else if (a.turns) {
-    if (!equal(a.p, p)) finishWire(a, p, e.shiftKey)
+    const pins = tool === 'select' && !e.shiftKey && width === 1 && wireBank(a.p, p)
+    if (pins) bank = pins
+    else if (!equal(a.p, p)) finishWire(a, p, e.shiftKey)
     else {
       // A click on an edge selects without starting a wire.
       const v = board.cells.get(key(p))
@@ -2402,14 +2361,6 @@ window.onkeydown = (e) => {
     repeatPreview(drag, hover || drag.p, false)
     drag = null
     return finishPlacement(false, true)
-  }
-  // [ and ] narrow or widen a cable being drawn from a port.
-  if (drag?.cable?.u && !ctrl && (e.key === '[' || e.key === ']')) {
-    e.preventDefault()
-    const c = drag.cable
-    c.width = Math.max(1, Math.min(c.most, c.width + (e.key === ']' ? 1 : -1)))
-    if (hover) wirePreview(drag, hover, false)
-    return draw()
   }
   if (drag && !drag.turns) return
   if (ctrl) {

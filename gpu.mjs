@@ -306,7 +306,7 @@ function glyphKey(v) {
     '|' +
     (v.tint || '') +
     '|' +
-    (v.kind === 'port' ? v.name + (v.width > 1 ? v.bit : '') : '') +
+    (v.kind === 'port' ? v.name : '') +
     '|' +
     (v.type || '') +
     '|' +

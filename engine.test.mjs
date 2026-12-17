@@ -4,8 +4,7 @@ import assert from 'node:assert/strict'
 import { compile, verify, primitives } from './engine.mjs'
 import { levels, byName, courseOrder, ready } from './levels.mjs'
 
-import { initial, layout, repeatPart, empty, point, stripOf, widthOf } from './grid.mjs'
-import { portsOf } from './buses.mjs'
+import { initial, stackSlices, layout, repeatPart, lanes, brushCells } from './grid.mjs'
 import { computer, softwareReport } from './machine.mjs'
 import { hardware } from './projects.mjs'
 import { analyze } from './engine.mjs'
@@ -214,8 +213,9 @@ test('compose the original course, tile to 32 bits and program the resulting com
   // when embedding it as a folded instance.
   full.design = initial(byName.FULL)
   for (const s of [byName.SLICE4, byName.ADD32]) {
-    const d = column(s, s.name === 'SLICE4' ? 'FULL' : 'SLICE4', s.name === 'SLICE4' ? 4 : 8, library)
-    assert.equal(d.wires['c1.Cin'], 'c0.Cout')
+    const d = stackSlices(s, s.slice, library)
+    assert.deepEqual(d.tiles.toJSON(), {})
+    assert.equal(d.wires['g2.Cin'], 'g1.Cout')
     library[s.name] = verify(s, d, library)
     if (s.name === 'ADD32') {
       assert.equal(library.ADD32.table, null)
@@ -250,73 +250,6 @@ test('compose the original course, tile to 32 bits and program the resulting com
   assert.deepEqual(library.NOR.table, [1, 0, 0, 0])
   assert.equal(compile(levels[13], library.CPU.design, library).state, 8)
 })
-// Stack n copies of an adder chip with the carry passing by touch. The A
-// and B cables come in from ports on the left, turn down beside the chips,
-// and each bit branches off straight to its terminal, bridging over the bits
-// between. The sum bits branch out to a cable on the right the same way.
-function column(s, type, n, library) {
-  const c = library[type],
-    f = layout(c, c.design, library).shape,
-    P = c.design.ports
-  const w = widthOf(c, 'A'),
-    N = n * w,
-    Sn = P.Sum ? 'Sum' : 'S',
-    h = f.h
-  const rel = (k) => point(P[k].x - f.x, P[k].y - f.y)
-  // The terminal of each bit of a bus, down the column.
-  const pins = (k) => {
-    const strip = stripOf(rel(k), widthOf(c, k))
-    return Array.from({ length: N }, (_, b) => point(strip[b % w].x, strip[b % w].y + Math.floor(b / w) * h))
-  }
-  const xL = f.left - f.x,
-    xR = f.right - f.x,
-    end = (n - 1) * h + f.bottom - f.y
-  const A = pins('A'),
-    B = pins('B'),
-    S = pins(Sn),
-    cin = rel('Cin'),
-    cout = rel('Cout')
-  const y0 = Math.min(A[0].y, B[0].y) - 2 * N - 1,
-    left = xL - 2 * N - 2,
-    right = xR + N + 2
-  const d = empty()
-  const cable = (id, turns, side, last) =>
-    d.nodes.push({ id, type: 'CABLE', x: 0, y: 0, width: N, side, ends: [true, false], turns: [...turns, last] })
-  // A and B turn right, so their bits run right to left after the turn, bit
-  // 0 nearest the chips. The sum turns left and runs out from the chips.
-  cable('a', [point(left, y0), point(xL - 1, y0)], 1, point(xL - 1, end))
-  cable('b', [point(left, y0 + N), point(xL - 1 - N, y0 + N)], 1, point(xL - 1 - N, end))
-  cable('s', [point(right, y0), point(xR + 1, y0)], -1, point(xR + 1, end))
-  const branch = (from, to, y) => {
-    const step = Math.sign(to - from)
-    for (let x = from; x !== to + step; x += step) {
-      let m = (x === from ? 0 : step > 0 ? 4 : 1) | (x === to ? 0 : step > 0 ? 1 : 4)
-      if (x !== from && x !== to) m |= 16
-      d.tiles.setAt(x, y, m)
-    }
-  }
-  // Each branch reaches into its terminal from the tile beside the chip.
-  const into = (x, y, arm) => d.tiles.setAt(x, y, (d.tiles.at(x, y) ?? 0) | arm)
-  for (let b = 0; b < N; b++) {
-    if (b) branch(xL - 1 - b, xL - 1, A[b].y)
-    into(xL - 1, A[b].y, 1)
-    branch(xL - 1 - N - b, xL - 1, B[b].y)
-    into(xL - 1, B[b].y, 1)
-    if (b) branch(xR + 1 + b, xR + 1, S[b].y)
-    into(xR + 1, S[b].y, 4)
-  }
-  for (let i = 0; i < n; i++) d.nodes.push({ id: 'c' + i, type, x: 0, y: i * h })
-  for (let y = y0 + 1; y < f.top - f.y; y++) d.tiles.setAt(cin.x, y, 10)
-  Object.assign(d.ports, {
-    A: point(left, y0),
-    B: point(left, y0 + N),
-    S: point(right, y0),
-    Cin: point(cin.x, y0),
-    Cout: point(cout.x, end + 1),
-  })
-  d.wires = layout(s, d, library).wires
-  return d
-}
 test('invalid designs reject missing wires, loops and hidden state', () => {
   const s = levels[0],
     nodes = [{ id: 'x', type: 'NOT' }]
@@ -393,9 +326,9 @@ test('course branches, requires both paths at a merge and has no cycles', () => 
     ['OR'],
   )
   wins.OR = true
-  assert.ok(ready(wins).includes(byName.ONEWAY))
-  wins.ONEWAY = true
-  assert.ok(ready(wins, 'ONEWAY').length >= 3)
+  assert.ok(ready(wins).includes(byName.TAP))
+  wins.TAP = true
+  assert.ok(ready(wins, 'TAP').length >= 3)
   wins.AND = true
   assert.ok(!ready(wins).includes(byName.XOR))
   wins.NOR = true
@@ -460,7 +393,17 @@ test('every challenge exposes expected samples before construction', () => {
     )
   }
 })
-test('repeat leaves gaps', () => {
+test('spaced lanes match their hover footprint, and repeat leaves gaps', () => {
+  const a = { x: 2, y: 5 }
+  const paths = lanes([a, { x: 14, y: 5 }], 4, 3)
+  assert.deepEqual(
+    paths.map((p) => p[0]),
+    brushCells(a, 4, false, 3),
+  )
+  assert.deepEqual(
+    paths.map((p) => p[0].y),
+    [5, 8, 11, 14],
+  )
   const part = { nodes: [{ id: 'x', type: 'NOT', x: 0, y: 0 }], ports: {}, tiles: new Tiles() }
   const array = repeatPart(byName.OR, part, {}, 3, 4, 2, 1)
   const f = layout(byName.OR, array, {}).shape
@@ -468,7 +411,7 @@ test('repeat leaves gaps', () => {
 })
 
 test('a diode passes its input forward and keeps joined signals from flowing back', () => {
-  const s = byName.ONEWAY
+  const s = byName.TAP
   const nodes = [{ id: 'd', type: 'DIODE', x: 0, y: 0 }]
   // Y = A | B through the diode, Z = A directly.
   const m = compile(s, { nodes, wires: { 'd.A': 'A', Y: ['d.Y', 'B'], Z: 'A' } }, {})

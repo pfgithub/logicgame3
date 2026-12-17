@@ -125,9 +125,7 @@ function drawCell(g, v, vm, size, mini) {
     )
     const foreground = high && input && !v.inside ? (dark ? '#102131' : 'white') : ink
     if (size >= 14 && !mini) {
-      // Each bit of a bus port is labelled with its name and number.
-      const label = v.width > 1 ? v.name + v.bit : v.name
-      text(g, label, 0, -0.155, Math.min(0.34, 1.2 / label.length), foreground, 750)
+      text(g, v.name, 0, -0.155, Math.min(0.34, 1.2 / v.name.length), foreground, 750)
       if (input && !v.inside) {
         rect(g, -0.25, 0.075, 0.5, 0.235, 0.117, high ? '#b9d1ff' : '#c2cee0')
         dot(g, high ? 0.13 : -0.13, 0.19, 0.09, high ? blue : 'white')
