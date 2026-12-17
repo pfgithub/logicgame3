@@ -851,7 +851,8 @@ function draw() {
       : null
   const areaPreview = drag?.zone && hover ? bounds([drag.zone, hover]) : null
   const invalidArea = areaPreview && !containsLamp(areaPreview, areaLamp)
-  const stretching = drag?.stretch && drag.moved
+  const dragging = drag?.stretch && drag.moved,
+    stretching = dragging && !drag.cut
   render(canvas, {
     board: (stretching && drag.result?.board) || board,
     vm,
@@ -862,14 +863,14 @@ function draw() {
     hoverZone: drag || stamp || tool !== 'select' ? -1 : hoverZone,
     brush,
     preview,
-    selection: stretching ? null : selection,
+    selection: dragging ? null : selection,
     marquee,
     guide,
     loop,
     display,
     failures,
-    handles: stretching ? [] : handles(),
-    box: selection.size && !stretching ? selectionBounds() : null,
+    handles: dragging ? [] : handles(),
+    box: selection.size && !dragging ? selectionBounds() : null,
     bank,
     areaTool: tool === 'zone' || !!currentLamp(),
     areaLamp: areaLamp || currentLamp(),
@@ -887,6 +888,7 @@ function draw() {
     }, 65)
   }
   $('wireTools').hidden = tool !== 'select'
+  controls()
   $('actions').hidden = !(selection.size || stamp) || !!drag
   $('filter').hidden = tool !== 'select'
   inspector()
@@ -922,9 +924,6 @@ function draw() {
         : areaLamp
           ? 'Drag a rectangle around the lamp · Delete resets to one tile'
           : 'Click a lamp, then drag around it · Esc exits'
-      : '') ||
-    (drag?.turns
-      ? shortcut('rotate').toUpperCase() + ' turns · Retrace or Backspace to remove a turn'
       : '') ||
     (hover && detail(board.cells.get(key(hover)))) ||
     (selection.size
@@ -1769,10 +1768,12 @@ canvas.onpointerdown = (e) => {
         owner &&
         $('filter').value !== 'wires' &&
         [...selection].every((k) => board.cells.get(k)?.owner === owner)
-      // A wired part drags along its wires. Ctrl-drag lifts it off instead.
-      if (single && !e.altKey && !(e.ctrlKey || e.metaKey) && isAttached(board, d, owner))
+      // A wired part drags along its wires. Holding Ctrl at any point during the
+      // drag cuts it free instead, and letting go goes back to extending.
+      if (single && !e.altKey && isAttached(board, d, owner)) {
         drag = { p, owner, stretch: stretcher(s, d, lib, owner) }
-      else beginMove(p, e)
+        setCut(e.ctrlKey || e.metaKey)
+      } else beginMove(p, e)
       if (drag) drag.fresh = fresh
     }
   }
@@ -1812,6 +1813,10 @@ canvas.onpointermove = (e) => {
     return
   }
   if (!drag) hoverAction(p, e)
+  if (drag?.stretch) {
+    if (!equal(p, drag.p)) drag.moved = true
+    setCut(e.ctrlKey || e.metaKey)
+  }
   if (drag?.turns) {
     const a = mouse(e)
     drag.cursor = point(cx + a.x / size, cy + a.y / size)
@@ -1828,7 +1833,7 @@ canvas.onpointermove = (e) => {
   if (drag?.zone) return draw()
   if (drag?.erase) sweep(p)
   else if (drag?.repeat) repeatPreview(drag, p, e.shiftKey)
-  else if (drag?.stretch) stretchPreview(drag, p)
+  else if (drag?.stretch && !drag.cut) stretchPreview(drag, p)
   else if (stamp || drag?.part) placement(p)
   else if (drag?.box) marquee = bounds([drag.box, p])
   else if (bank) fanPreview(p)
@@ -1837,6 +1842,48 @@ canvas.onpointermove = (e) => {
     if (pins) preview = { cells: pins, message: 'Release to select ' + pins.length + ' terminals' }
     else wirePreview(drag, p, e.shiftKey)
   }
+  draw()
+}
+const mac = /Mac|iPhone|iPad/.test(navigator.platform)
+// Show the keys that change the drag in progress.
+function controls() {
+  const el = $('controls')
+  const item = (keys, label, on = false) =>
+    `<span class="${on ? 'on' : ''}">${keys.map((k) => '<kbd>' + k + '</kbd>').join('')} ${label}</span>`
+  let html = ''
+  if (drag?.stretch)
+    html =
+      item([mac ? '⌘' : 'Ctrl'], drag.cut ? 'Cutting wires · drop anywhere' : 'Hold to cut wires', drag.cut) +
+      item(['Esc'], 'Cancel')
+  else if (drag?.turns)
+    html =
+      item([shortcut('rotate').toUpperCase()], 'Turn') +
+      item(['⌫'], 'Remove turn') +
+      item(['Esc'], 'Cancel')
+  el.hidden = !html
+  if (el.innerHTML !== html) el.innerHTML = html
+}
+// Switch a wired-part drag between extending its wires and cutting it free.
+// A cut drag is an ordinary move of the part off its wires.
+function setCut(on) {
+  const a = drag
+  if (!a?.stretch || !!a.cut === on) return
+  a.cut = on
+  if (on) {
+    if (!a.lift) {
+      const { part, rest } = layerPatch(selection, true)
+      a.lift = { part: center(part, a.p), rest }
+    }
+    a.part = a.lift.part
+    a.rest = a.lift.rest
+  } else {
+    delete a.part
+    delete a.rest
+  }
+  const p = hover || a.p
+  if (on) placement(p)
+  else stretchPreview(a, p)
+  if (!on && equal(p, a.p)) preview = null
   draw()
 }
 // Lock to the dominant axis, switching only when the other clearly leads.
@@ -1852,9 +1899,7 @@ function stretchPreview(a, p) {
   preview = n
     ? {
         cells: [],
-        message: r.error
-          ? 'Stopped: ' + r.error
-          : 'Release to move · Ctrl-drag lifts the part off its wires',
+        message: r.error ? 'Stopped: ' + r.error : 'Release to move',
       }
     : null
 }
@@ -1879,7 +1924,7 @@ canvas.onpointerup = (e) => {
   }
   if (a.part && !equal(p, a.p)) placement(p)
   drag = null
-  if (a.stretch) {
+  if (a.stretch && !a.cut) {
     preview = null
     if (a.result) {
       commit(a.result.d)
@@ -2083,6 +2128,7 @@ function contact(e, pressed) {
   return true
 }
 window.onkeyup = (e) => {
+  if (drag?.stretch && (e.key === 'Control' || e.key === 'Meta')) return setCut(false)
   if (spaceHeld && e.code === 'Space') {
     spaceHeld = false
     if (!panMoved && !dialog.open && $('map').hidden) $('playClock').click()
@@ -2095,6 +2141,7 @@ window.onblur = () => {
 }
 window.onkeydown = (e) => {
   if (dialog.open) return
+  if (drag?.stretch && (e.key === 'Control' || e.key === 'Meta')) return setCut(true)
   if (!$('map').hidden) {
     if (e.key === 'Escape') $('return').click()
     return
