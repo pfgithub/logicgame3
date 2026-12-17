@@ -1,0 +1,77 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { point as p, initial, layout, paint, lanes } from './grid.mjs'
+import { stretcher, isAttached } from './stretch.mjs'
+import { verify } from './engine.mjs'
+import { levels } from './levels.mjs'
+
+const s = levels[0]
+function wire(d, ...turns) {
+  const e = paint(d, layout(s, d, {}), lanes(turns, 1))
+  e.wires = layout(s, e, {}).wires
+  return e
+}
+// Starter board: A (-5,-2) to Y (5,-2), B at (0,2) wired up into the bus.
+const joined = () => wire(initial(s, true), p(0, 2), p(0, -2))
+const [E, S, W, N] = [0, 1, 2, 3]
+
+test('moving along a wire shortens it in front and extends it behind', () => {
+  const d = joined()
+  const to = stretcher(s, d, {}, 'B')
+  const up = to(N, 1)
+  assert.equal(up.reached, 1)
+  assert.deepEqual(up.d.ports.B, p(0, 1))
+  assert.equal(up.d.tiles['0,2'], undefined)
+  const down = to(S, 3)
+  assert.equal(down.reached, 3)
+  assert.deepEqual(down.d.ports.B, p(0, 5))
+  assert.equal(down.d.tiles['0,3'], 10)
+  assert.deepEqual(verify(s, down.d, {}).table, [0, 1, 1, 1])
+})
+test('moving up stops beside the junction', () => {
+  const to = stretcher(s, joined(), {}, 'B')
+  const r = to(N, 10)
+  assert.equal(r.reached, 3)
+  assert.ok(r.error)
+})
+test('a sideways wire that ends at a junction blocks the move', () => {
+  const r = stretcher(s, joined(), {}, 'B')(E, 1)
+  assert.equal(r.reached, 0)
+  assert.match(r.error, /junction/)
+})
+test('a sideways wire slides to its bend and the bend arm adjusts', () => {
+  // B at (0,2) wired up to (0,0), then right to (3,0) and up into the bus at (3,-2).
+  let d = initial(s, true)
+  d = wire(d, p(0, 2), p(0, 0), p(3, 0), p(3, -2))
+  assert.ok(isAttached(layout(s, d, {}), d, 'B'))
+  const to = stretcher(s, d, {}, 'B')
+  const right = to(E, 2)
+  assert.equal(right.reached, 2)
+  assert.deepEqual(right.d.ports.B, p(2, 2))
+  assert.equal(right.d.tiles['2,0'], 3)
+  assert.equal(right.d.tiles['0,0'], undefined)
+  assert.deepEqual(verify(s, right.d, {}).table, [0, 1, 1, 1])
+  // The arm only has room for two tiles before the next bend.
+  assert.equal(to(E, 5).reached, 2)
+  const left = to(W, 3)
+  assert.equal(left.reached, 3)
+  assert.equal(left.d.tiles['-3,0'], 3)
+  assert.equal(left.d.tiles['-1,0'], 5)
+})
+test('an unwired part reports no attachment', () => {
+  const d = initial(s, true)
+  assert.equal(isAttached(layout(s, d, {}), d, 'B'), false)
+})
+test('an inline gate slides along its wire and keeps both sides connected', () => {
+  const d = initial(s, true)
+  d.nodes.push({ id: 'g1', type: 'NOT', x: -2, y: -2, r: 0 })
+  d.wires = layout(s, d, {}).wires
+  const to = stretcher(s, d, {}, 'g1')
+  const r = to(E, 10)
+  assert.equal(r.reached, 6)
+  assert.equal(r.d.nodes[0].x, 4)
+  assert.equal(r.d.tiles['-2,-2'], 5)
+  assert.equal(r.d.wires.Y, 'g1.Y')
+  // Vertically, the sideways runs reach the terminals before any bend.
+  assert.equal(to(N, 1).reached, 0)
+})

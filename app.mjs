@@ -25,6 +25,7 @@ import {
   place,
 } from './grid.mjs'
 import { route, exposeSlice } from './routing.mjs'
+import { stretcher, isAttached } from './stretch.mjs'
 import { render, value } from './render.mjs'
 import { arrangeLamps, physicalPanel, lampLabel, panelFor } from './panels.mjs'
 import { traceFeedback } from './diagnostics.mjs'
@@ -849,8 +850,9 @@ function draw() {
       : null
   const areaPreview = drag?.zone && hover ? bounds([drag.zone, hover]) : null
   const invalidArea = areaPreview && !containsLamp(areaPreview, areaLamp)
+  const stretching = drag?.stretch && drag.moved
   render(canvas, {
-    board,
+    board: (stretching && drag.result?.board) || board,
     vm,
     cx,
     cy,
@@ -859,14 +861,14 @@ function draw() {
     hoverZone: drag || stamp || tool !== 'select' ? -1 : hoverZone,
     brush,
     preview,
-    selection,
+    selection: stretching ? null : selection,
     marquee,
     guide,
     loop,
     display,
     failures,
-    handles: handles(),
-    box: selection.size ? selectionBounds() : null,
+    handles: stretching ? [] : handles(),
+    box: selection.size && !stretching ? selectionBounds() : null,
     bank,
     areaTool: tool === 'zone' || !!currentLamp(),
     areaLamp: areaLamp || currentLamp(),
@@ -1759,7 +1761,15 @@ canvas.onpointerdown = (e) => {
         selection = $('filter').value === 'wires' ? new Set([key(p)]) : selectionAt(p)
         lastOffset = null
       }
-      beginMove(p, e)
+      const owner = v.owner
+      const single =
+        owner &&
+        $('filter').value !== 'wires' &&
+        [...selection].every((k) => board.cells.get(k)?.owner === owner)
+      // A wired part drags along its wires. Ctrl-drag lifts it off instead.
+      if (single && !e.altKey && !(e.ctrlKey || e.metaKey) && isAttached(board, d, owner))
+        drag = { p, owner, stretch: stretcher(s, d, lib, owner) }
+      else beginMove(p, e)
       if (drag) drag.fresh = fresh
     }
   }
@@ -1815,6 +1825,7 @@ canvas.onpointermove = (e) => {
   if (drag?.zone) return draw()
   if (drag?.erase) sweep(p)
   else if (drag?.repeat) repeatPreview(drag, p, e.shiftKey)
+  else if (drag?.stretch) stretchPreview(drag, p)
   else if (stamp || drag?.part) placement(p)
   else if (drag?.box) marquee = bounds([drag.box, p])
   else if (bank) fanPreview(p)
@@ -1824,6 +1835,25 @@ canvas.onpointermove = (e) => {
     else wirePreview(drag, p, e.shiftKey)
   }
   draw()
+}
+// Lock to the dominant axis, switching only when the other clearly leads.
+function stretchPreview(a, p) {
+  const dx = p.x - a.p.x,
+    dy = p.y - a.p.y
+  if (dx || dy) a.moved = true
+  const lead = a.axis === 'y' ? Math.abs(dx) - Math.abs(dy) : Math.abs(dy) - Math.abs(dx)
+  if (!a.axis || lead > 1) a.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y'
+  const n = a.axis === 'x' ? dx : dy
+  const r = a.stretch(a.axis === 'x' ? (n > 0 ? 0 : 2) : n > 0 ? 1 : 3, Math.abs(n))
+  a.result = r.reached ? r : null
+  preview = n
+    ? {
+        cells: [],
+        message: r.error
+          ? 'Stopped: ' + r.error
+          : 'Release to move · Ctrl-drag lifts the part off its wires',
+      }
+    : null
 }
 function finishWire(a, p, shift) {
   wirePreview(a, p, shift)
@@ -1846,6 +1876,23 @@ canvas.onpointerup = (e) => {
   }
   if (a.part && !equal(p, a.p)) placement(p)
   drag = null
+  if (a.stretch) {
+    preview = null
+    if (a.result) {
+      commit(a.result.d)
+      if (!a.fresh)
+        selection = new Set(
+          [...board.cells].filter(([, v]) => v.owner === a.owner).map(([k]) => k),
+        )
+    } else if (!a.moved) {
+      const cell = board.cells.get(key(p))
+      if (cell?.kind === 'port' && cell.source && !cell.inside) {
+        inspectClick(p)
+        if (a.fresh) selection.clear()
+      }
+    }
+    return draw()
+  }
   if (a.zone) {
     if (a.selecting && equal(a.zone, p)) return draw()
     if (a.resize !== undefined && !containsLamp(bounds([a.zone, p]), areaLamp)) {
