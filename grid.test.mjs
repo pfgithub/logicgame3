@@ -648,3 +648,26 @@ test('a drag at exactly 45° keeps the brush the way it is shown', () => {
   assert.equal(stroke(board, p(3, 3), p(7, 7), 2, 1, true)[0][1].x, 3)
   assert.equal(stroke(board, p(3, 3), p(7, 7), 2, 1, false)[0][1].y, 3)
 })
+test('a turn can end head-on on the ends of wires facing it', () => {
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  const draw = (...a) => (d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), ...a)))
+  draw(p(1, 6), p(1, 0), 3)
+  draw(p(1.4, 5.6), p(10, 5.6), 3)
+  draw(p(7, -6), p(7, -1), 3)
+  draw(p(7, 5), p(7, -1), 3)
+  const nets = tileNets(d.tiles)
+  for (let j = 0; j < 3; j++) assert.equal(nets(j, 0, 1), nets(6 + j, -6, 1))
+  assert.equal(new Set([0, 1, 2].map((j) => nets(j, 0, 1))).size, 3)
+})
+test('carrying wires on into the side of a bundle merges them over its diagonal', () => {
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  const draw = (...a) => (d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), ...a)))
+  draw(p(1, 6), p(1, 0), 3)
+  draw(p(0, -9), p(3, -9), 3)
+  draw(p(1, 0.3), p(1, -10), 3)
+  const nets = tileNets(d.tiles)
+  for (let j = 0; j < 3; j++) assert.equal(nets(j, 6, 3), nets(3, -10 + j, 2))
+  assert.equal(new Set([0, 1, 2].map((j) => nets(j, 6, 3))).size, 3)
+})

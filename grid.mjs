@@ -997,7 +997,16 @@ function check(board, paths) {
   e.paths = paths
   throw e
 }
-function plan(board, f, pointer, n, spacing, vertical) {
+// Ending on wires that run across it, a stroke joins them just as one
+// started there would, keeping to the lanes it started in.
+function ending(board, f, pointer, h, n, spacing, vertical, lanesVertical, count) {
+  const back = lanesVertical ? point(f.x, pointer.y) : point(pointer.x, f.y),
+    r = brush(board, back, n, spacing, vertical)
+  if (r.turns && r.starts.length === count && (r.bundle === null || r.bundle === (lanesVertical ? 'x' : 'y')))
+    return plan(board, back, h, n, spacing, vertical, true)
+  return null
+}
+function plan(board, f, pointer, n, spacing, vertical, reversed = false) {
   const h = point(Math.round(f.x), Math.round(f.y)),
     to = point(Math.round(pointer.x), Math.round(pointer.y))
   let b = brush(board, f, n, spacing, vertical)
@@ -1013,12 +1022,8 @@ function plan(board, f, pointer, n, spacing, vertical) {
   if (!b.along) {
     const end = b.vertical ? to.y : to.x
     if (end === (b.vertical ? h.y : h.x)) return []
-    // Ending on wires that run across it, a stroke joins them just as one
-    // started there would, keeping to the lanes it started in.
-    const back = b.vertical ? point(f.x, pointer.y) : point(pointer.x, f.y),
-      r = brush(board, back, n, spacing, vertical)
-    if (r.turns && r.starts.length === b.starts.length && (r.bundle === null || r.bundle === (b.vertical ? 'x' : 'y')))
-      return plan(board, back, h, n, spacing, vertical)
+    const into = !reversed && ending(board, f, pointer, h, n, spacing, vertical, b.vertical, b.starts.length)
+    if (into) return into
     return b.starts.map((s) => expand([s, b.vertical ? point(s.x, end) : point(end, s.y)]))
   }
   const dx = Math.abs(to.x - h.x),
@@ -1034,6 +1039,8 @@ function plan(board, f, pointer, n, spacing, vertical) {
     const B = b.alongBundle ?? b.bundle,
       end = B === 'x' ? to.x : to.y
     if (end === (B === 'x' ? h.x : h.y)) return []
+    const into = !reversed && ending(board, f, pointer, h, n, spacing, vertical, B === 'y', b.along.length)
+    if (into) return into
     const paths = b.along.map((s) => expand([s, B === 'x' ? point(end, s.y) : point(s.x, end)]))
     paths.designed = true
     return paths
@@ -1079,11 +1086,15 @@ function plan(board, f, pointer, n, spacing, vertical) {
   const lanes = b.starts.map((s, j) => expand([s, meet ? meet[j] : at(A(s), end)]))
   // A lane may cross wires on bridges, but not end on one or pass the end
   // of one, which would join it.
+  // A lane may also end head-on on the end of a wire facing it, carrying
+  // that wire on.
   for (const lane of lanes) {
-    const last = tiles(lane.at(-1))
-    if (!meet && last && !trim.has(key(last)) && last.kind === 'wire')
+    const last = tiles(lane.at(-1)),
+      i = dirs.findIndex((v) => v.x === Math.sign(lane[1].x - lane[0].x) && v.y === Math.sign(lane[1].y - lane[0].y)),
+      headOn = last?.kind === 'wire' && !last.inside && !(last.mask & bridge) && (last.mask & 15) === 1 << i
+    if (!meet && !headOn && last && !trim.has(key(last)) && last.kind === 'wire')
       throw Error('The wires would end on another wire here.')
-    for (const p of lane.slice(1, meet ? -1 : undefined)) {
+    for (const p of lane.slice(1, meet || headOn ? -1 : undefined)) {
       const w = tiles(p)
       if (w?.kind !== 'wire' || w.inside || trim.has(key(p))) continue
       const m = w.mask & 15
