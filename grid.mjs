@@ -103,7 +103,7 @@ export function bounds(points) {
 // Which way a part's side faces: 'out', 'in' or null for a blank side.
 // Switches and constants output on every side, level outputs and lamps take
 // input on every side, NOT and Delay run from their back to their front, and
-// a chip exposes its terminals on the outward faces of its edge.
+// a chip's terminal is open on every side not wired inside the chip.
 export function side(cell, i) {
   if (!cell || cell.kind === 'wire') return null
   if (cell.inside) return cell.pin && cell.faces & (1 << i) ? (cell.source ? 'in' : 'out') : null
@@ -182,13 +182,9 @@ export function layout(s, d, lib) {
       }
       if (v.zone) cell.zone = turnZone(v.zone, n)
       if ((v.kind === 'port' && !v.inside) || v.exportAs) {
-        cell.faces = turn(
-          (v.x === f.right ? 1 : 0) |
-            (v.y === f.bottom ? 2 : 0) |
-            (v.x === f.left ? 4 : 0) |
-            (v.y === f.top ? 8 : 0),
-          n,
-        )
+        // A terminal is open on every side that is not wired inside the chip,
+        // including sides that face an empty notch of the chip's rectangle.
+        cell.faces = 15 & ~cell.internal
         cell.pin = n.id + '.' + (v.exportAs || v.name)
         delete cell.exportAs
         pins.push([cell.pin, !v.source])

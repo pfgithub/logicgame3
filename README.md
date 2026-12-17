@@ -10,7 +10,7 @@ Open **Levels** to see the 55 challenges. Each connection points from an earlier
 
 Drag from the top edge of B to the wire between A and Y. A dot marks the junction, which combines signals with OR. Blue means 1.
 
-**Connections work by touch.** Every side of a part is an input, an output or blank. Switches, Low and High output on every side. Level outputs and lamps take input on every side. NOT and Delay take input on the back and output on the front. A chip's terminals face out from its edge. An output touching an input connects, with no wire needed. A wire connects where its end faces an input or output side. A wire running past a part, or ending against a blank side, does not connect. Wires never run under parts.
+**Connections work by touch.** Every side of a part is an input, an output or blank. Switches, Low and High output on every side. Level outputs and lamps take input on every side. NOT and Delay take input on the back and output on the front. A chip's terminal connects on every side that is not wired inside the chip, including a side facing an empty corner of the chip. An output touching an input connects, with no wire needed. A wire connects where its end faces an input or output side. A wire running past a part, or ending against a blank side, does not connect. Wires never run under parts.
 
 **Crossing wires** is a single stroke. Drag straight through an existing wire to make an insulated bridge. Stop on a wire to join it. Click a bridge or a four-way junction to switch between them. Hover over a bridge to inspect both signals. Erasing along one lane leaves the other connected.
 

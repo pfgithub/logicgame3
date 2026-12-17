@@ -290,3 +290,35 @@ test('aligning old adder pins maintains connected signals', () => {
   assert.equal(aligned.ports.Cin.y, layout(s, aligned, {}).shape.top)
   assert.equal(exposeSlice(s, aligned, {}), aligned)
 })
+test('a chip terminal connects to a part sitting in the empty corner of the chip', () => {
+  // From a reported XOR: Y sits in the lower AND's empty top-right corner,
+  // directly above that chip's Y terminal.
+  const and = { name: 'AND', ins: ['A', 'B'], outs: ['Y'], fn: (x) => +(x === 3) }
+  const inner = {
+    ...empty(),
+    ports: { A: p(-5, -1), B: p(-5, 0), Y: p(-1, 0) },
+    nodes: [
+      { id: 'g1', type: 'NOT', x: -4, y: -1 },
+      { id: 'g2', type: 'NOT', x: -4, y: 0 },
+      { id: 'g3', type: 'NOT', x: -2, y: 0 },
+    ],
+    tiles: { '-3,-1': 6, '-3,0': 13 },
+  }
+  inner.wires = layout(and, inner, {}).wires
+  const lib = { c5: verify(and, inner, {}) }
+  const s = levels[3]
+  const d = {
+    ...empty(),
+    ports: { A: p(-5, -2), B: p(-5, -1), Y: p(2, 0) },
+    nodes: [
+      { id: 'g1', type: 'c5', x: 0, y: -2 },
+      { id: 'g2', type: 'c5', x: 0, y: 0 },
+      { id: 'g3', type: 'NOT', x: -3, y: 1 },
+      { id: 'g4', type: 'NOT', x: -3, y: -1 },
+    ],
+    tiles: { '-4,-1': 31, '-5,0': 9, '-4,0': 31, '-3,0': 5, '-4,-2': 7, '-3,-2': 5, '-4,1': 9 },
+  }
+  d.wires = layout(s, d, lib).wires
+  assert.deepEqual([d.wires.Y].flat().sort(), ['g1.Y', 'g2.Y'])
+  assert.deepEqual(verify(s, d, lib).table, [0, 1, 1, 0])
+})

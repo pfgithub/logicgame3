@@ -2,7 +2,7 @@
   "name": "relay",
   "private": true,
   "scripts": {
-    "start": "python3 -m http.server 8765 --bind 0.0.0.0",
+    "start": "python3 serve.py 8765",
     "test": "node --test"
   }
 }
