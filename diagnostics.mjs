@@ -31,8 +31,11 @@ export function traceFeedback(board) {
   for (const [k, c] of board.cells)
     for (let i = 0; i < 2; i++) {
       if (!((c.mask | c.internal) & (1 << i))) continue
+      // Both sides must conduct: a wire can end against a blank side.
+      const n = board.cells.get(key(step(c, i)))
+      if (!n || !((n.mask | n.internal) & (1 << (i + 2)))) continue
       const a = parts.get(k)[i],
-        b = parts.get(key(step(c, i)))?.[i + 2]
+        b = parts.get(key(n))?.[i + 2]
       if (b) {
         a.links.push(b)
         b.links.push(a)

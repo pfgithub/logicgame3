@@ -1,15 +1,16 @@
 import { primitives } from './engine.mjs'
-import { empty, layout, paint, point, key, step, bridge } from './grid.mjs'
+import { empty, layout, paint, point, key, step, bridge, side } from './grid.mjs'
 
 // Search the shortest legal connection. A used track can only be crossed
 // straight through. A source/destination can reuse its existing branch.
+// Parts are never crossed: a route leaves and enters them through a terminal side.
 export function route(board, start, end, limit = 14000) {
   const cells = board.cells,
     queue = [{ p: start }],
     seen = new Set([key(start)])
   const goal = key(end)
-  const allowed = (v, i) =>
-    !v || (v.inside ? v.pin && !(v.internal & (1 << i)) : !v.input || v.dir % 2 === i % 2)
+  const part = (v) => v && (v.kind !== 'wire' || v.inside)
+  const allowed = (v, i) => !part(v) || !!side(v, i)
   for (let j = 0; j < queue.length && j < limit; j++) {
     const item = queue[j],
       p = item.p,
@@ -33,7 +34,7 @@ export function route(board, start, end, limit = 14000) {
       if (seen.has(id) || !allowed(next, i ^ 2)) continue
       let force
       if (id !== goal && next) {
-        if (next.kind !== 'wire' || next.inside) continue
+        if (part(next)) continue
         if (next.mask === (i % 2 ? 5 : 10)) force = i
         else if (!(v?.mask & (1 << i))) continue
         else if (next.mask & bridge) force = i
@@ -157,8 +158,18 @@ export function exposeSlice(s, design, lib) {
         const view = layout(s, d, lib),
           start = d.ports[name]
         const path = route(view, start, target)
-        if (!path) throw Error(fail)
+        if (!path || path.length < 2) throw Error(fail)
         d = paint(d, view, [path])
+        // The terminal moves to the end of its new wire. The tile it leaves
+        // joins the new wire to every wire end that faced the terminal.
+        delete d.tiles[key(target)]
+        let mask = 0
+        for (let i = 0; i < 4; i++) {
+          const q = step(start, i)
+          if ((q.x === path[1].x && q.y === path[1].y) || d.tiles[key(q)] & (1 << ((i + 2) % 4)))
+            mask |= 1 << i
+        }
+        d.tiles[key(start)] = mask
         d.ports[name] = target
       }
       const after = layout(s, d, lib)

@@ -1,4 +1,4 @@
-import { dirs, bridge, key, unpack } from './grid.mjs'
+import { dirs, bridge, key, unpack, side } from './grid.mjs'
 let dark,
   blue = '#245ffd',
   ink = '#203353',
@@ -378,12 +378,14 @@ export function render(
   }
   if (hover && !preview && !mini) {
     const v = board.cells.get(key(hover))
-    if (v && (v.pin || (v.kind === 'gate' && !v.inside)) && size >= 20)
+    // Outputs show a solid dot and inputs a ring.
+    if (v && v.kind !== 'wire' && size >= 20)
       dirs.forEach((a, i) => {
-        if ((v.input && i % 2 !== v.dir % 2) || v.internal & (1 << i)) return
+        const way = side(v, i)
+        if (!way) return
         const r = i === hoverZone ? 1.8 : 1
         dot(g, v.x + a.x * 0.46, v.y + a.y * 0.46, (3.6 * r) / size, '#298aff')
-        dot(g, v.x + a.x * 0.46, v.y + a.y * 0.46, (1.8 * r) / size, 'white')
+        if (way === 'in') dot(g, v.x + a.x * 0.46, v.y + a.y * 0.46, (1.8 * r) / size, 'white')
       })
     else if (v && hoverZone >= 0 && size >= 20) {
       const a = dirs[hoverZone]

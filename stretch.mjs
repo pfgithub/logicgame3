@@ -8,19 +8,18 @@ import { point, key, dirs, step, layout } from './grid.mjs'
 const opposite = (i) => (i + 2) % 4
 const straight = (i) => (1 << i) | (1 << opposite(i))
 
-// Cells of one part and the wire edges that leave it.
+// Cells of one part and the wire ends that face it.
 function footprintOf(board, d, owner) {
   const cells = [...board.cells.values()].filter((v) => v.owner === owner)
   const keys = new Set(cells.map(key))
   const attachments = []
-  for (const c of cells) {
-    const m = d.tiles[key(c)] || 0
+  for (const c of cells)
     for (let j = 0; j < 4; j++) {
-      if (!(m & (1 << j))) continue
-      const n = step(c, j)
-      if (!keys.has(key(n))) attachments.push({ c, j, n })
+      const n = step(c, j),
+        v = board.cells.get(key(n))
+      if (v?.kind === 'wire' && !v.inside && d.tiles[key(n)] & (1 << opposite(j)))
+        attachments.push({ c, j, n })
     }
-  }
   return { cells, keys, attachments }
 }
 
@@ -47,11 +46,6 @@ export function stretchStep(s, d, lib, board, owner, i) {
     const k = key(p)
     if (writes.has(k)) throw Error('The wires would overlap.')
     writes.set(k, mask)
-  }
-  // The part's own wire edges travel with it.
-  for (const c of cells) {
-    const k = key(c)
-    if (Object.hasOwn(d.tiles, k)) removes.add(k)
   }
   for (const { c, j, n } of attachments) {
     if (j === i) {
@@ -88,13 +82,12 @@ export function stretchStep(s, d, lib, board, owner, i) {
       }
     }
   }
-  for (const c of cells) {
-    const k = key(c)
-    if (Object.hasOwn(d.tiles, k)) write(shift(c), d.tiles[k])
-  }
   // New positions must be free, or freed by this same move.
   const free = (k) => keys.has(k) || removes.has(k) || (!board.cells.has(k) && !d.tiles[k])
-  for (const c of cells) if (!free(key(shift(c)))) throw Error('Something is in the way.')
+  for (const c of cells) {
+    const k = key(shift(c))
+    if (!free(k) || writes.has(k)) throw Error('Something is in the way.')
+  }
   for (const k of writes.keys()) if (!free(k)) throw Error('A sliding wire would hit something.')
   const tiles = { ...d.tiles }
   for (const k of removes) delete tiles[k]

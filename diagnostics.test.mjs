@@ -26,18 +26,11 @@ function wire(s, d, lib, ...turns) {
   return next
 }
 const gate = (type, x = 0, y = 0, id = 'g') => ({ id, x, y, type })
+// A touches the NOT's input and the NOT's output touches Y. No wire needed.
 function inverter() {
-  return verify(
-    simple,
-    wire(
-      simple,
-      { ...empty(), ports: { A: p(-1, 0), Y: p(1, 0) }, nodes: [gate('NOT')] },
-      {},
-      p(-1, 0),
-      p(1, 0),
-    ),
-    {},
-  )
+  const d = { ...empty(), ports: { A: p(-1, 0), Y: p(1, 0) }, nodes: [gate('NOT')] }
+  d.wires = layout(simple, d, {}).wires
+  return verify(simple, d, {})
 }
 
 test('feedback follows the gate through an insulated crossing and ignores downstream branches', () => {
@@ -85,11 +78,11 @@ test('feedback through an unrelated folded input is not reported', () => {
   )
   assert.equal(vm.run(1), 1)
 })
-test('a passive lamp reads an existing track and stays live in a folded copy', () => {
+test('a probe lamp on a branch reads the track and stays live in a folded copy', () => {
   const spec = { ...simple, fn: (x) => x }
   let d = wire(spec, { ...empty(), ports: { A: p(-2, 0), Y: p(2, 0) } }, {}, p(-2, 0), p(2, 0))
-  d.nodes.push(gate('LAMP'))
-  d.wires = layout(spec, d, {}).wires
+  d.nodes.push(gate('LAMP', 0, 1))
+  d = wire(spec, d, {}, p(0, 0), p(0, 1))
   const lib = { test: verify(spec, d, {}) }
   assert.equal(compile(spec, d, {}).operations, 0)
   const pair = { ...empty(), ports: { A: p(-3, 0), Y: p(3, 0) }, nodes: [gate('test')] }
@@ -99,7 +92,7 @@ test('a passive lamp reads an existing track and stays live in a folded copy', (
     vm.run(bit)
     assert.equal(value(board.lamps[0], vm), !!bit)
   }
-  d.nodes.push(gate('LAMP', 1, 0, 'b'))
+  d.nodes.push(gate('LAMP', 1, 1, 'b'))
   assert.equal(layout(spec, d, {}).lamps.length, 2)
 })
 test('objective lamps are spaced, ordered physically and can be supplied by chips', () => {

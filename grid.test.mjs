@@ -72,18 +72,35 @@ test('one stroke can connect eight adjacent gates without shorting', () => {
   const vm = compile(s, d, {})
   for (let x = 0; x < 256; x++) assert.equal(vm.run(x), 255 - x)
 })
-test('aligned gates split a painted wire and reject perpendicular tracks or overlapping parts', () => {
+test('wires that end at a gate connect its input and output sides only', () => {
   const s = levels[0],
     d = initial(s)
   d.nodes.push({ id: 'n', type: 'NOT', x: 0, y: 0 })
-  const connected = wire(s, d, p(-5, 0), p(5, 0))
+  assert.throws(() => wire(s, d, p(-5, 0), p(5, 0)), /pass through/)
+  let connected = wire(s, d, p(-5, 0), p(0, 0))
+  connected = wire(s, connected, p(0, 0), p(5, 0))
   assert.deepEqual(connected.wires, { 'n.A': 'B', Y: 'n.Y' })
   const vm = compile(s, connected, {})
   assert.equal(vm.run(0), 1)
   assert.equal(vm.run(2), 0)
-  assert.throws(() => wire(s, d, p(0, 0), p(0, 3)), /edges/)
+  // A wire ending against the gate's blank side stays unconnected.
+  assert.deepEqual(wire(s, connected, p(0, 0), p(0, 3)).wires, connected.wires)
   d.ports.A = p(0, 0)
   assert.throws(() => layout(s, d, {}), /occupied/)
+})
+test('touching parts connect output to input without a wire', () => {
+  const s = levels[0],
+    d = initial(s)
+  Object.assign(d.ports, { B: p(-1, 0), Y: p(1, 0) })
+  d.nodes.push({ id: 'n', type: 'NOT', x: 0, y: 0 })
+  assert.deepEqual(layout(s, d, {}).wires, { 'n.A': 'B', Y: 'n.Y' })
+  // Turned around, output faces output and input faces input: nothing joins.
+  d.nodes[0].r = 2
+  assert.deepEqual(layout(s, d, {}).wires, {})
+  // A switch beside a level output drives it directly from any side.
+  d.nodes = []
+  d.ports.B = p(1, -1)
+  assert.deepEqual(layout(s, d, {}).wires, { Y: 'B' })
 })
 test('folded components expose live signals inside nested copies', () => {
   const s = levels[1],
@@ -124,7 +141,8 @@ test('folded components expose live signals inside nested copies', () => {
     assert.equal(value(gate, vm), !i)
     assert.equal(value(gate, vm, true), !!i)
   }
-  assert.throws(() => paint(parent, world, lanes([p(1, 3), p(1, 0)], 1)), /exposed/)
+  const poked = paint(parent, world, lanes([p(1, 3), p(1, 0)], 1))
+  assert.deepEqual(layout(s, poked, lib).wires, world.wires)
   assert.equal(footprint(s, t, lib).w, 15)
 })
 test('moving a selection rotates its edges and detaches external wires', () => {
@@ -186,39 +204,39 @@ test('brush aligns offset eight-bit banks in one gesture', () => {
   const vm = compile(s, e, {})
   for (let x = 0; x < 256; x++) assert.equal(vm.run(x), x)
 })
-test('placing and lifting inline parts preserves wiring, including on rotation failure', () => {
+test('a gate placed in a gap joins the wire ends and lifting it leaves the gap', () => {
   const s = levels[0],
     base = initial(s, true)
+  assert.throws(
+    () => layout(s, place(base, { ...empty(), nodes: [{ type: 'NOT', id: 'n', x: 0, y: 0 }] }, p(2, -2)), {}),
+    /under a part/,
+  )
+  const gap = structuredClone(base)
+  delete gap.tiles['2,-2']
   for (const type of ['NOT', 'DELAY']) {
     const part = { ...empty(), nodes: [{ type, id: 'n', x: 0, y: 0 }] }
-    const placed = place(base, part, p(2, -2))
+    const placed = place(gap, part, p(2, -2))
     const board = layout(s, placed, {})
     assert.deepEqual(board.wires, {
       ['g1.' + (type === 'NOT' ? 'A' : 'D')]: 'A',
       Y: type === 'NOT' ? 'g1.Y' : 'g1.Q',
     })
     const { rest, part: lifted } = patch(placed, board, new Set(['2,-2']))
-    assert.deepEqual(rest.tiles, base.tiles)
-    assert.equal(layout(s, rest, {}).wires.Y, 'A')
-    const rotated = place(rest, lifted, { ...p(0, -4), r: 1 })
-    assert.throws(() => layout(s, rotated, {}), /Align/)
-    assert.deepEqual(rest.tiles, base.tiles)
-    assert.deepEqual(patch(placed, board, new Set(['2,-2']), false).rest.tiles, base.tiles)
+    assert.deepEqual(rest.tiles, gap.tiles)
+    assert.equal(layout(s, rest, {}).wires.Y, undefined)
+    // Turned across the gap, both wire ends face blank sides.
+    const rotated = place(rest, lifted, { ...p(2, -2), r: 1 })
+    assert.deepEqual(layout(s, rotated, {}).wires, {})
   }
 })
-test('vertical tracks accept rotated gates but bends, junctions and bridges reject them', () => {
+test('a gate in a vertical gap connects once it faces along the wire', () => {
   const s = levels[0],
-    d = wire(s, initial(s, true), p(0, 2), p(0, -4))
+    d = wire(s, initial(s, true), p(0, 2), p(0, -2))
+  delete d.tiles['0,0']
   const not = { ...empty(), nodes: [{ type: 'NOT', id: 'n', x: 0, y: 0 }] }
-  assert.throws(() => layout(s, place(d, not, p(0, 0)), {}), /Align/)
+  assert.equal(layout(s, place(d, not, p(0, 0)), {}).wires['g1.A'], undefined)
   const placed = place(d, not, { ...p(0, 0), r: 3 })
   assert.equal(layout(s, placed, {}).wires['g1.A'], 'B')
-  assert.throws(() => layout(s, place(d, not, p(0, -2)), {}), /bridge/)
-  for (const mask of [3, 7, 15]) {
-    const turn = structuredClone(d)
-    turn.tiles['0,-2'] = mask
-    assert.throws(() => layout(s, place(turn, not, p(0, -2)), {}), /Align/)
-  }
 })
 test('hover includes the first tile of every painted lane in either direction', () => {
   for (const width of [1, 2, 4, 8, 16])

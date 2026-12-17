@@ -62,8 +62,9 @@ test('an unwired part reports no attachment', () => {
   const d = initial(s, true)
   assert.equal(isAttached(layout(s, d, {}), d, 'B'), false)
 })
-test('an inline gate slides along its wire and keeps both sides connected', () => {
+test('a gate in a gap slides along its wire and keeps both sides connected', () => {
   const d = initial(s, true)
+  delete d.tiles['-2,-2']
   d.nodes.push({ id: 'g1', type: 'NOT', x: -2, y: -2, r: 0 })
   d.wires = layout(s, d, {}).wires
   const to = stretcher(s, d, {}, 'g1')

@@ -23,6 +23,7 @@ import {
   erase,
   patch,
   place,
+  side,
 } from './grid.mjs'
 import { route, exposeSlice } from './routing.mjs'
 import { stretcher, isAttached } from './stretch.mjs'
@@ -52,7 +53,7 @@ const readSave = (name) =>
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => resolve(null)
   })
-const db = (await readSave('workbench-v2')) || {
+const db = (await readSave('workbench-v3')) || {
   level: 0,
   drafts: {},
   lib: {},
@@ -149,7 +150,7 @@ function save() {
   tx.oncomplete = () => {
     $('saved').innerHTML = '<i></i>Saved locally'
   }
-  tx.objectStore('game').put(db, 'workbench-v2')
+  tx.objectStore('game').put(db, 'workbench-v3')
 }
 function load(i) {
   stopClock()
@@ -703,7 +704,7 @@ function update(visualOnly = false) {
     ['Lamps', board.lamps.length],
     [
       'Wire tiles',
-      cells.filter((v) => v.kind === 'wire' || (v.kind === 'gate' && (v.mask || v.internal))).length,
+      cells.filter((v) => v.kind === 'wire').length,
     ],
     ['Bridges', cells.filter((v) => (v.internal | v.mask) & bridge).length],
     ['NOT gates', cells.filter((v) => v.type === 'NOT').length],
@@ -1489,7 +1490,7 @@ function layerPatch(keys, ports = true) {
   const filter = $('filter').value
   if (filter === 'parts') keys = new Set([...keys].filter((k) => board.cells.get(k)?.owner))
   if (filter !== 'wires') return patch(d, board, keys, ports)
-  // Select only the track, including portions underneath components.
+  // Select only the wire tiles.
   const cells = new Map(
     [...board.cells].map(([k, v]) => [k, { ...v, inside: false, kind: 'wire', owner: null }]),
   )
@@ -1629,13 +1630,13 @@ function zoneAt(p, e) {
   if (Math.max(Math.abs(dx), Math.abs(dy)) <= 0.3) return -1
   return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 0 : 2) : dy > 0 ? 1 : 3
 }
-// Edges that accept a wire. Inline gates only connect along their axis and a
-// chip only exposes terminal edges that are not wired inside.
+// Edges that accept a wire: a wire anywhere, a part on its input and output sides.
 function sockets(v) {
   if (!v) return 0
-  if (v.inside) return v.pin ? 15 & ~v.internal : 0
-  if (v.kind === 'gate' && v.input) return (1 << v.dir) | (1 << ((v.dir + 2) % 4))
-  return 15
+  if (v.kind === 'wire') return v.inside ? 0 : 15
+  let m = 0
+  for (let i = 0; i < 4; i++) if (side(v, i)) m |= 1 << i
+  return m
 }
 // Pressing an edge with a socket starts a wire. A wire tile branches from
 // anywhere until it is selected, after which its center moves it.

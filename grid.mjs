@@ -30,7 +30,7 @@ export function initial(s, starter = false) {
   if (s.panel) return arrangeLamps(s, d)
   if (starter) {
     d.ports = { A: point(-5, -2), Y: point(5, -2), B: point(0, 2) }
-    for (let x = -5; x <= 5; x++) d.tiles[x + ',-2'] = x === -5 ? 1 : x === 5 ? 4 : 5
+    for (let x = -4; x <= 4; x++) d.tiles[x + ',-2'] = 5
   }
   return d
 }
@@ -100,15 +100,17 @@ export function bounds(points) {
     h: bottom - top + 1,
   }
 }
-// A gate splits a compatible track into input and output nets. The edges
-// themselves belong to the wire layer, regardless of placement order.
-function checkTrack(cell, mask) {
-  if (cell.inside && (!cell.pin || mask & cell.internal))
-    throw Error('Use an exposed edge of a chip terminal.')
-  if (cell.kind === 'wire') return
-  if (mask & bridge) throw Error('A bridge needs both wire directions.')
-  if (cell.input && mask & ~(cell.dir % 2 ? 10 : 5))
-    throw Error('Align the gate edges with the wire · R to rotate')
+// Which way a part's side faces: 'out', 'in' or null for a blank side.
+// Switches and constants output on every side, level outputs and lamps take
+// input on every side, NOT and Delay run from their back to their front, and
+// a chip exposes its terminals on the outward faces of its edge.
+export function side(cell, i) {
+  if (!cell || cell.kind === 'wire') return null
+  if (cell.inside) return cell.pin && cell.faces & (1 << i) ? (cell.source ? 'in' : 'out') : null
+  if (cell.kind === 'port') return cell.source ? 'out' : 'in'
+  if (cell.kind === 'lamp') return 'in'
+  if (!cell.input || i === cell.dir) return 'out'
+  return (i + 2) % 4 === cell.dir ? 'in' : null
 }
 const cache = new WeakMap()
 export function blueprint(c, lib) {
@@ -143,7 +145,9 @@ export function layout(s, d, lib) {
   }
   for (const n of d.nodes) {
     if (n.type === 'LAMP') {
-      put({ ...n, kind: 'lamp', lamp: true, owner: n.id })
+      const pin = n.id + '.in'
+      put({ ...n, kind: 'lamp', lamp: true, owner: n.id, pin })
+      pins.push([pin, false])
       continue
     }
     const c = lib[n.type]
@@ -193,26 +197,12 @@ export function layout(s, d, lib) {
       put(cell)
     }
   }
+  // Wires never share a tile with a part. A wire end facing a part's input or
+  // output side connects to it, and parts connect where an output touches an
+  // input. Anything else that touches stays apart.
   for (const [k, mask] of Object.entries(d.tiles)) {
-    if (!cells.has(k)) put({ ...unpack(k), kind: 'wire' })
-    const v = cells.get(k)
-    checkTrack(v, mask)
-    v.mask = mask
-  }
-  // Only facing perimeter pins dock. Derive contacts anew on each move,
-  // leaving the player's wire layer untouched.
-  for (const a of cells.values()) {
-    if (!a.pin || !a.inside) continue
-    for (let i = 0; i < 4; i++) {
-      const edge = 1 << i,
-        opposite = 1 << ((i + 2) % 4)
-      if (!(a.faces & edge)) continue
-      const b = cells.get(key(step(a, i)))
-      if (!b?.pin || b.owner === a.owner) continue
-      if (b.inside ? !(b.faces & opposite) || a.source === b.source : a.source !== b.source) continue
-      a.mask = (a.mask || 0) | edge
-      b.mask = (b.mask || 0) | opposite
-    }
+    if (cells.has(k)) throw Error('A wire cannot run under a part.')
+    put({ ...unpack(k), kind: 'wire', mask })
   }
   const parents = new Map(),
     drivers = new Map()
@@ -222,26 +212,41 @@ export function layout(s, d, lib) {
     if (k !== root) parents.set(k, root)
     return root
   }
+  function join(a, b) {
+    a = find(a)
+    b = find(b)
+    if (a !== b) parents.set(b, a)
+  }
   function channel(cell, i) {
     if (cell.pin) return cell.pin
-    if (cell.kind === 'gate') {
-      if (!cell.input || cell.dir === i) return cell.out
-      if ((i + 2) % 4 === cell.dir) return cell.input
-      throw Error('Connect the left or right edge of the gate, or rotate it.')
-    }
+    if (cell.kind === 'gate') return cell.input && i !== cell.dir ? cell.input : cell.out
     return '@' + key(cell) + (cell.mask & bridge && i % 2 ? 'v' : '')
   }
+  const links = new Map()
+  const link = (cell, i) => links.set(cell, (links.get(cell) || 0) | (1 << i))
   for (const cell of cells.values()) {
-    if (!cell.mask) continue
-    for (let i = 0; i < 4; i++)
-      if (cell.mask & (1 << i)) {
-        const neighbor = cells.get(key(step(cell, i)))
-        if (!(neighbor?.mask & (1 << ((i + 2) % 4)))) throw Error('Unpaired tile edge')
-        const a = find(channel(cell, i)),
-          b = find(channel(neighbor, (i + 2) % 4))
-        if (a !== b) parents.set(b, a)
+    if (cell.inside && !cell.pin) continue
+    for (let i = 0; i < 4; i++) {
+      const o = (i + 2) % 4,
+        n = cells.get(key(step(cell, i)))
+      if (!n) continue
+      if (cell.kind === 'wire') {
+        if (!(cell.mask & (1 << i))) continue
+        if (n.kind === 'wire' && !n.inside) {
+          if (!(n.mask & (1 << o))) throw Error('Unpaired tile edge')
+          join(channel(cell, i), channel(n, o))
+        } else if (side(n, o)) {
+          join(channel(cell, i), channel(n, o))
+          link(n, o)
+        }
+      } else if (n.owner !== cell.owner && side(cell, i) === 'out' && side(n, o) === 'in') {
+        join(channel(cell, i), channel(n, o))
+        link(cell, i)
+        link(n, o)
       }
+    }
   }
+  for (const [cell, m] of links) cell.mask = m
   for (const [name, source] of pins)
     if (source) {
       const k = find(name)
@@ -349,11 +354,9 @@ export function paint(d, board, paths) {
       if (!mask) continue
       const existing = tiles[k] || 0
       if ((cell && cell.kind !== 'wire') || cell?.inside) {
-        if (cell.lamp && ((existing === 5 && mask === 10) || (existing === 10 && mask === 5)))
-          throw Error('Cross beside the lamp or end the wire on it to join.')
-        checkTrack(cell, existing | mask)
-        if (j && j < path.length - 1 && mask !== 5 && mask !== 10)
-          throw Error('Only straight wires can run through components.')
+        // A stroke may start or end at a part, where its neighbor's end faces it.
+        if (j && j < path.length - 1) throw Error('A wire cannot pass through a part.')
+        continue
       } else if ((mask === 5 && existing === 10) || (mask === 10 && existing === 5)) mask |= bridge
       else if (existing & bridge && mask !== 5 && mask !== 10 && j && j < path.length - 1)
         throw Error('A bridge must stay straight.')

@@ -10,9 +10,11 @@ Open **Levels** to see the 55 challenges. Each connection points from an earlier
 
 Drag from the top edge of B to the wire between A and Y. A dot marks the junction, which combines signals with OR. Blue means 1.
 
+**Connections work by touch.** Every side of a part is an input, an output or blank. Switches, Low and High output on every side. Level outputs and lamps take input on every side. NOT and Delay take input on the back and output on the front. A chip's terminals face out from its edge. An output touching an input connects, with no wire needed. A wire connects where its end faces an input or output side. A wire running past a part, or ending against a blank side, does not connect. Wires never run under parts.
+
 **Crossing wires** is a single stroke. Drag straight through an existing wire to make an insulated bridge. Stop on a wire to join it. Click a bridge or a four-way junction to switch between them. Hover over a bridge to inspect both signals. Erasing along one lane leaves the other connected.
 
-Drag a component from the sidebar onto the board to place one. If it does not fit, nothing is placed. Click a component instead to keep it on the cursor and place copies until you press Escape or choose another tool. NOT and Delay take input on the left and drive the right edge. Drop either gate on a straight wire or draw the wire through the gate. Press R to align it with a vertical wire. A bend, junction or bridge cannot hold an inline gate.
+Drag a component from the sidebar onto the board to place one. If it does not fit, nothing is placed. Click a component instead to keep it on the cursor and place copies until you press Escape or choose another tool. NOT and Delay take input on the left and drive the right edge. To put one in a wire, leave a gap and place it there, or place it at a wire's end. Press R to turn it. A stroke can start or end at a part but cannot pass through one.
 
 There is no separate wire tool. Each tile has five parts: a center and four edges. Drag a part's center to move it, or click an input's center to toggle it. Drag an edge with a connection point to start a wire. Those edges are highlighted as you hover. NOT and Delay only connect on their input and output sides. A chip only connects on its terminal edges. Drag anywhere on an unselected wire to branch from it. Click a wire to select it, then drag its center to move it. Box-select on empty space and use Shift to extend or reduce the selection. Dragging a single part does not leave it selected.
 
@@ -20,7 +22,7 @@ A part with wires attached keeps them when you drag it. The move locks to one ax
 
 A wire stroke runs straight along one axis, set by the edge you pressed or by your first movement from a wire. The pointer only sets how far it goes. Press R to turn at the current end and continue along the other axis. Move back along an earlier run, or press Backspace, to remove the turns after it. Bends are only added on request, so strokes stay predictable when you are zoomed out.
 
-Right-drag over wire tiles to erase them. The layer filter isolates components or wires. Ctrl-dragging or deleting a gate leaves the wire underneath connected. Erasing the wire leaves the gate in place. Box-select the wire tiles too if you want to move them together. Saved chips keep their physical cells, including nested chips. You can build in the empty spaces. Connect to violet terminals on an unused edge.
+Right-drag over wire tiles to erase them. The layer filter isolates components or wires. Ctrl-dragging or deleting a part leaves the wires that faced it in place. Erasing a wire leaves the part in place. Box-select the wire tiles too if you want to move them together. Saved chips keep their physical cells, including nested chips. You can build in the empty spaces. Connect to violet terminals on an unused edge.
 
 | Control | Action |
 | --- | --- |
@@ -65,7 +67,7 @@ Use **Pitch** to space lanes 1–128 tiles apart. A pitch of 3 leaves two free t
 
 ## Building with copies
 
-Drag the blue plus handle on a selection to repeat it in either direction or in two dimensions. Hold Shift to adjust gaps or type a count. For precise control, choose a chip or select a region, then open **Array**. Set rows, columns and gaps. Click **Preview array** and place the whole group in one edit. With no gap, an output on one chip’s boundary connects to a facing input on its neighbor. Level terminals can also dock with matching chip pins. Moving the parts apart breaks the contact.
+Drag the blue plus handle on a selection to repeat it in either direction or in two dimensions. Hold Shift to adjust gaps or type a count. For precise control, choose a chip or select a region, then open **Array**. Set rows, columns and gaps. Click **Preview array** and place the whole group in one edit. With no gap, an output on one chip’s boundary connects to a facing input on its neighbor, by the same touch rule as every other part. Moving the parts apart breaks the contact.
 
 For a ripple adder, build **FULL** with A and B on the left, Sum on the right, Cin on top and Cout directly below on the bottom edge. **Align pins** attempts to extend existing connections to those edges without changing the netlist. Verify FULL and choose **Stack FULL** in SLICE4. Verify the slice and choose **Stack SLICE4** in ADD32. Stack replaces the workbench in one undoable edit. The original ADD4 still has no carry input.
 
@@ -91,7 +93,7 @@ Zoom out or turn on **Display view** to see solid rectangles. Overlapping areas 
 
 The verifier reads the actual positions, from left to right and top to bottom. **Use chip lamps** replaces the level lamps with the visible output lamps of your placed chips. For example, line up four GLYPH chips to supply the 12 × 5 screen. Each row must align, and you can leave extra room between letters.
 
-For debugging, place a **Lamp** from the dock over a wire. Its gold rim distinguishes it from a level lamp. It observes the signal without interrupting it. **Display view** fades the circuitry so you can see lamps inside nested chips.
+For debugging, place a **Lamp** from the dock at the end of a wire or beside an output. It takes input on every side and its gold rim distinguishes it from a level lamp. **Display view** fades the circuitry so you can see lamps inside nested chips.
 
 ## Finding feedback
 
@@ -99,7 +101,7 @@ A red path traces a combinational cycle, including the affected lanes of bridges
 
 ## Browser saves
 
-The redesigned workbench starts fresh. It stores drafts, chip revisions, progress, programs, and settings in the browser’s IndexedDB under `workbench-v2`. Previous save records remain untouched and are not imported.
+The redesigned workbench starts fresh. It stores drafts, chip revisions, progress, programs, and settings in the browser’s IndexedDB under `workbench-v3`. Saves from earlier versions are not loaded, because wires used to run under parts.
 
 ## Execution and checking
 
