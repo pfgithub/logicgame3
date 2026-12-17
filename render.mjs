@@ -428,7 +428,7 @@ export function render(
   if (preview) {
     for (const p of preview.cells) {
       if (preview.ghost && p.lamp && p.area) outline(p.area, preview.error ? '#e34242' : blue, 1.5)
-      if (preview.ghost && !preview.error && visible(p)) drawCell(g, p, null, size, false)
+      if (preview.ghost && p && visible(p)) drawCell(g, p, null, size, false)
       tint(p, preview.error ? '#e34242' : '#2663ff')
     }
   } else if (brush) {

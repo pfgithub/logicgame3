@@ -139,7 +139,7 @@ function sorted(wires) {
   )
 }
 // Every terminal whose connection differs, with the drivers on either side.
-function differences(a, b) {
+export function differences(a, b) {
   const x = sorted(a),
     y = sorted(b),
     names = new Set()

@@ -26,7 +26,7 @@ import {
   side,
 } from './grid.mjs'
 import { route, exposeSlice } from './routing.mjs'
-import { stretcher, isAttached } from './stretch.mjs'
+import { stretcher, isAttached, differences } from './stretch.mjs'
 import { render, value } from './render.mjs'
 import { arrangeLamps, physicalPanel, lampLabel, panelFor } from './panels.mjs'
 import { traceFeedback } from './diagnostics.mjs'
@@ -851,10 +851,19 @@ function draw() {
       : null
   const areaPreview = drag?.zone && hover ? bounds([drag.zone, hover]) : null
   const invalidArea = areaPreview && !containsLamp(areaPreview, areaLamp)
-  const dragging = drag?.stretch && drag.moved,
-    stretching = dragging && !drag.cut
+  const dragging = (drag?.stretch || (drag?.part && !drag.copying)) && drag.moved,
+    stretching = drag?.stretch && dragging && !drag.cut
+  // A lifted part is drawn only where it would land, not also at its source.
+  let lifted = null
+  if (dragging && drag.part && drag.rest) {
+    try {
+      lifted = drag.restView ||= layout(s, drag.rest, lib)
+    } catch {
+      lifted = null
+    }
+  }
   render(canvas, {
-    board: (stretching && drag.view) || board,
+    board: (stretching && drag.view) || lifted || board,
     vm,
     cx,
     cy,
@@ -954,6 +963,23 @@ function placement(p) {
     const candidate = layout(s, next, lib)
     preview.cells = cells.map((v) => candidate.cells.get(key(v)))
     preview.next = next
+    // A plain move never changes a connection. Holding Ctrl allows it.
+    if (item === drag && !item.copying && !item.free) {
+      const names = new Set(differences(board.wires, candidate.wires))
+      if (names.size) {
+        const labels = [...candidate.cells.values()]
+          .filter((v) =>
+            v.inside ? names.has(v.pin) : [v.pin, v.out, v.input].some((k) => names.has(k)),
+          )
+          .map(terminalLabel)
+        preview.error =
+          'Here this would change what ' +
+          [...new Set(labels)].slice(0, 4).join(', ') +
+          ' connects to · hold ' +
+          (mac ? '⌘' : 'Ctrl') +
+          ' to change connections'
+      }
+    }
   } catch (e) {
     preview.error = e.message
   }
@@ -1500,7 +1526,7 @@ function offsetSelection(dx, dy, copy) {
   const { part, rest } = layerPatch(selection, !copy)
   if (!part.nodes.length && !Object.keys(part.tiles).length && !Object.keys(part.ports).length)
     return notice('Level terminals are unique.')
-  drag = { part, rest: copy ? d : rest }
+  drag = { part, rest: copy ? d : rest, copying: copy }
   placement(point(dx, dy))
   drag = null
   finishPlacement(false, true)
@@ -1685,7 +1711,7 @@ function beginMove(p, e) {
   const copying = e.altKey
   const { part, rest } = layerPatch(selection, !copying)
   if (!Number.isFinite(layout(s, part, lib).shape.x)) return
-  drag = { p, part: center(part, p), rest: copying ? d : rest, copying }
+  drag = { p, part: center(part, p), rest: copying ? d : rest, copying, free: e.ctrlKey || e.metaKey }
 }
 canvas.onpointerdown = (e) => {
   document.activeElement?.blur()
@@ -1813,7 +1839,7 @@ canvas.onpointermove = (e) => {
     return
   }
   if (!drag) hoverAction(p, e)
-  if (drag?.stretch) {
+  if (drag?.stretch || (drag?.part && !drag.copying)) {
     if (!equal(p, drag.p)) drag.moved = true
     setCut(e.ctrlKey || e.metaKey)
   }
@@ -1851,7 +1877,11 @@ function controls() {
   const item = (keys, label, on = false) =>
     `<span class="${on ? 'on' : ''}">${keys.map((k) => '<kbd>' + k + '</kbd>').join('')} ${label}</span>`
   let html = ''
-  if (drag?.stretch)
+  if (drag?.part && !drag.stretch && !drag.copying)
+    html =
+      item([mac ? '⌘' : 'Ctrl'], drag.free ? 'Changing connections' : 'Hold to change connections', drag.free) +
+      item(['Esc'], 'Cancel')
+  else if (drag?.stretch)
     html =
       item([mac ? '⌘' : 'Ctrl'], drag.cut ? 'Cutting wires · drop anywhere' : 'Hold to cut wires', drag.cut) +
       item(['Esc'], 'Cancel')
@@ -1867,8 +1897,17 @@ function controls() {
 // A cut drag is an ordinary move of the part off its wires.
 function setCut(on) {
   const a = drag
+  // A part with nothing to stretch moves freely; Ctrl only lifts the rule
+  // that its connections must stay the same.
+  if (a?.part && !a.stretch && !a.copying) {
+    if (!!a.free === on) return
+    a.free = on
+    placement(hover || a.p)
+    return draw()
+  }
   if (!a?.stretch || !!a.cut === on) return
   a.cut = on
+  a.free = on
   if (on) {
     if (!a.lift) {
       const { part, rest } = layerPatch(selection, true)
@@ -1999,6 +2038,7 @@ canvas.onpointerup = (e) => {
     }
     if (!equal(a.p, p)) {
       if (a.copying) lastOffset = point(p.x - a.p.x, p.y - a.p.y)
+      if (a.fresh && preview?.error) selection.clear()
       // Keep a selection only if it existed before this drag.
       return finishPlacement(false, !a.fresh || a.copying)
     }
@@ -2150,7 +2190,7 @@ function contact(e, pressed) {
   return true
 }
 window.onkeyup = (e) => {
-  if (drag?.stretch && (e.key === 'Control' || e.key === 'Meta')) return setCut(false)
+  if ((drag?.stretch || drag?.part) && (e.key === 'Control' || e.key === 'Meta')) return setCut(false)
   if (spaceHeld && e.code === 'Space') {
     spaceHeld = false
     if (!panMoved && !dialog.open && $('map').hidden) $('playClock').click()
@@ -2163,7 +2203,7 @@ window.onblur = () => {
 }
 window.onkeydown = (e) => {
   if (dialog.open) return
-  if (drag?.stretch && (e.key === 'Control' || e.key === 'Meta')) return setCut(true)
+  if ((drag?.stretch || drag?.part) && (e.key === 'Control' || e.key === 'Meta')) return setCut(true)
   if (!$('map').hidden) {
     if (e.key === 'Escape') $('return').click()
     return

@@ -218,8 +218,8 @@ test('a gate placed in a gap joins the wire ends and lifting it leaves the gap',
     const placed = place(gap, part, p(2, -2))
     const board = layout(s, placed, {})
     assert.deepEqual(board.wires, {
-      ['g1.' + (type === 'NOT' ? 'A' : 'D')]: 'A',
-      Y: type === 'NOT' ? 'g1.Y' : 'g1.Q',
+      ['n.' + (type === 'NOT' ? 'A' : 'D')]: 'A',
+      Y: type === 'NOT' ? 'n.Y' : 'n.Q',
     })
     const { rest, part: lifted } = patch(placed, board, new Set(['2,-2']))
     assert.deepEqual(rest.tiles, gap.tiles)
@@ -234,9 +234,9 @@ test('a gate in a vertical gap connects once it faces along the wire', () => {
     d = wire(s, initial(s, true), p(0, 2), p(0, -2))
   delete d.tiles['0,0']
   const not = { ...empty(), nodes: [{ type: 'NOT', id: 'n', x: 0, y: 0 }] }
-  assert.equal(layout(s, place(d, not, p(0, 0)), {}).wires['g1.A'], undefined)
+  assert.equal(layout(s, place(d, not, p(0, 0)), {}).wires['n.A'], undefined)
   const placed = place(d, not, { ...p(0, 0), r: 3 })
-  assert.equal(layout(s, placed, {}).wires['g1.A'], 'B')
+  assert.equal(layout(s, placed, {}).wires['n.A'], 'B')
 })
 test('hover includes the first tile of every painted lane in either direction', () => {
   for (const width of [1, 2, 4, 8, 16])

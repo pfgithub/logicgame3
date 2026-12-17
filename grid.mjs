@@ -415,9 +415,14 @@ export function place(base, part, t) {
   for (const [name, p] of Object.entries(part.ports)) d.ports[name] = transform(p, t)
   const ids = new Set(d.nodes.map((n) => n.id))
   let serial = 1
+  // A moved part keeps its id, so its connections can be compared before and
+  // after. A copy whose id is taken gets the next free one.
   for (const n of part.nodes) {
-    while (ids.has('g' + serial)) serial++
-    const id = 'g' + serial++
+    let id = n.id
+    if (!id || ids.has(id)) {
+      while (ids.has('g' + serial)) serial++
+      id = 'g' + serial++
+    }
     ids.add(id)
     d.nodes.push({
       ...n,
