@@ -164,6 +164,8 @@ class Atlas {
   reset() {
     this.layers = []
     this.dirty = new Set()
+    // Sprites drawn since the last upload, as [layer, x, y].
+    this.fresh = []
     this.count = 0
     this.capacity = 0
     if (this.texture) this.gl.deleteTexture(this.texture)
@@ -193,6 +195,7 @@ class Atlas {
       this.draw(g, cell, i)
       g.restore()
       this.dirty.add(layer)
+      this.fresh.push([layer, x, y])
     }
     return this.count++
   }
@@ -214,6 +217,15 @@ class Atlas {
     }
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texture)
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
+    // A few new sprites go up on their own, each with its smaller copies
+    // made by halving, instead of the whole layer and all its mipmaps.
+    if (this.fresh.length * this.px * this.px < (this.layerPx * this.layerPx) / 8) {
+      for (const [layer, x, y] of this.fresh) this.send(layer, x, y)
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+      this.dirty.clear()
+      this.fresh = []
+      return
+    }
     for (const layer of this.dirty)
       gl.texSubImage3D(
         gl.TEXTURE_2D_ARRAY,
@@ -231,6 +243,23 @@ class Atlas {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
     gl.generateMipmap(gl.TEXTURE_2D_ARRAY)
     this.dirty.clear()
+    this.fresh = []
+  }
+  send(layer, x, y) {
+    const gl = this.gl
+    let source = this.layers[layer].canvas,
+      sx = x,
+      sy = y,
+      from = this.px
+    for (let level = 0, n = this.px; n >= 1; level++, n >>= 1) {
+      const c = document.createElement('canvas')
+      c.width = c.height = n
+      c.getContext('2d').drawImage(source, sx, sy, from, from, 0, 0, n, n)
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, level, x >> level, y >> level, layer, n, n, 1, gl.RGBA, gl.UNSIGNED_BYTE, c)
+      source = c
+      sx = sy = 0
+      from = n
+    }
   }
 }
 

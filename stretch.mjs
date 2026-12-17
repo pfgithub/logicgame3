@@ -28,11 +28,11 @@ function footprintOf(board, d, group) {
       if (!v || keys.has(q)) continue
       if (isWire(c)) {
         // A selected wire carries the arms that leave the group.
-        if (!(d.tiles[key(c)] & (1 << j))) continue
+        if (!(d.tiles.at(c.x, c.y) & (1 << j))) continue
         if (isWire(v)) attachments.push({ c, j, n })
         else if (side(v, opposite(j))) contacts.push({ c, j, n, wire: true })
       } else if (isWire(v)) {
-        if (d.tiles[q] & (1 << opposite(j))) attachments.push({ c, j, n })
+        if (d.tiles.get(q) & (1 << opposite(j))) attachments.push({ c, j, n })
       } else if (c.mask & (1 << j)) contacts.push({ c, j, n })
     }
   return { cells, keys, owners, attachments, contacts }
@@ -46,7 +46,7 @@ export function isAttached(board, d, group) {
 // A plain wire tile: on the wire layer, not under a part, not a bridge.
 function plain(board, d, p, mask) {
   const v = board.cells.get(key(p))
-  return v?.kind === 'wire' && !v.inside && d.tiles[key(p)] === mask
+  return v?.kind === 'wire' && !v.inside && d.tiles.at(p.x, p.y) === mask
 }
 
 // Move the part k tiles in direction i, straight from the starting board, so
@@ -65,7 +65,7 @@ export function stretchJump(s, d, lib, board, group, i, k) {
     if (writes.has(q)) throw Error('The wires would overlap.')
     writes.set(q, mask)
   }
-  const free = (q) => keys.has(q) || removes.has(q) || (!board.cells.has(q) && !d.tiles[q])
+  const free = (q) => keys.has(q) || removes.has(q) || (!board.cells.has(q) && !d.tiles.get(q))
   // A connection behind or beside the part grows a wire through the tiles it
   // leaves: a bend or straight tile where it was, then straight tiles.
   const grow = (c, j) => {
@@ -130,12 +130,12 @@ export function stretchJump(s, d, lib, board, group, i, k) {
     }
   for (const q of writes.keys())
     if (!free(q) || landing.has(q)) throw Error('A sliding wire would hit something.')
-  const tiles = { ...d.tiles }
-  const carried = cells.filter(isWire).map((c) => [key(at(c, k)), d.tiles[key(c)]])
-  for (const c of cells) if (isWire(c)) delete tiles[key(c)]
-  for (const q of removes) delete tiles[q]
-  for (const [q, m] of writes) tiles[q] = m
-  for (const [q, m] of carried) tiles[q] = m
+  const tiles = d.tiles.copy()
+  const carried = cells.filter(isWire).map((c) => [key(at(c, k)), d.tiles.at(c.x, c.y)])
+  for (const c of cells) if (isWire(c)) tiles.deleteAt(c.x, c.y)
+  for (const q of removes) tiles.delete(q)
+  for (const [q, m] of writes) tiles.set(q, m)
+  for (const [q, m] of carried) tiles.set(q, m)
   const next = { ...d, tiles, ports: { ...d.ports } }
   for (const name of owners)
     if (next.ports[name]) next.ports[name] = { ...next.ports[name], ...at(next.ports[name], k) }

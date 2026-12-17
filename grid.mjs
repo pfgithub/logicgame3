@@ -1,5 +1,7 @@
 import { pixelZone, arrangeLamps, orderedLamps, panelFor } from './panels.mjs'
 import { primitives } from './engine.mjs'
+import { Tiles, changes } from './tiles.mjs'
+export { Tiles }
 export const point = (x, y) => ({ x, y })
 export const key = (p) => p.x + ',' + p.y
 export const unpack = (k) => {
@@ -10,7 +12,14 @@ export const equal = (a, b) => a.x === b.x && a.y === b.y
 export const dirs = [point(1, 0), point(0, 1), point(-1, 0), point(0, -1)]
 export const step = (p, i) => point(p.x + dirs[i].x, p.y + dirs[i].y)
 export const bridge = 16
-export const empty = () => ({ ports: {}, nodes: [], tiles: {}, wires: {} })
+export const empty = () => ({ ports: {}, nodes: [], tiles: new Tiles(), wires: {} })
+// A design copied deeply enough to change, sharing its tiles until written.
+export function copyDesign(d) {
+  const { tiles, ...rest } = d
+  return { ...structuredClone(rest), tiles: tiles.copy() }
+}
+// A design as saved, with its tiles made usable again.
+export const revive = (d) => d && { ...d, tiles: Tiles.of(d.tiles) }
 export function initial(s, starter = false) {
   const d = empty()
   for (const list of [s.ins, s.outs])
@@ -32,7 +41,7 @@ export function initial(s, starter = false) {
   if (s.name === 'TAP') d.ports = { A: point(-4, -2), Z: point(4, -2), B: point(-4, 2), Y: point(4, 2) }
   if (starter) {
     d.ports = { A: point(-5, -2), Y: point(5, -2), B: point(0, 2) }
-    for (let x = -4; x <= 4; x++) d.tiles[x + ',-2'] = 5
+    for (let x = -4; x <= 4; x++) d.tiles.setAt(x, -2, 5)
   }
   return d
 }
@@ -186,6 +195,16 @@ class Cells {
   }
   *keys() {
     for (const v of this.values()) yield v.x + ',' + v.y
+  }
+  // The cells inside a rectangle, reading only the chunks it overlaps.
+  *within({ left, top, right, bottom }) {
+    for (let cx = left >> 5; cx <= right >> 5; cx++)
+      for (let cy = top >> 5; cy <= bottom >> 5; cy++) {
+        const c = this.chunks.get(chunkOf(cx * 32, cy * 32))
+        if (c)
+          for (const v of c.cells)
+            if (v && v.x >= left && v.x <= right && v.y >= top && v.y <= bottom) yield v
+      }
   }
   *entries() {
     for (const v of this.values()) yield [v.x + ',' + v.y, v]
@@ -407,13 +426,7 @@ export function relayout(prev, s, d, lib) {
         for (const v of r.e.terminals) take(v.x, v.y)
       }
     }
-    if (old.tiles !== d.tiles) {
-      for (const k in old.tiles)
-        if (old.tiles[k] !== d.tiles[k]) {
-          const comma = k.indexOf(',')
-          take(+k.slice(0, comma), +k.slice(comma + 1))
-        }
-    }
+    for (const [x, y] of changes(old.tiles, d.tiles)) take(x, y)
     for (const [name, p] of Object.entries(old.ports)) if (!gone.has(name)) ports[name] = p
     if (gone.size) lamps = lamps.filter((v) => !gone.has(v.owner))
   }
@@ -451,11 +464,12 @@ export function relayout(prev, s, d, lib) {
     for (const terminal of e.terminals) put({ ...terminal })
     parts.set(id, { n, c, e })
   }
-  for (const k in d.tiles) {
-    if (prev && old.tiles[k] === d.tiles[k]) continue
-    const comma = k.indexOf(',')
-    put({ x: +k.slice(0, comma), y: +k.slice(comma + 1), kind: 'wire', mask: d.tiles[k] }, true)
-  }
+  if (prev)
+    for (const [x, y] of changes(old.tiles, d.tiles)) {
+      const mask = d.tiles.at(x, y)
+      if (mask !== undefined) put({ x, y, kind: 'wire', mask }, true)
+    }
+  else d.tiles.each((x, y, mask) => put({ x, y, kind: 'wire', mask }, true))
   // Everything next to a change may connect differently now.
   const around = []
   for (let j = 0; j < changed.length; j += 2)
@@ -593,7 +607,9 @@ export function relayout(prev, s, d, lib) {
         ...lamps.flatMap(({ area: a }) => [point(a.left, a.top), point(a.right, a.bottom)]),
       ])
     : shape
-  const source = { s, lampGrid: d.lampGrid, lampPitch: d.lampPitch, ports, parts, tiles: d.tiles }
+  // The tiles as they are now; the design's own tiles may still be written.
+  const tiles = prev && !changed.length ? old.tiles : d.tiles.copy()
+  const source = { s, lampGrid: d.lampGrid, lampPitch: d.lampPitch, ports, parts, tiles }
   return { cells, frames, lamps, lampError, wires, shape, extent, source }
 }
 export const footprint = (s, d, lib) => layout(s, d, lib).shape
@@ -638,7 +654,7 @@ export function brushCells(p, width, vertical, spacing = 1) {
   return lanes([p, next], width, spacing).map((path) => path[0])
 }
 export function paint(d, board, paths) {
-  const tiles = { ...d.tiles }
+  const tiles = d.tiles.copy()
   for (const path of paths) {
     for (let j = 0; j < path.length; j++) {
       const p = path[j],
@@ -652,7 +668,7 @@ export function paint(d, board, paths) {
           mask |= 1 << i
         }
       if (!mask) continue
-      const existing = tiles[k] || 0
+      const existing = tiles.get(k) || 0
       if ((cell && cell.kind !== 'wire') || cell?.inside) {
         // A stroke may start or end at a part, where its neighbor's end faces it.
         if (j && j < path.length - 1) throw Error('A wire cannot pass through a part.')
@@ -660,10 +676,16 @@ export function paint(d, board, paths) {
       } else if ((mask === 5 && existing === 10) || (mask === 10 && existing === 5)) mask |= bridge
       else if (existing & bridge && mask !== 5 && mask !== 10 && j && j < path.length - 1)
         throw Error('A bridge must stay straight.')
-      tiles[k] = existing | mask
+      tiles.set(k, existing | mask)
     }
   }
   return { ...d, tiles }
+}
+// Keep only some bits of a tile's mask, removing it once none are left.
+function keep(tiles, k, bits) {
+  const m = tiles.get(k) & bits
+  if (m) tiles.set(k, m)
+  else tiles.delete(k)
 }
 // Removing one arm of a bridge must never short its remaining channels.
 export function erase(d, keys, axes = new Map()) {
@@ -671,16 +693,14 @@ export function erase(d, keys, axes = new Map()) {
   while (pending.length) {
     const [k, bits] = pending.pop(),
       p = unpack(k)
-    const removed = d.tiles[k] & bits
+    const removed = d.tiles.get(k) & bits
     for (let i = 0; i < 4; i++)
       if (removed & (1 << i)) {
         const q = key(step(p, i))
-        if (d.tiles[q] & bridge) pending.push([q, i % 2 ? 10 : 5])
-        d.tiles[q] &= 15 ^ (1 << ((i + 2) % 4))
-        if (!d.tiles[q]) delete d.tiles[q]
+        if (d.tiles.get(q) & bridge) pending.push([q, i % 2 ? 10 : 5])
+        keep(d.tiles, q, 15 ^ (1 << ((i + 2) % 4)))
       }
-    d.tiles[k] &= 15 ^ bits
-    if (!d.tiles[k]) delete d.tiles[k]
+    keep(d.tiles, k, 15 ^ bits)
   }
 }
 // The tiles of one port or part, read from the record its layout keeps.
@@ -714,19 +734,19 @@ export function patch(d, board, keys, ports = true) {
     for (const k of chosen) {
       const p = unpack(k)
       let m = 0
-      for (let i = 0; i < 4; i++) if (d.tiles[k] & (1 << i) && chosen.has(key(step(p, i)))) m |= 1 << i
-      if (m) part.tiles[k] = m | (d.tiles[k] & bridge)
-      else if (board.cells.get(k)?.kind === 'wire' && !board.cells.get(k).inside) part.tiles[k] = 0
+      for (let i = 0; i < 4; i++) if (d.tiles.get(k) & (1 << i) && chosen.has(key(step(p, i)))) m |= 1 << i
+      if (m) part.tiles.set(k, m | (d.tiles.get(k) & bridge))
+      else if (board.cells.get(k)?.kind === 'wire' && !board.cells.get(k).inside) part.tiles.set(k, 0)
     }
   // Erasing writes tile values only, so a shallow copy is enough.
-  const rest = { ...d, ports: { ...d.ports }, tiles: tracks.length ? { ...d.tiles } : d.tiles }
+  const rest = { ...d, ports: { ...d.ports }, tiles: tracks.length ? d.tiles.copy() : d.tiles }
   erase(rest, tracks)
   for (const name of Object.keys(part.ports)) delete rest.ports[name]
   rest.nodes = rest.nodes.filter((n) => !owners.has(n.id))
   return { part, rest, chosen }
 }
 export function place(base, part, t) {
-  const d = { ...base, nodes: [...base.nodes], ports: { ...base.ports }, tiles: { ...base.tiles } }
+  const d = { ...base, nodes: [...base.nodes], ports: { ...base.ports }, tiles: base.tiles.copy() }
   if (part.lampGrid) d.lampGrid = part.lampGrid
   for (const [name, p] of Object.entries(part.ports)) d.ports[name] = transform(p, t)
   const ids = new Set(d.nodes.map((n) => n.id))
@@ -748,10 +768,10 @@ export function place(base, part, t) {
       flip: !!n.flip !== !!t.flip,
     })
   }
-  for (const [k, m] of Object.entries(part.tiles)) {
-    const target = key(transform(unpack(k), t))
-    if (Object.hasOwn(base.tiles, target)) throw Error('Wire tile occupied.')
-    d.tiles[target] = turn(m, t)
+  for (const [x, y, m] of part.tiles.cells()) {
+    const target = transform(point(x, y), t)
+    if (base.tiles.at(target.x, target.y) !== undefined) throw Error('Wire tile occupied.')
+    d.tiles.setAt(target.x, target.y, turn(m, t))
   }
   return d
 }
@@ -783,17 +803,18 @@ export function bankRoute(board, a, b, width, spacing = 1) {
   return null
 }
 
-export function repeatPart(s, part, lib, cols, rows, gapX = 0, gapY = 0) {
+// Copies run right and down, or left and up for a negative sign.
+export function repeatPart(s, part, lib, cols, rows, gapX = 0, gapY = 0, signX = 1, signY = 1) {
   const { w, h } = layout(s, part, lib).shape
   if (!Number.isFinite(w) || Object.keys(part.ports).length)
     throw Error('Choose a chip or a patch of circuitry.')
   const out = empty()
   for (let y = 0; y < rows; y++)
     for (let x = 0; x < cols; x++) {
-      const t = point(x * (w + gapX), y * (h + gapY))
+      const t = point(signX * x * (w + gapX), signY * y * (h + gapY))
       for (const n of part.nodes)
         out.nodes.push({ ...n, ...transform(n, t), id: 'g' + (out.nodes.length + 1) })
-      for (const [k, m] of Object.entries(part.tiles)) out.tiles[key(transform(unpack(k), t))] = m
+      for (const [tx, ty, m] of part.tiles.cells()) out.tiles.setAt(tx + t.x, ty + t.y, m)
     }
   return out
 }

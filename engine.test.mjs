@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { Tiles } from './tiles.mjs'
 import assert from 'node:assert/strict'
 import { compile, verify, primitives } from './engine.mjs'
 import { levels, byName, courseOrder, ready } from './levels.mjs'
@@ -213,7 +214,7 @@ test('compose the original course, tile to 32 bits and program the resulting com
   full.design = initial(byName.FULL)
   for (const s of [byName.SLICE4, byName.ADD32]) {
     const d = stackSlices(s, s.slice, library)
-    assert.deepEqual(d.tiles, {})
+    assert.deepEqual(d.tiles.toJSON(), {})
     assert.equal(d.wires['g2.Cin'], 'g1.Cout')
     library[s.name] = verify(s, d, library)
     if (s.name === 'ADD32') {
@@ -403,7 +404,7 @@ test('spaced lanes match their hover footprint, and repeat leaves gaps', () => {
     paths.map((p) => p[0].y),
     [5, 8, 11, 14],
   )
-  const part = { nodes: [{ id: 'x', type: 'NOT', x: 0, y: 0 }], ports: {}, tiles: {} }
+  const part = { nodes: [{ id: 'x', type: 'NOT', x: 0, y: 0 }], ports: {}, tiles: new Tiles() }
   const array = repeatPart(byName.OR, part, {}, 3, 4, 2, 1)
   const f = layout(byName.OR, array, {}).shape
   assert.deepEqual([f.w, f.h, array.nodes.length], [7, 7, 12])

@@ -1,5 +1,5 @@
 import { primitives } from './engine.mjs'
-import { empty, layout, paint, point, key, step, bridge, side } from './grid.mjs'
+import { empty, layout, paint, point, key, step, bridge, side, copyDesign } from './grid.mjs'
 
 // Search the shortest legal connection. A used track can only be crossed
 // straight through. A source/destination can reuse its existing branch.
@@ -142,7 +142,7 @@ export function exposeSlice(s, design, lib) {
   if (ready) return design
   const fail = 'No clear path to the edge. Leave a free approach beside each terminal, then try again.'
   for (const gap of [2, 5, 10]) {
-    let d = structuredClone(design)
+    let d = copyDesign(design)
     const targets = { Cin: point(f.x, f.top - gap), Cout: point(f.x, f.bottom + gap) }
     for (const [i, names] of groups.entries()) {
       const ys = new Set()
@@ -162,14 +162,14 @@ export function exposeSlice(s, design, lib) {
         d = paint(d, view, [path])
         // The terminal moves to the end of its new wire. The tile it leaves
         // joins the new wire to every wire end that faced the terminal.
-        delete d.tiles[key(target)]
+        d.tiles.delete(key(target))
         let mask = 0
         for (let i = 0; i < 4; i++) {
           const q = step(start, i)
-          if ((q.x === path[1].x && q.y === path[1].y) || d.tiles[key(q)] & (1 << ((i + 2) % 4)))
+          if ((q.x === path[1].x && q.y === path[1].y) || d.tiles.get(key(q)) & (1 << ((i + 2) % 4)))
             mask |= 1 << i
         }
-        d.tiles[key(start)] = mask
+        d.tiles.set(key(start), mask)
         d.ports[name] = target
       }
       const after = layout(s, d, lib)

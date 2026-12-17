@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { Tiles } from './tiles.mjs'
 import assert from 'node:assert/strict'
 import {
   point as p,
@@ -6,6 +7,7 @@ import {
   initial,
   layout,
   relayout,
+  copyDesign,
   paint,
   erase,
   lanes,
@@ -27,7 +29,7 @@ function wire(s, d, ...turns) {
 test('ending a stroke creates a three-way OR, erasing removes it', () => {
   const s = levels[0],
     d = wire(s, initial(s, true), p(0, 2), p(0, -2))
-  assert.equal(d.tiles['0,-2'], 7)
+  assert.equal(d.tiles.get('0,-2'), 7)
   assert.deepEqual(verify(s, d, {}).table, [0, 1, 1, 1])
   erase(d, ['0,-1'])
   assert.equal(layout(s, d, {}).wires.Y, 'A')
@@ -43,10 +45,10 @@ test('a perpendicular drag creates independent bridge channels in both orders', 
     const out = { A: 'X', B: 'Y' }
     const first = wire(s, d, d.ports[a], d.ports[out[a]])
     const last = wire(s, first, d.ports[b], d.ports[out[b]])
-    assert.equal(last.tiles['0,0'], 31)
+    assert.equal(last.tiles.get('0,0'), 31)
     const vm = compile(s, last, {})
     for (let i = 0; i < 4; i++) assert.equal(vm.run(i), i)
-    last.tiles['0,0'] = 15
+    last.tiles.set('0,0', 15)
     last.wires = layout(s, last, {}).wires
     assert.equal(compile(s, last, {}).run(1), 3)
   }
@@ -55,10 +57,10 @@ test('16 lanes turn together and cross 16 other lanes independently', () => {
   const s = { ins: [], outs: [] },
     d = empty()
   const a = paint(d, layout(s, d, {}), lanes([p(0, 0), p(24, 0), p(24, 24)], 16))
-  for (let i = 0; i < 16; i++) assert.equal(a.tiles[key(p(24 - i, 24))], 8)
+  for (let i = 0; i < 16; i++) assert.equal(a.tiles.get(key(p(24 - i, 24))), 8)
   const b = paint(d, layout(s, d, {}), lanes([p(-2, 0), p(17, 0)], 16))
   const c = paint(b, layout(s, b, {}), lanes([p(0, -2), p(0, 17)], 16))
-  assert.equal(Object.values(c.tiles).filter((x) => x === 31).length, 256)
+  assert.equal([...c.tiles.cells()].map((c) => c[2]).filter((x) => x === 31).length, 256)
 })
 test('one stroke can connect eight adjacent gates without shorting', () => {
   const names = (k) => Array.from({ length: 8 }, (_, i) => k + i)
@@ -153,7 +155,7 @@ test('moving a selection rotates its edges and detaches external wires', () => {
   const { part, rest } = patch(d, layout(s, d, {}), new Set(['-5,-2', '-4,-2', '-3,-2']))
   const moved = place(rest, part, { x: 5, y: 1, r: 1 })
   assert.deepEqual(moved.ports.A, p(7, -4))
-  assert.equal(moved.tiles['7,-3'], 10)
+  assert.equal(moved.tiles.get('7,-3'), 10)
   assert.equal(layout(s, moved, {}).wires.Y, undefined)
 })
 import { migrate, route, exposeSlice } from './routing.mjs'
@@ -191,7 +193,7 @@ test('erasing an approach to a crossing leaves the other lane isolated', () => {
   const s = levels[0]
   const d = wire(s, initial(s, true), p(0, 2), p(0, -4))
   erase(d, ['0,-1'])
-  assert.equal(d.tiles['0,-2'], 5)
+  assert.equal(d.tiles.get('0,-2'), 5)
   assert.deepEqual(layout(s, d, {}).wires, { Y: 'A' })
 })
 import { bankRoute } from './grid.mjs'
@@ -213,8 +215,8 @@ test('a gate placed in a gap joins the wire ends and lifting it leaves the gap',
     () => layout(s, place(base, { ...empty(), nodes: [{ type: 'NOT', id: 'n', x: 0, y: 0 }] }, p(2, -2)), {}),
     /under a part/,
   )
-  const gap = structuredClone(base)
-  delete gap.tiles['2,-2']
+  const gap = copyDesign(base)
+  gap.tiles.delete('2,-2')
   for (const type of ['NOT', 'DELAY']) {
     const part = { ...empty(), nodes: [{ type, id: 'n', x: 0, y: 0 }] }
     const placed = place(gap, part, p(2, -2))
@@ -224,7 +226,7 @@ test('a gate placed in a gap joins the wire ends and lifting it leaves the gap',
       Y: type === 'NOT' ? 'n.Y' : 'n.Q',
     })
     const { rest, part: lifted } = patch(placed, board, new Set(['2,-2']))
-    assert.deepEqual(rest.tiles, gap.tiles)
+    assert.deepEqual(rest.tiles.toJSON(), gap.tiles.toJSON())
     assert.equal(layout(s, rest, {}).wires.Y, undefined)
     // Turned across the gap, both wire ends face blank sides.
     const rotated = place(rest, lifted, { ...p(2, -2), r: 1 })
@@ -234,7 +236,7 @@ test('a gate placed in a gap joins the wire ends and lifting it leaves the gap',
 test('a gate in a vertical gap connects once it faces along the wire', () => {
   const s = levels[0],
     d = wire(s, initial(s, true), p(0, 2), p(0, -2))
-  delete d.tiles['0,0']
+  d.tiles.delete('0,0')
   const not = { ...empty(), nodes: [{ type: 'NOT', id: 'n', x: 0, y: 0 }] }
   assert.equal(layout(s, place(d, not, p(0, 0)), {}).wires['n.A'], undefined)
   const placed = place(d, not, { ...p(0, 0), r: 3 })
@@ -275,7 +277,7 @@ test('touching edge pins dock after rotation and detach cleanly without tracks',
   assert.equal(layout(s, pair, lib).wires['b.D'], undefined)
   pair.nodes[1].x = 1
   assert.deepEqual(layout(s, pair, lib).wires, { 'a.D': 'D' })
-  assert.deepEqual(pair.tiles, {})
+  assert.deepEqual(pair.tiles.toJSON(), {})
 })
 
 test('aligning old adder pins maintains connected signals', () => {
@@ -303,7 +305,7 @@ test('a chip is a solid rectangle whose terminals connect only out of its edges'
       { id: 'g2', type: 'NOT', x: -4, y: 0 },
       { id: 'g3', type: 'NOT', x: -2, y: 0 },
     ],
-    tiles: { '-3,-1': 6, '-3,0': 13 },
+    tiles: Tiles.of({ '-3,-1': 6, '-3,0': 13 }),
   }
   inner.wires = layout(and, inner, {}).wires
   const lib = { c5: verify(and, inner, {}) }
@@ -319,7 +321,7 @@ test('a chip is a solid rectangle whose terminals connect only out of its edges'
   // Nothing can go in the empty corner.
   const not = { id: 'n', type: 'NOT', ...notch }
   assert.throws(() => layout(s, { ...chip, nodes: [...chip.nodes, not] }, lib), /occupied/)
-  assert.throws(() => layout(s, { ...chip, tiles: { [key(notch)]: 5 } }, lib), /under a part/)
+  assert.throws(() => layout(s, { ...chip, tiles: Tiles.of({ [key(notch)]: 5 }) }, lib), /under a part/)
   // Y connects out of the right edge, and A and B out of the left edge.
   const ports = { Y: p(y.x + 1, y.y), A: p(box.left - 1, box.top), B: p(box.left - 1, box.bottom) }
   const wired = layout(s, { ...chip, ports }, lib).wires
@@ -374,7 +376,7 @@ test('changing an earlier layout gives the same board as laying out from nothing
     (t) => paint(t, board, lanes([p(5, 0), p(7, 0)], 1)),
     (t) => ({ ...t, nodes: [...t.nodes, { type: 'NOT', id: 'm', x: 8, y: 0 }], ports: { ...t.ports, Y: p(9, 0) } }),
     (t) => {
-      const next = { ...t, tiles: { ...t.tiles } }
+      const next = { ...t, tiles: t.tiles.copy() }
       erase(next, ['-6,0'])
       return next
     },

@@ -15,6 +15,8 @@ import {
   bounds,
   layout,
   relayout,
+  copyDesign,
+  revive,
   ownedBy,
   blueprint,
   footprint,
@@ -69,6 +71,9 @@ const db = (await readSave('workbench-v3')) || {
   keys: {},
   best: {},
 }
+// Saved designs keep their tiles as plain data until they are used.
+for (const i in db.drafts) db.drafts[i] = revive(db.drafts[i])
+for (const c of Object.values(db.lib)) if (c.design) c.design = revive(c.design)
 const theme = () => document.documentElement.classList.toggle('light', !!db.light)
 theme()
 let probes = [],
@@ -549,7 +554,7 @@ on('test', () => {
         const i = list.indexOf(previous)
         if (i >= 0) list[i] = id
       }
-    lib[id] = { ...c, depth: vm.depth, shape: footprint(s, d, lib), design: structuredClone(d) }
+    lib[id] = { ...c, depth: vm.depth, shape: footprint(s, d, lib), design: copyDesign(d) }
     db.wins[s.name] = id
   }
   sidebar()
@@ -630,7 +635,7 @@ on('library', () => {
         panel: s.panel,
         groupWidth: s.groupWidth,
         outs: s.outs,
-        design: structuredClone(d),
+        design: copyDesign(d),
         table,
       }
       save()
@@ -753,6 +758,15 @@ function update(visualOnly = false) {
     if (!loop.length) notice(e.message)
   }
   $('fault').hidden = !loop.length
+  stats()
+  save()
+  truth()
+  draw()
+}
+// Counting reads every tile, so it waits until the stats are open.
+$('statistics').ontoggle = () => stats()
+function stats() {
+  if (!$('statistics').open) return
   const cells = [...board.cells.values()]
   $('stats').innerHTML = [
     ['Occupied tiles', cells.length],
@@ -768,9 +782,6 @@ function update(visualOnly = false) {
   ]
     .map(([name, n]) => '<div><span>' + name + '</span><strong>' + n + '</strong></div>')
     .join('')
-  save()
-  truth()
-  draw()
 }
 function commit(next, visualOnly = false) {
   undo.push(d)
@@ -904,9 +915,9 @@ function redraw() {
     !db.level &&
     !drag &&
     tool === 'select' &&
-    d.tiles['0,-2'] === 5 &&
+    d.tiles.get('0,-2') === 5 &&
     equal(d.ports.B, point(0, 2)) &&
-    !d.tiles['0,2'] &&
+    !d.tiles.get('0,2') &&
     !board.cells.has('0,0')
   const brush =
     tool === 'select' && width > 1 && hover && !preview && !drag && !stamp && !bank
@@ -1185,7 +1196,11 @@ function wirePreview(a, p, shift) {
       next = paint(d, board, paths)
     } catch (error) {
       if (lanesCount !== 1 || shift || a.turns.length > 1 || !board.cells.has(key(p))) throw error
-      const path = route(board, turns[0], p)
+      // The search can be long, so a stroke keeps each answer it found.
+      const k = key(turns[0]) + '>' + key(p)
+      a.routes ||= new Map()
+      if (!a.routes.has(k)) a.routes.set(k, route(board, turns[0], p))
+      const path = a.routes.get(k)
       if (!path) throw error
       preview.cells = path
       next = paint(d, board, [path])
@@ -1212,8 +1227,8 @@ function inspectClick(p) {
     bits = s.ins.length > 32 ? BigInt(bits) ^ (1n << BigInt(index)) : bits ^ (1 << index)
     truth()
   } else if (v?.kind === 'wire' && !v.inside && (v.mask & 15) === 15) {
-    const next = { ...d, tiles: { ...d.tiles } }
-    next.tiles[key(p)] ^= bridge
+    const next = { ...d, tiles: d.tiles.copy() }
+    next.tiles.set(key(p), next.tiles.get(key(p)) ^ bridge)
     commit(next)
   }
 }
@@ -1223,9 +1238,9 @@ function sweep(p) {
   for (let i = 0; i <= steps; i++) {
     const f = steps ? i / steps : 0
     const k = key(point(Math.round(a.x + (p.x - a.x) * f), Math.round(a.y + (p.y - a.y) * f)))
-    if (Object.hasOwn(d.tiles, k)) {
+    if (d.tiles.has(k)) {
       drag.keys.add(k)
-      if (d.tiles[k] & bridge && steps)
+      if (d.tiles.get(k) & bridge && steps)
         drag.axes.set(k, Math.abs(p.x - a.x) >= Math.abs(p.y - a.y) ? 5 : 10)
     }
   }
@@ -1592,7 +1607,7 @@ function inspector() {
   bindLevels(el)
   if ($('tint'))
     $('tint').onchange = (e) => {
-      const next = structuredClone(d)
+      const next = copyDesign(d)
       const node = next.ports[lamp.owner] || next.nodes.find((n) => n.id === lamp.owner)
       node.tint = e.target.value
       commit(next, true)
@@ -1631,12 +1646,12 @@ function layerPatch(keys, ports = true) {
   const cells = new Map(
     [...board.cells].map(([k, v]) => [k, { ...v, inside: false, kind: 'wire', owner: null }]),
   )
-  return patch(d, { cells }, new Set([...keys].filter((k) => Object.hasOwn(d.tiles, k))), false)
+  return patch(d, { cells }, new Set([...keys].filter((k) => d.tiles.has(k))), false)
 }
 function offsetSelection(dx, dy, copy) {
   if (!selection.size) return
   const { part, rest } = layerPatch(selection, !copy)
-  if (!part.nodes.length && !Object.keys(part.tiles).length && !Object.keys(part.ports).length)
+  if (!part.nodes.length && !part.tiles.size && !Object.keys(part.ports).length)
     return notice('Level terminals are unique.')
   drag = { part, rest: copy ? d : rest, copying: copy }
   placement(point(dx, dy))
@@ -1684,23 +1699,10 @@ function repeatPreview(a, p, shift) {
   }
   a.cols = nx + 1
   a.rows = ny + 1
-  const full = repeatPart(s, part, lib, nx + 1, ny + 1, a.gapX, a.gapY)
+  const full = repeatPart(s, part, lib, nx + 1, ny + 1, a.gapX, a.gapY, dx < 0 ? -1 : 1, dy < 0 ? -1 : 1)
   // Keep the source and its external tracks in place.
   full.nodes.splice(0, part.nodes.length)
-  for (const k of Object.keys(part.tiles)) delete full.tiles[k]
-  const transformAxis = (k, sign) => (sign < 0 ? -k : k)
-  if (dx < 0 || dy < 0) {
-    const move = (p, i) => {
-      const x = (i % (nx + 1)) * sx,
-        y = Math.floor(i / (nx + 1)) * sy
-      return point(p.x - x + transformAxis(x, dx), p.y - y + transformAxis(y, dy))
-    }
-    full.nodes = full.nodes.map((n, j) => ({ ...n, ...move(n, 1 + Math.floor(j / part.nodes.length)) }))
-    const m = Object.keys(part.tiles).length
-    full.tiles = Object.fromEntries(
-      Object.entries(full.tiles).map(([k, v], j) => [key(move(unpack(k), 1 + Math.floor(j / m))), v]),
-    )
-  }
+  for (const k of part.tiles.keys()) full.tiles.delete(k)
   a.part = full
   placement(point(0, 0))
   a.part = part
@@ -1883,7 +1885,7 @@ canvas.onpointerdown = (e) => {
     } else if (
       !v ||
       ($('filter').value === 'parts' && !v.owner) ||
-      ($('filter').value === 'wires' && !Object.hasOwn(d.tiles, key(p)))
+      ($('filter').value === 'wires' && !d.tiles.has(key(p)))
     ) {
       drag = { box: p, add: e.shiftKey }
       if (!e.shiftKey) selection.clear()
@@ -2059,9 +2061,11 @@ function stretchPreview(a, p) {
   else if (r.reached && r.changed) {
     const names = new Set(r.changes)
     // Gates inside a chip keep the chip's own names, so match them by terminal only.
-    const cells = [...r.board.cells.values()].filter((v) =>
-      v.inside ? names.has(v.pin) : [v.pin, v.out, v.input].some((k) => names.has(k)),
-    )
+    // A pin is named after its part, as in g1.A, or is a level port.
+    const owners = new Set([...names].map((k) => k.split('.')[0]))
+    const cells = [...owners]
+      .flatMap((o) => ownedBy(r.board, o).map((p) => r.board.cells.at(p.x, p.y)))
+      .filter((v) => (v.inside ? names.has(v.pin) : [v.pin, v.out, v.input].some((k) => names.has(k))))
     const labels = [...new Set(cells.map(terminalLabel))].slice(0, 4)
     preview = {
       cells,
@@ -2138,18 +2142,11 @@ canvas.onpointerup = (e) => {
     return menu(e)
   }
   if (a.erase && a.keys.size) {
-    const next = { ...d, tiles: { ...d.tiles } }
+    const next = { ...d, tiles: d.tiles.copy() }
     erase(next, a.keys, a.axes)
     commit(next)
   } else if (a.box && marquee) {
-    const keys = new Set(
-      [...board.cells]
-        .filter(
-          ([, v]) =>
-            v.x >= marquee.left && v.x <= marquee.right && v.y >= marquee.top && v.y <= marquee.bottom,
-        )
-        .map(([k]) => k),
-    )
+    const keys = new Set([...board.cells.within(marquee)].map(key))
     selection = new Set([...(a.add ? selection : []), ...layerPatch(keys).chosen])
     lastOffset = null
   } else if (a.part) {
