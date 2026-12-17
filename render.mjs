@@ -514,7 +514,8 @@ export function render(
     )
   if (preview) {
     // A ghost chip is layered like a placed one: internals, veil, then face.
-    const color = preview.error ? '#e34242' : '#2663ff'
+    // A refused stroke reads as usual, with only the tiles at fault in red.
+    const color = preview.error && !preview.conflicts ? '#e34242' : '#2663ff'
     const frames = preview.ghost ? (preview.frames || []).filter(seen) : []
     // A whole chip carried along is drawn from its own tiles, only where
     // the screen shows them, or as one picture when zoomed out.
@@ -548,9 +549,6 @@ export function render(
       tint(p, color)
     }
     if (preview.error) for (const b of frames) if (b.depth === 1) frameRect(b, color + '18')
-    // A refused stroke: its lanes as usual, and only the tiles at fault in red.
-    const conflicts = new Set((preview.conflicts || []).map(key))
-    for (const p of preview.lanes || []) if (!conflicts.has(key(p))) tint(p, '#2663ff')
     for (const c of preview.conflicts || []) rect(g, c.x - 0.47, c.y - 0.47, 0.94, 0.94, 0.1, '#e3424233', '#e34242', 0.09)
   } else if (brush) {
     for (const p of brush) tint(p, blue)
