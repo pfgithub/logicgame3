@@ -854,7 +854,7 @@ function draw() {
   const dragging = drag?.stretch && drag.moved,
     stretching = dragging && !drag.cut
   render(canvas, {
-    board: (stretching && drag.result?.board) || board,
+    board: (stretching && drag.view) || board,
     vm,
     cx,
     cy,
@@ -1895,13 +1895,34 @@ function stretchPreview(a, p) {
   if (!a.axis || lead > 1) a.axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y'
   const n = a.axis === 'x' ? dx : dy
   const r = a.stretch(a.axis === 'x' ? (n > 0 ? 0 : 2) : n > 0 ? 1 : 3, Math.abs(n))
-  a.result = r.reached ? r : null
-  preview = n
-    ? {
-        cells: [],
-        message: r.error ? 'Stopped: ' + r.error : 'Release to move',
-      }
-    : null
+  // Show the board at this distance. A spot that would connect or cut
+  // something is drawn in red and cannot be dropped on, but the drag goes on.
+  a.view = r.reached ? r.board : null
+  a.result = r.reached && !r.changed ? r : null
+  if (!n) preview = null
+  else if (r.reached && r.changed) {
+    const names = new Set(r.changes)
+    // Gates inside a chip keep the chip's own names, so match them by terminal only.
+    const cells = [...r.board.cells.values()].filter((v) =>
+      v.inside ? names.has(v.pin) : [v.pin, v.out, v.input].some((k) => names.has(k)),
+    )
+    const labels = [...new Set(cells.map(terminalLabel))].slice(0, 4)
+    preview = {
+      cells,
+      error:
+        'Here this would change what ' +
+        labels.join(', ') +
+        ' connects to · keep dragging or go back' +
+        (r.error ? ' · Stopped: ' + r.error : ''),
+    }
+  } else preview = { cells: [], message: r.error ? 'Stopped: ' + r.error : 'Release to move' }
+}
+// A short name for a terminal, such as Y or AND.B or NOT.
+function terminalLabel(v) {
+  if (v.kind === 'port' && !v.inside) return v.name
+  const n = d.nodes.find((x) => x.id === v.owner)
+  const name = n ? lib[n.type]?.name || nameOf(n.type) || n.type : ''
+  return v.inside ? name + '.' + v.pin.split('.').pop() : name
 }
 function finishWire(a, p, shift) {
   wirePreview(a, p, shift)
@@ -1926,6 +1947,7 @@ canvas.onpointerup = (e) => {
   drag = null
   if (a.stretch && !a.cut) {
     preview = null
+    if (a.view && !a.result) notice('Not moved: that spot would change a connection.')
     if (a.result) {
       commit(a.result.d)
       if (!a.fresh)

@@ -107,3 +107,20 @@ test('a touching connection beside the move becomes a bend', () => {
   assert.equal(up.d.tiles['0,-1'], 10)
   assert.equal(up.d.wires['l.in'], 'B')
 })
+test('a drag passes a spot that would make a new connection and stops only at a block', () => {
+  // B has a wire behind it and slides along the row above Y.
+  const d = initial(s)
+  Object.assign(d.ports, { A: p(-4, 0), B: p(0, 0), Y: p(2, 1) })
+  d.tiles = { '-3,0': 5, '-2,0': 5, '-1,0': 5 }
+  d.wires = layout(s, d, {}).wires
+  const to = stretcher(s, d, {}, 'B')
+  assert.equal(to(E, 1).changed, false)
+  const over = to(E, 2)
+  assert.equal(over.reached, 2)
+  assert.equal(over.changed, true)
+  assert.deepEqual(over.changes.sort(), ['A', 'B', 'Y'])
+  const past = to(E, 3)
+  assert.equal(past.changed, false)
+  assert.equal(past.d.tiles['2,0'], 5)
+  assert.deepEqual(past.d.wires, d.wires)
+})

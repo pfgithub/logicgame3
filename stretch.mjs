@@ -38,87 +38,97 @@ function plain(board, d, p, mask) {
   return v?.kind === 'wire' && !v.inside && d.tiles[key(p)] === mask
 }
 
-// Move the part one tile in direction i. Returns the next design or throws
-// an Error that explains what blocks the move.
-export function stretchStep(s, d, lib, board, owner, i) {
+// Move the part k tiles in direction i, straight from the starting board, so
+// only connections the board already had are carried along. Throws an Error
+// when something blocks the way. A move that is clear but would connect or
+// disconnect something is returned with changed set, so a drag can pass it.
+export function stretchJump(s, d, lib, board, owner, i, k) {
   const v = dirs[i]
-  const shift = (p) => point(p.x + v.x, p.y + v.y)
+  const at = (p, t) => point(p.x + v.x * t, p.y + v.y * t)
   const { cells, keys, attachments, contacts } = footprintOf(board, d, owner)
   if (!cells.length) throw Error('Nothing to move.')
   const removes = new Set()
   const writes = new Map()
   const write = (p, mask) => {
-    const k = key(p)
-    if (writes.has(k)) throw Error('The wires would overlap.')
-    writes.set(k, mask)
+    const q = key(p)
+    if (writes.has(q)) throw Error('The wires would overlap.')
+    writes.set(q, mask)
+  }
+  const free = (q) => keys.has(q) || removes.has(q) || (!board.cells.has(q) && !d.tiles[q])
+  // A connection behind or beside the part grows a wire through the tiles it
+  // leaves: a bend or straight tile where it was, then straight tiles.
+  const grow = (c, j) => {
+    for (let t = 0; t < k; t++) {
+      if (keys.has(key(at(c, t - k)))) throw Error('A part touching the side would come loose.')
+      write(at(c, t), t ? straight(i) : (1 << j) | (1 << i))
+    }
   }
   for (const { c, j, n } of attachments) {
     if (j === i) {
-      // The wire in front shortens by one tile.
-      if (!plain(board, d, n, straight(i))) throw Error('A wire in front turns or branches here.')
-      removes.add(key(n))
-    } else if (j === opposite(i)) {
-      // The wire behind grows into the tile the part leaves.
-      write(c, straight(i))
-    } else {
+      // The wire in front shortens, one straight tile per step.
+      for (let t = 0; t < k; t++) {
+        if (!plain(board, d, at(n, t), straight(i)))
+          throw Error('A wire in front turns or branches here.')
+        removes.add(key(at(n, t)))
+      }
+    } else if (j === opposite(i)) grow(c, j)
+    else {
       // A sideways wire slides its straight run up to the first bend.
       const run = []
-      let t = n
-      while (plain(board, d, t, straight(j))) {
-        run.push(t)
-        t = step(t, j)
+      let b = n
+      while (plain(board, d, b, straight(j))) {
+        run.push(b)
+        b = step(b, j)
       }
       const forward = (1 << opposite(j)) | (1 << i),
         backward = (1 << opposite(j)) | (1 << opposite(i))
-      if (plain(board, d, t, forward)) {
-        // The bend moves onto the next tile of its arm, which must be straight.
-        const f = shift(t)
-        if (!plain(board, d, f, straight(i))) throw Error('A wire turns again right after its bend.')
-        removes.add(key(f))
-        write(f, forward)
-      } else if (plain(board, d, t, backward)) {
-        write(shift(t), backward)
-        write(t, straight(i))
+      removes.add(key(b))
+      if (plain(board, d, b, forward)) {
+        // The bend moves along its arm, which must stay straight that far.
+        for (let t = 1; t <= k; t++) {
+          if (!plain(board, d, at(b, t), straight(i)))
+            throw Error('A wire turns again right after its bend.')
+          removes.add(key(at(b, t)))
+        }
+        write(at(b, k), forward)
+      } else if (plain(board, d, b, backward)) {
+        for (let t = 0; t < k; t++) write(at(b, t), straight(i))
+        write(at(b, k), backward)
       } else throw Error('A wire leaving the side reaches a junction or a part before it bends.')
-      removes.add(key(t))
       for (const r of run) {
         removes.add(key(r))
-        write(shift(r), straight(j))
+        for (let t = 1; t < k; t++)
+          if (!free(key(at(r, t)))) throw Error('A sliding wire would hit something.')
+        write(at(r, k), straight(j))
       }
     }
   }
-  // New positions must be free, or freed by this same move.
-  const free = (k) => keys.has(k) || removes.has(k) || (!board.cells.has(k) && !d.tiles[k])
-  // A touching connection acts as a wire of length zero. Moving away leaves a
-  // wire tile in the gap: straight when the contact is behind, a bend when it
-  // is beside. The tile must be one the part actually leaves.
-  for (const { c, j } of contacts) {
-    if (j === i) continue
-    if (keys.has(key(point(c.x - v.x, c.y - v.y))))
-      throw Error('A part touching the side would come loose.')
-    write(c, (1 << j) | (1 << i))
-  }
-  for (const c of cells) {
-    const k = key(shift(c))
-    if (!free(k) || writes.has(k)) throw Error('Something is in the way.')
-  }
-  for (const k of writes.keys()) if (!free(k)) throw Error('A sliding wire would hit something.')
+  // A touching connection acts as a wire of length zero.
+  for (const { c, j } of contacts) if (j !== i) grow(c, j)
+  // The part sweeps every tile on its way, so it never jumps over anything.
+  const landing = new Set(cells.map((c) => key(at(c, k))))
+  for (const c of cells)
+    for (let t = 1; t <= k; t++) {
+      const q = key(at(c, t))
+      if (!free(q) || (t === k && writes.has(q))) throw Error('Something is in the way.')
+    }
+  for (const q of writes.keys())
+    if (!free(q) || landing.has(q)) throw Error('A sliding wire would hit something.')
   const tiles = { ...d.tiles }
-  for (const k of removes) delete tiles[k]
-  for (const [k, m] of writes) tiles[k] = m
+  for (const q of removes) delete tiles[q]
+  for (const [q, m] of writes) tiles[q] = m
   const next = { ...d, tiles, ports: { ...d.ports }, nodes: d.nodes.map((n) => n) }
-  if (next.ports[owner]) next.ports[owner] = { ...next.ports[owner], ...shift(next.ports[owner]) }
-  else next.nodes = next.nodes.map((n) => (n.id === owner ? { ...n, ...shift(n) } : n))
+  if (next.ports[owner]) next.ports[owner] = { ...next.ports[owner], ...at(next.ports[owner], k) }
+  else next.nodes = next.nodes.map((n) => (n.id === owner ? { ...n, ...at(n, k) } : n))
   let after
   try {
     after = layout(s, next, lib)
   } catch {
     throw Error('Something is in the way.')
   }
-  if (JSON.stringify(sorted(after.wires)) !== JSON.stringify(sorted(board.wires)))
-    throw Error('That would change a connection.')
+  const changes = differences(board.wires, after.wires)
   next.wires = after.wires
-  return { d: next, board: after }
+  return { d: next, board: after, changed: changes.length > 0, changes }
 }
 
 function sorted(wires) {
@@ -128,18 +138,30 @@ function sorted(wires) {
       .sort(([a], [b]) => (a < b ? -1 : 1)),
   )
 }
+// Every terminal whose connection differs, with the drivers on either side.
+function differences(a, b) {
+  const x = sorted(a),
+    y = sorted(b),
+    names = new Set()
+  for (const k of new Set([...Object.keys(x), ...Object.keys(y)]))
+    if (JSON.stringify(x[k]) !== JSON.stringify(y[k]))
+      for (const name of [k, x[k], y[k]].flat()) if (name) names.add(name)
+  return [...names]
+}
 
-// Steps along one direction, computed lazily and cached for a drag.
+// Drag distances along one direction, computed lazily and cached for a drag.
+// The drag reaches every tile up to the first block. A tile where the
+// connections would change is reported with changed set, not as a block.
 export function stretcher(s, d, lib, owner) {
   const base = layout(s, d, lib)
   const chains = new Map()
   return function to(i, count) {
-    if (!chains.has(i)) chains.set(i, { states: [{ d, board: base }], error: null })
+    if (!chains.has(i))
+      chains.set(i, { states: [{ d, board: base, changed: false, changes: [] }], error: null })
     const chain = chains.get(i)
     while (chain.states.length <= count && !chain.error) {
-      const last = chain.states.at(-1)
       try {
-        chain.states.push(stretchStep(s, last.d, lib, last.board, owner, i))
+        chain.states.push(stretchJump(s, d, lib, base, owner, i, chain.states.length))
       } catch (e) {
         chain.error = e.message
       }
@@ -148,4 +170,3 @@ export function stretcher(s, d, lib, owner) {
     return { ...chain.states[reached], reached, error: reached < count ? chain.error : null }
   }
 }
-
