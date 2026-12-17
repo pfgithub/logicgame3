@@ -8,23 +8,28 @@ import { point, key, dirs, step, layout } from './grid.mjs'
 const opposite = (i) => (i + 2) % 4
 const straight = (i) => (1 << i) | (1 << opposite(i))
 
-// Cells of one part and the wire ends that face it.
+// Cells of one part, the wire ends that face it, and the other parts that
+// connect to it by touching.
 function footprintOf(board, d, owner) {
   const cells = [...board.cells.values()].filter((v) => v.owner === owner)
   const keys = new Set(cells.map(key))
-  const attachments = []
+  const attachments = [],
+    contacts = []
   for (const c of cells)
     for (let j = 0; j < 4; j++) {
       const n = step(c, j),
         v = board.cells.get(key(n))
-      if (v?.kind === 'wire' && !v.inside && d.tiles[key(n)] & (1 << opposite(j)))
-        attachments.push({ c, j, n })
+      if (!v) continue
+      if (v.kind === 'wire' && !v.inside) {
+        if (d.tiles[key(n)] & (1 << opposite(j))) attachments.push({ c, j, n })
+      } else if (v.owner !== owner && c.mask & (1 << j)) contacts.push({ c, j, n })
     }
-  return { cells, keys, attachments }
+  return { cells, keys, attachments, contacts }
 }
 
 export function isAttached(board, d, owner) {
-  return footprintOf(board, d, owner).attachments.length > 0
+  const { attachments, contacts } = footprintOf(board, d, owner)
+  return attachments.length + contacts.length > 0
 }
 
 // A plain wire tile: on the wire layer, not under a part, not a bridge.
@@ -38,7 +43,7 @@ function plain(board, d, p, mask) {
 export function stretchStep(s, d, lib, board, owner, i) {
   const v = dirs[i]
   const shift = (p) => point(p.x + v.x, p.y + v.y)
-  const { cells, keys, attachments } = footprintOf(board, d, owner)
+  const { cells, keys, attachments, contacts } = footprintOf(board, d, owner)
   if (!cells.length) throw Error('Nothing to move.')
   const removes = new Set()
   const writes = new Map()
@@ -84,6 +89,15 @@ export function stretchStep(s, d, lib, board, owner, i) {
   }
   // New positions must be free, or freed by this same move.
   const free = (k) => keys.has(k) || removes.has(k) || (!board.cells.has(k) && !d.tiles[k])
+  // A touching connection acts as a wire of length zero. Moving away leaves a
+  // wire tile in the gap: straight when the contact is behind, a bend when it
+  // is beside. The tile must be one the part actually leaves.
+  for (const { c, j } of contacts) {
+    if (j === i) continue
+    if (keys.has(key(point(c.x - v.x, c.y - v.y))))
+      throw Error('A part touching the side would come loose.')
+    write(c, (1 << j) | (1 << i))
+  }
   for (const c of cells) {
     const k = key(shift(c))
     if (!free(k) || writes.has(k)) throw Error('Something is in the way.')

@@ -76,3 +76,34 @@ test('a gate in a gap slides along its wire and keeps both sides connected', () 
   // Vertically, the sideways runs reach the terminals before any bend.
   assert.equal(to(N, 1).reached, 0)
 })
+test('a touching connection grows a wire when the part moves away and shrinks back', () => {
+  // B touches the NOT's input; a wire runs from the NOT's output to Y.
+  const d = initial(s)
+  Object.assign(d.ports, { B: p(-1, 0), Y: p(3, 0) })
+  d.nodes.push({ id: 'n', type: 'NOT', x: 0, y: 0 })
+  d.tiles = { '1,0': 5, '2,0': 5 }
+  d.wires = layout(s, d, {}).wires
+  assert.equal(d.wires['n.A'], 'B')
+  const right = stretcher(s, d, {}, 'n')(E, 2)
+  assert.equal(right.reached, 2)
+  assert.equal(right.d.tiles['0,0'], 5)
+  assert.equal(right.d.tiles['1,0'], 5)
+  assert.equal(right.d.wires['n.A'], 'B')
+  // Back to touching, then away again: the contact never blocks the move.
+  const back = stretcher(s, right.d, {}, 'n')(W, 2)
+  assert.equal(back.reached, 2)
+  assert.equal(back.d.tiles['0,0'], undefined)
+  assert.equal(stretcher(s, back.d, {}, 'n')(E, 1).reached, 1)
+})
+test('a touching connection beside the move becomes a bend', () => {
+  const d = initial(s)
+  Object.assign(d.ports, { B: p(-1, 0) })
+  d.nodes.push({ id: 'l', type: 'LAMP', x: 0, y: 0 })
+  d.wires = layout(s, d, {}).wires
+  assert.equal(d.wires['l.in'], 'B')
+  const up = stretcher(s, d, {}, 'l')(N, 2)
+  assert.equal(up.reached, 2)
+  assert.equal(up.d.tiles['0,0'], 12)
+  assert.equal(up.d.tiles['0,-1'], 10)
+  assert.equal(up.d.wires['l.in'], 'B')
+})
