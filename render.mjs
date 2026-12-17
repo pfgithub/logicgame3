@@ -571,6 +571,7 @@ export function render(
       }
       rect(g, a.x - 0.49, a.y - 0.49, b.x - a.x + 0.98, b.y - a.y + 0.98, 0.08, null, blue, 0.045)
     }
+    for (const c of brush.missing || []) rect(g, c.x - 0.47, c.y - 0.47, 0.94, 0.94, 0.1, '#e3424233', '#e34242', 0.09)
   } else if (hover) tint(hover, blue)
 }
 // The minimap shows each tile as one pixel. A chunk of tiles is painted once

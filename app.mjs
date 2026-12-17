@@ -1194,8 +1194,9 @@ function finishPlacement(repeat, select = false) {
 // wires they split them off in order.
 function strokePreview(a, p) {
   preview = { cells: [] }
+  let paths = null
   try {
-    const paths = stroke(board, a.f, p, width, spacing, strokeVertical)
+    paths = stroke(board, a.f, p, width, spacing, strokeVertical)
     if (!paths.length) {
       preview = null
       return
@@ -1212,20 +1213,37 @@ function strokePreview(a, p) {
     preview.cells = preview.cells.map((q) => candidate.cells.get(key(q))).filter(Boolean)
   } catch (e) {
     preview.error = e.message
-    // A refused stroke still shows its lanes, with the tiles at fault boxed.
-    if (e.cells) {
-      preview.conflicts = e.cells
-      // Drawn as if it went ahead, so the conflict reads in place.
-      try {
-        const candidate = relayout(board, s, paint(d, board, e.paths), lib)
-        preview.cells = e.paths.flat().map((q) => candidate.cells.get(key(q)) || q)
-        preview.ghost = true
-      } catch {
-        preview.cells = e.paths.flat()
-      }
+    // A refused stroke still shows its lanes, drawn as if it went ahead, with
+    // only the tiles at fault boxed in red.
+    const lanes = e.paths ?? paths
+    if (!lanes) throw e
+    preview.conflicts = e.cells || []
+    preview.ghost = true
+    try {
+      const candidate = relayout(board, s, paint(d, board, lanes), lib)
+      preview.cells = lanes.flat().map((q) => candidate.cells.get(key(q)) || q)
+    } catch {
+      preview.cells = sketch(lanes)
     }
   }
 }
+// The tiles of lanes that cannot be laid out, drawn from their own arms, so a
+// refused stroke still shows where its wires would go.
+function sketch(paths) {
+  const cells = new Map()
+  for (const path of paths)
+    path.forEach((p, j) => {
+      let mask = 0
+      for (const q of [path[j - 1], path[j + 1]]) if (q) mask |= 1 << dirOf(p, q)
+      const k = key(p),
+        v = board.cells.get(k),
+        under = v?.kind === 'wire' && !v.inside ? v.mask & 15 : 0
+      const was = cells.get(k)?.mask ?? under
+      cells.set(k, { x: p.x, y: p.y, kind: 'wire', mask: (was & 15) === (15 ^ mask) && (mask === 5 || mask === 10) ? 31 : (was & 15) | mask })
+    })
+  return [...cells.values()]
+}
+const dirOf = (p, q) => (q.x > p.x ? 0 : q.y > p.y ? 1 : q.x < p.x ? 2 : 3)
 const plural = (n) => (n === 1 ? '1 wire' : n + ' wires')
 // Where a stroke from the pointer would start: side by side in empty space,
 // or on a diagonal across the wires it would take.
@@ -1237,6 +1255,8 @@ function brushCells() {
   const b = strokeBrush(board, cursor, width, spacing, strokeVertical)
   const cells = b.starts
   cells.stacked = !b.vertical
+  // Where wires the brush asks for are missing, it shows them in red.
+  cells.missing = b.missing
   return cells
 }
 // The pointer to a tenth of a tile: the brush follows it that finely, since
@@ -1247,6 +1267,8 @@ function brushKey(f) {
 function wireGuide() {
   const b = cursor && strokeBrush(board, cursor, width, spacing, strokeVertical),
     n = plural(b?.along ? b.starts.length : width) + (spacing > 1 ? ' ' + spacing + ' apart' : '')
+  if (b?.along && b.missing?.length)
+    return 'Only ' + plural(b.starts.length) + ' here for a brush of ' + width + ' · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
   if (b?.along && !b.turns) return 'Drag along to carry ' + n + ' on · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
   if (b?.along)
     return 'Drag across to take ' + n + ' off here, in order, or along to carry them on · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
@@ -1254,7 +1276,7 @@ function wireGuide() {
     'Drag to draw ' +
     n +
     (width > 1 ? (strokeVertical ? ' side by side' : ' stacked') : '') +
-    ' · drag any way · R turns the brush · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
+    ' · drag any way, or click to put down the brush · R turns it · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
   )
 }
 function selectionAt(p) {
@@ -2120,18 +2142,19 @@ canvas.onpointerup = (e) => {
       return finishPlacement(false, !a.fresh || a.copying)
     }
   } else if (a.stroke) {
-    if (!equal(a.p, p)) {
-      strokePreview(a, exact(e))
+    const v = board.cells.get(key(p))
+    // A click on a crossing switches it between a bridge and a junction.
+    if (equal(a.p, p) && v?.kind === 'wire' && !v.inside && (v.mask & 15) === 15) inspectClick(p)
+    else {
+      // A drag draws a stroke; a click in empty space puts down the brush.
+      const f = exact(e)
+      strokePreview(a, f)
       if (preview?.error) notice(preview.error)
       else if (preview?.next) {
         // The brush shown next follows the way a stroke from empty space went.
-        if (!isWireAt(a.p)) strokeVertical = Math.abs(p.y - a.p.y) > Math.abs(p.x - a.p.x)
+        if (!isWireAt(a.p) && !equal(a.p, p)) strokeVertical = Math.abs(f.y - a.f.y) > Math.abs(f.x - a.f.x)
         commit(preview.next)
       }
-    } else {
-      // A click on a crossing switches it between a bridge and a junction.
-      const v = board.cells.get(key(p))
-      if (v?.kind === 'wire' && !v.inside && (v.mask & 15) === 15) inspectClick(p)
     }
   }
   marquee = preview = null

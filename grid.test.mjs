@@ -527,7 +527,7 @@ test('random strokes join other wires only at their lanes’ ends, and never joi
       } catch {
         continue
       }
-      if (!paths.length) continue
+      if (!paths.length || paths[0].length < 2) continue
       const next = paint(d, board, paths),
         before = tileNets(d.tiles),
         after = tileNets(next.tiles)
@@ -670,4 +670,48 @@ test('carrying wires on into the side of a bundle merges them over its diagonal'
   const nets = tileNets(d.tiles)
   for (let j = 0; j < 3; j++) assert.equal(nets(j, 6, 3), nets(3, -10 + j, 2))
   assert.equal(new Set([0, 1, 2].map((j) => nets(j, 6, 3))).size, 3)
+})
+test('a click puts down the brush: wire tiles with no arms', () => {
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  let board = layout(s, d, {})
+  // A 1×5 brush, stacked, from a click.
+  const paths = stroke(board, p(3.2, 4.1), p(3.2, 4.1), 5, 1, false)
+  assert.deepEqual(paths.map((q) => q.map(key)), [['3,2'], ['3,3'], ['3,4'], ['3,5'], ['3,6']])
+  d = paint(d, board, paths)
+  for (let y = 2; y <= 6; y++) assert.equal(d.tiles.get('3,' + y), 0)
+  board = layout(s, d, {})
+  // Clicking where a wire already is draws nothing there.
+  assert.throws(() => stroke(board, p(3, 6.6), p(3, 6.6), 2, 1, false), (e) => e.cells.map(key).join() === '3,6')
+})
+test('a brush wider than the wires refuses, showing where the missing ones would go', () => {
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(0, 1.5), p(8, 1.5), 2))
+  const board = layout(s, d, {})
+  assert.deepEqual(brush(board, p(4, 1.5), 4).missing.map(key), ['6,3', '7,4'])
+  let e
+  try {
+    stroke(board, p(4, 1.5), p(4, 9), 4)
+  } catch (x) {
+    e = x
+  }
+  assert.match(e.message, /Only 2 wires/)
+  assert.deepEqual(e.cells.map(key), ['6,3', '7,4'])
+  assert.equal(e.paths.length, 2)
+})
+test('every refused stroke carries its lanes and the tiles at fault', () => {
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(0, 1.5), p(8, 1.5), 4))
+  const board = layout(s, d, {})
+  for (const to of [p(4, 2.5), p(4, 1)]) {
+    let e
+    try {
+      stroke(board, p(4, 1.5), to, 4)
+    } catch (x) {
+      e = x
+    }
+    assert.ok(e.paths?.length && e.cells?.length, String(e?.message))
+  }
 })
