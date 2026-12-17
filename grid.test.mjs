@@ -15,7 +15,7 @@ import {
   brushCells,
 } from './grid.mjs'
 import { compile, verify } from './engine.mjs'
-import { levels } from './levels.mjs'
+import { levels, byName } from './levels.mjs'
 import { value } from './render.mjs'
 function wire(s, d, ...turns) {
   const e = paint(d, layout(s, d, {}), lanes(turns, 1))
@@ -321,4 +321,21 @@ test('a chip terminal connects to a part sitting in the empty corner of the chip
   d.wires = layout(s, d, lib).wires
   assert.deepEqual([d.wires.Y].flat().sort(), ['g1.Y', 'g2.Y'])
   assert.deepEqual(verify(s, d, lib).table, [0, 1, 1, 0])
+})
+
+test('a diode on the board takes input at its back and drives its front', () => {
+  const s = byName.TAP
+  // A at the left, a diode facing east, then Y. A also reaches Z below.
+  const d = {
+    ...empty(),
+    ports: { A: p(-1, 0), Y: p(1, 0), B: p(1, -1), Z: p(-1, 1) },
+    nodes: [{ id: 'd', type: 'DIODE', x: 0, y: 0 }],
+  }
+  const board = layout(s, d, {})
+  assert.deepEqual(board.wires, { 'd.A': 'A', Y: ['B', 'd.Y'], Z: 'A' })
+  const m = compile(s, { nodes: d.nodes, wires: board.wires }, {})
+  for (let x = 0; x < 4; x++) assert.equal(m.run(x), s.fn(x))
+  // Turned around, the diode faces A: nothing drives Y but B.
+  const back = layout(s, { ...d, nodes: [{ ...d.nodes[0], r: 2 }] }, {})
+  assert.equal(back.wires['d.A'], undefined)
 })

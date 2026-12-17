@@ -160,6 +160,21 @@ function drawCell(g, v, vm, size, mini) {
         g.stroke()
         dot(g, 0.22, 0, 0.094, ink)
         dot(g, 0.22, 0, 0.048, 'white')
+      } else if (v.type === 'DIODE') {
+        g.beginPath()
+        g.moveTo(-0.2, -0.24)
+        g.lineTo(0.16, 0)
+        g.lineTo(-0.2, 0.24)
+        g.closePath()
+        g.fillStyle = dark ? '#4887bf' : '#dce8ff'
+        g.fill()
+        g.stroke()
+        g.beginPath()
+        g.moveTo(0.19, -0.24)
+        g.lineTo(0.19, 0.24)
+        g.lineWidth = 0.06
+        g.strokeStyle = ink
+        g.stroke()
       } else {
         rect(g, -0.22, -0.23, 0.44, 0.46, 0.04, dark ? '#644d2d' : '#fff7e7', ink, 0.04)
         text(g, 'D', 0, 0.015, 0.29, ink)

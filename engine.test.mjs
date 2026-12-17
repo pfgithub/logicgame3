@@ -325,7 +325,9 @@ test('course branches, requires both paths at a merge and has no cycles', () => 
     ['OR'],
   )
   wins.OR = true
-  assert.ok(ready(wins, 'OR').length >= 3)
+  assert.ok(ready(wins).includes(byName.TAP))
+  wins.TAP = true
+  assert.ok(ready(wins, 'TAP').length >= 3)
   wins.AND = true
   assert.ok(!ready(wins).includes(byName.XOR))
   wins.NOR = true
@@ -405,4 +407,15 @@ test('spaced lanes match their hover footprint, and repeat leaves gaps', () => {
   const array = repeatPart(byName.OR, part, {}, 3, 4, 2, 1)
   const f = layout(byName.OR, array, {}).shape
   assert.deepEqual([f.w, f.h, array.nodes.length], [7, 7, 12])
+})
+
+test('a diode passes its input forward and keeps joined signals from flowing back', () => {
+  const s = byName.TAP
+  const nodes = [{ id: 'd', type: 'DIODE', x: 0, y: 0 }]
+  // Y = A | B through the diode, Z = A directly.
+  const m = compile(s, { nodes, wires: { 'd.A': 'A', Y: ['d.Y', 'B'], Z: 'A' } }, {})
+  for (let x = 0; x < 4; x++) assert.equal(m.run(x), s.fn(x))
+  // Without the diode A and B share one net, and Z sees B too.
+  const joined = compile(s, { nodes: [], wires: { Y: ['A', 'B'], Z: ['A', 'B'] } }, {})
+  assert.notEqual(joined.run(2), s.fn(2))
 })

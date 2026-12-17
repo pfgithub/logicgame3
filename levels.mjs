@@ -228,7 +228,7 @@ levels.push(
     outs: lights,
     panel: [3, 5],
     desc: 'Build a 3 × 5 display for digits 0–3. Read the lamps from left to right, starting at the top. D0 is the low bit.',
-    hint: 'Use DEC to select a digit. For each pixel, combine the digit lines that need it. Isolate branches with two NOTs before joining them.',
+    hint: 'Use DEC to select a digit. For each pixel, combine the digit lines that need it. Isolate branches with diodes before joining them.',
     fn: (x) => digits[x],
   },
   {
@@ -264,31 +264,43 @@ levels.push(
 // the relationship between reusable chips and more advanced challenges.
 const graph = {
   OR: [2, 0],
-  NOR: [0, 1, 'OR'],
-  AND: [1.5, 1, 'OR'],
-  CHAR: [4, 1, 'OR'],
-  XOR: [0, 2, 'NOR', 'AND'],
-  MUX: [1, 2, 'AND'],
-  DEC: [2, 2, 'AND'],
-  BAR: [3, 2, 'AND'],
-  HALF: [0, 3, 'XOR'],
-  BIT: [1, 3, 'MUX'],
-  DIGIT: [3, 3, 'DEC'],
-  FULL: [0, 4, 'HALF'],
-  REG: [1, 4, 'BIT'],
-  GLYPH: [3, 4, 'DEC'],
-  TEXT: [2, 4, 'CHAR', 'BIT', 'DEC'],
-  ADD4: [0, 5, 'FULL'],
-  RAM: [1.5, 5, 'REG', 'DEC'],
-  SCREEN: [3, 5, 'GLYPH', 'TEXT'],
-  ALU: [0, 6, 'ADD4', 'MUX'],
-  COUNT: [1, 6, 'ADD4', 'REG'],
-  CPU: [0.5, 7, 'ALU', 'COUNT'],
+  TAP: [2, 1, 'OR'],
+  NOR: [0, 2, 'TAP'],
+  AND: [1.5, 2, 'TAP'],
+  CHAR: [4, 2, 'OR'],
+  XOR: [0, 3, 'NOR', 'AND'],
+  MUX: [1, 3, 'AND'],
+  DEC: [2, 3, 'AND'],
+  BAR: [3, 3, 'AND'],
+  HALF: [0, 4, 'XOR'],
+  BIT: [1, 4, 'MUX'],
+  DIGIT: [3, 4, 'DEC'],
+  FULL: [0, 5, 'HALF'],
+  REG: [1, 5, 'BIT'],
+  GLYPH: [3, 5, 'DEC'],
+  TEXT: [2, 5, 'CHAR', 'BIT', 'DEC'],
+  ADD4: [0, 6, 'FULL'],
+  RAM: [1.5, 6, 'REG', 'DEC'],
+  SCREEN: [3, 6, 'GLYPH', 'TEXT'],
+  ALU: [0, 7, 'ADD4', 'MUX'],
+  COUNT: [1, 7, 'ADD4', 'REG'],
+  CPU: [0.5, 8, 'ALU', 'COUNT'],
 }
 for (const [i, l] of projects.entries()) {
-  graph[l.name] = [i % 5, 8 + Math.floor(i / 5), ...l.needs]
+  graph[l.name] = [i % 5, 9 + Math.floor(i / 5), ...l.needs]
   levels.push(l)
 }
+// Appended so the indices of saved drafts stay put. The course graph above
+// places it right after OR.
+levels.push({
+  name: 'TAP',
+  title: 'One-way signals',
+  ins: ab,
+  outs: ['Y', 'Z'],
+  desc: 'Turn on Y when either switch is on, and Z only when A is on. A diode passes a signal from its back to its front, never backward.',
+  hint: 'Wire A straight across to Z and B across to Y. Then branch down from the A wire into a diode that faces the B wire. Joining the two wires directly would send B to Z as well.',
+  fn: (x) => ((x & 1) | (x >> 1)) | ((x & 1) << 1),
+})
 levels.forEach((level, index) => {
   const [x, y, ...needs] = graph[level.name]
   Object.assign(level, { index, x, y, needs })

@@ -17,7 +17,7 @@ export function traceFeedback(board) {
     if (c.kind === 'gate' && c.input) {
       const b = vertex(c)
       sides[c.dir] = b
-      if (c.type === 'NOT') arcs.push([a, b])
+      if (c.type === 'NOT' || c.type === 'DIODE') arcs.push([a, b])
     } else if (c.kind === 'port' && c.inside) {
       const b = vertex(c)
       sides = sides.map((_, i) => (c.inward & (1 << i) ? b : a))

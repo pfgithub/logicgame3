@@ -557,6 +557,7 @@ on('library', () => {
           'LOW',
           'HIGH',
           'NOT',
+          'DIODE',
           'DELAY',
           'LAMP',
           ...levels.map((l) => l.name),
@@ -667,7 +668,7 @@ function choose(t) {
 }
 function add(type) {
   db.recent = [type, ...db.recent.filter((t) => t !== type)].slice(0, 6)
-  if (!Object.hasOwn(lib, type) && !['NOT', 'DELAY', '0', '1', 'LAMP'].includes(type)) return
+  if (!Object.hasOwn(lib, type) && !baseTypes.includes(type)) return
   resetTool('place')
   stamp = { part: single(type), type, r: 0, flip: false, sticky: true }
   if (hover) placement(hover)
@@ -1143,8 +1144,8 @@ canvas.ondrop = (e) => {
   }
 }
 
-const basics = { NOT: 'NOT', DELAY: 'Delay', 0: 'Low', 1: 'High', LAMP: 'Lamp' }
-const baseTypes = ['NOT', 'DELAY', '0', '1', 'LAMP']
+const basics = { NOT: 'NOT', DIODE: 'Diode', DELAY: 'Delay', 0: 'Low', 1: 'High', LAMP: 'Lamp' }
+const baseTypes = ['NOT', 'DIODE', 'DELAY', '0', '1', 'LAMP']
 const nameOf = (t) => lib[t]?.name || basics[t]
 function matches(q) {
   return [...baseTypes, ...Object.values(available())].filter((t) =>
@@ -1235,6 +1236,7 @@ function palette() {
         (byName[c?.name]?.desc ||
           {
             NOT: 'Inverts a signal.',
+            DIODE: 'Passes a signal one way, from its back to its front. Signals joined at the front never flow back.',
             DELAY: 'Stores a signal for one tick.',
             0: 'Constant zero.',
             1: 'Constant one.',

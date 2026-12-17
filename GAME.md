@@ -1,6 +1,6 @@
 # Relay — build a computer on a grid
 
-The game listens on `0.0.0.0:8765`. Start with two switches and a light. Join the second switch to the existing wire so either switch can turn on the light. Save that circuit as an OR chip, then learn to invert signals with NOT.
+The game listens on `0.0.0.0:8765`. Start with two switches and a light. Join the second switch to the existing wire so either switch can turn on the light. Save that circuit as an OR chip, then learn to keep signals apart with a one-way Diode, and to invert them with NOT.
 
 ## Workbench
 
@@ -8,7 +8,7 @@ Keep the grid in view while building and testing. The sidebar holds the objectiv
 
 - Pick any challenge. Move its switches and output probes to free tiles on the grid. Components and wires never share a tile. Parts connect by touch: an output side touching an input side connects, and a wire connects where its end faces an input or output.
 - Paint wires directly on the board. Drag to turn corners and end on a wire to join it. Signals at a junction combine with OR. Dragging through a perpendicular wire automatically creates an insulated bridge. This special tile holds two independent signals. Click a bridge to join the signals or a four-way junction to separate them. Parallel brushes preview and connect two, four, eight or sixteen pins in one gesture.
-- NOT and a one-tick delay are the only primitive chips. Power rails, switches and a clock belong to the test bench. Wire lamps directly on the grid at any spacing. Draw a rectangular light area containing each lamp to create pixels or display segments. Place additional probe lamps over tracks. Display view fades the wiring and keeps lamps visible inside nested chips.
+- NOT, a one-way Diode and a one-tick delay are the only primitive chips. Power rails, switches and a clock belong to the test bench. Wire lamps directly on the grid at any spacing. Draw a rectangular light area containing each lamp to create pixels or display segments. Place additional probe lamps over tracks. Display view fades the wiring and keeps lamps visible inside nested chips.
 - Save an intermediate chip from My chips or pass the verifier to add a solution to the palette. Each placement preserves the full grid footprint, relative pin positions and original revision of the design.
 - Build larger circuits visually by placing and rotating saved chips. Each blueprint contains its original tiles and live signal values. A thin boundary marks the chip. Zoom to inspect the pins or fit the whole design.
 

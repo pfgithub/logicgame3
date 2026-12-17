@@ -2,6 +2,7 @@ import { lampMap, physicalPanel, lampLabel } from './panels.mjs'
 // Ports are named instance.pin. Each compiled instance owns its state slots.
 export const primitives = {
   NOT: { ins: ['A'], outs: ['Y'] },
+  DIODE: { ins: ['A'], outs: ['Y'] },
   DELAY: { ins: ['D'], outs: ['Q'], state: true },
 }
 export function compile(spec, design, library, strict = true, unfold = false) {
@@ -54,6 +55,12 @@ export function compile(spec, design, library, strict = true, unfold = false) {
       if (!c) throw Error('Missing chip ' + n.type)
       const p = path + n.id + '.',
         a = c.ins.map((x) => src(n.id + '.' + x))
+      // A diode passes its input on unchanged, but only forward: its output
+      // net is separate, so whatever joins that net never reaches the input.
+      if (n.type === 'DIODE') {
+        aliases.set(p + 'Y', a[0])
+        continue
+      }
       if (c.design && (!c.table || unfold)) {
         c.ins.forEach((x, i) => aliases.set(p + x, a[i]))
         stack.push([p, c, c.design])

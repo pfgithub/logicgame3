@@ -28,6 +28,8 @@ export function initial(s, starter = false) {
       (k, i) => (d.ports[k] = point(3 + 8 * (i >> 4), (i % 8) - 4 + ((i >> 3) % 2 ? 5 : -5))),
     )
   if (s.panel) return arrangeLamps(s, d)
+  // A opposite Z and B opposite Y, so the only crossing is the one-way one.
+  if (s.name === 'TAP') d.ports = { A: point(-4, -2), Z: point(4, -2), B: point(-4, 2), Y: point(4, 2) }
   if (starter) {
     d.ports = { A: point(-5, -2), Y: point(5, -2), B: point(0, 2) }
     for (let x = -4; x <= 4; x++) d.tiles[x + ',-2'] = 5
