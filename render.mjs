@@ -85,11 +85,22 @@ function drawCell(g, v, vm, size, mini) {
       )
     if (split) {
       leads(g, 10, vertical ? blue : off)
+      // Next to another bridge the hop stays up, so a row reads as one.
+      const r = 0.23,
+        run = v.run || 0
       g.beginPath()
-      g.moveTo(-0.505, 0)
-      g.lineTo(-0.23, 0)
-      g.arc(0, 0, 0.23, Math.PI, 0)
-      g.lineTo(0.505, 0)
+      if (run & 4) g.moveTo(-0.505, -r)
+      else {
+        g.moveTo(-0.505, 0)
+        g.lineTo(-r, 0)
+        g.arc(0, 0, r, Math.PI, Math.PI * 1.5)
+      }
+      if (run & 1) g.lineTo(0.505, -r)
+      else {
+        g.lineTo(0, -r)
+        g.arc(0, 0, r, Math.PI * 1.5, 0)
+        g.lineTo(0.505, 0)
+      }
       g.strokeStyle = dark ? '#10151e' : '#f8fbff'
       g.lineWidth = 0.29
       g.stroke()

@@ -392,23 +392,24 @@ test('a stroke from across a bundle splits it in order, and from its end turns i
   }
   const net = layout(s, split, {})
   for (let j = 0; j < 4; j++) assert.deepEqual(net.cells.get(14 + j + ',1').h, ['ABCD'[j]])
-  // At the end the wires past the cursor are carried on, and the dead ends
-  // a turn would pass are dropped, so nothing is bridged or shorted.
-  for (const [f, dir] of [
-    [p(24.4, 5.5), -1],
-    [p(23.6, 5.5), -1],
-    [p(24.4, 5.5), 1],
-  ]) {
-    const turn = paint(d, board, stroke(board, f, p(24, 5.5 + dir * 6), 4))
-    // Turning up crosses nothing; turning down the lower wires are crossed.
-    if (dir < 0) assert.equal([...turn.tiles.cells()].filter(([, , m]) => m & 16).length, 0)
+  // At the end the diagonal slides back inside the wires.
+  for (const f of [p(22.6, 5.5), p(23.4, 5.5), p(24.4, 5.5)])
+    assert.deepEqual(brush(board, f, 4).starts.map(key), ['21,4', '22,5', '23,6', '24,7'], key(f))
+  // A turn either way drops the dead ends under the brush.
+  for (const dir of [-1, 1]) {
+    const turn = paint(d, board, stroke(board, p(22.6, 5.5), p(22, 5.5 + dir * 7), 4))
     const net = layout(s, turn, {})
-    const col = (j) => brush(board, f, 4).starts[j].x
-    const row = dir < 0 ? 0 : 11
+    const row = dir < 0 ? -1 : 12
+    for (let j = 0; j < 4; j++) assert.deepEqual(net.cells.get(21 + j + ',' + row).h, ['ABCD'[j]], dir + ' ' + j)
+    // Each wire stops at its join, so nothing is left past it.
     for (let j = 0; j < 4; j++)
-      for (let i = 0; i < 4; i++)
-        assert.deepEqual(net.cells.get(col(j) + ',' + row).h, ['ABCD'[j]], key(f) + dir + ' ' + j)
+      for (let x = 22 + j; x <= 24; x++) assert.equal(turn.tiles.get(x + ',' + (4 + j)) ?? 0, dir < 0 ? 10 * (x > 21 + j) : 0, dir + ' ' + x + ',' + (4 + j))
+    // Up nests with no bridges; down crosses the wires below on bridges.
+    assert.equal([...turn.tiles.cells()].filter(([, , m]) => m & 16).length, dir < 0 ? 0 : 6)
   }
+  // A drag that stops among the wires is refused rather than half done.
+  assert.throws(() => stroke(board, p(22.6, 5.5), p(23, 4), 4), /Drag past/)
+  assert.throws(() => stroke(board, p(22.6, 5.5), p(23, 7), 4), /Drag past/)
   // From the start going down, the same.
   // (Its inputs on the right this time, clear of the turn.)
   const right = { ...d, ports: { A: p(25, 4), B: p(25, 5), C: p(25, 6), D: p(25, 7) } }
@@ -416,6 +417,18 @@ test('a stroke from across a bundle splits it in order, and from its end turns i
   const dn = layout(s, down, {})
   for (let j = 0; j < 4; j++)
     assert.deepEqual(dn.cells.get(brush(board, p(9, 5.5), 4).starts[j].x + ',12').h, ['ABCD'[j]])
+  // Wires too short to turn only offer to carry them on, either way.
+  const short = paint(d, board, [9, 10, 11, 12].map((y) => expand([p(16, y), p(17, y)])))
+  const sb = layout(s, short, {})
+  assert.equal(brush(sb, p(16.4, 10.5), 4).turns, undefined)
+  assert.deepEqual(brush(sb, p(16.4, 10.5), 4).starts.map(key), ['16,9', '16,10', '16,11', '16,12'])
+  assert.deepEqual(stroke(sb, p(16.4, 10.5), p(16, 2), 4), [])
+  assert.deepEqual(stroke(sb, p(16.4, 10.5), p(12, 14), 4).map((q) => key(q[0]) + '>' + key(q.at(-1))), [
+    '16,9>12,9',
+    '16,10>12,10',
+    '16,11>12,11',
+    '16,12>12,12',
+  ])
   // Dragging along the bundle carries the taken wires on.
   assert.deepEqual(stroke(board, p(24, 5.3), p(30, 5), 2).map((q) => key(q[0]) + '>' + key(q.at(-1))), ['24,5>30,5', '24,6>30,6'])
   // In empty space the lanes start side by side.

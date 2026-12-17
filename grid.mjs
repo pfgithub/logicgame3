@@ -635,6 +635,11 @@ export function relayout(prev, s, d, lib) {
       }
       // Sides that join a part only by touching it, drawn as short leads.
       if (reach !== (v.reach || 0)) own(v).reach = reach
+      // A row of bridges is drawn as one long bridge.
+      let run = 0
+      if (v.mask & bridge)
+        for (const i of [0, 2]) if (w.get(v.x + dx[i], v.y + dy[i])?.mask & bridge && isWire(w.get(v.x + dx[i], v.y + dy[i]))) run |= 1 << i
+      if (run !== (v.run || 0)) own(v).run = run
       continue
     }
     // Wires never share a tile with a part. A wire touching a part's input
@@ -817,10 +822,11 @@ export function centred(f, n, spacing = 1) {
 // Where a stroke from cursor position f (in tiles, fractions allowed) starts.
 // In empty space n lanes start side by side across the stroke, which runs
 // vertically if `vertical`. On a wire the stroke takes the wires running
-// with it there: the n lanes `spacing` apart, centred on the cursor and slid
-// to fit the real wires, or as many as fit. Those wires run along `bundle`
-// ('x' or 'y'); a stroke across them joins wire j at the j'th tile of a
-// diagonal, leftmost new wire to topmost wire.
+// with it there: n lanes `spacing` apart, centred on the cursor and slid to
+// fit the real wires, or as many as fit. Those wires run along `bundle`
+// ('x' or 'y'). A stroke across them joins wire j at the j'th tile of a
+// diagonal, leftmost new wire to topmost wire, slid to lie within the
+// wires. Where they are too short for that, the stroke only carries them on.
 export function brush(board, f, n, spacing = 1, vertical = false) {
   const h = point(Math.round(f.x), Math.round(f.y)),
     v = board.cells.get(key(h))
@@ -854,19 +860,37 @@ export function brush(board, f, n, spacing = 1, vertical = false) {
       if (far < best) (best = far), (take = lanes)
     }
   }
-  const cols = centred(horizontal ? f.x : f.y, take.length, spacing)
+  // How far all the taken wires run either way from here.
+  let lo = -Infinity,
+    hi = Infinity
+  for (const q of take) {
+    let a = along,
+      b = along
+    while (runs(at(a - 1, q))) a--
+    while (runs(at(b + 1, q))) b++
+    lo = Math.max(lo, a)
+    hi = Math.min(hi, b)
+  }
+  const span = (take.length - 1) * spacing,
+    starts = take.map((q) => at(along, q))
+  if (hi - lo < span) return { bundle: horizontal ? 'x' : 'y', along: starts, starts, vertical: !horizontal }
+  const cols = centred(horizontal ? f.x : f.y, take.length, spacing),
+    shift = Math.max(lo - cols[0], Math.min(0, hi - cols.at(-1)))
   return {
     bundle: horizontal ? 'x' : 'y',
     // Continuing along the bundle starts each lane on its wire.
-    along: take.map((q) => at(along, q)),
+    along: starts,
     // Across it, lane j joins wire j on the diagonal.
-    starts: take.map((q, j) => at(cols[j], q)),
+    starts: take.map((q, j) => at(cols[j] + shift, q)),
+    turns: true,
     vertical: horizontal,
   }
 }
 // The paths of a stroke from cursor position f to tile `to`: plain lanes in
 // empty space, and from wires either branches off them or their
-// continuation, whichever way the drag mostly goes.
+// continuation, whichever way the drag mostly goes. A branch must clear the
+// wires it leaves. Where it turns the end of the wires, the dead ends past
+// each join that lie under the brush are dropped.
 export function stroke(board, f, to, n, spacing = 1, vertical = false) {
   const b = brush(board, f, n, spacing, vertical)
   const h = point(Math.round(f.x), Math.round(f.y))
@@ -875,66 +899,58 @@ export function stroke(board, f, to, n, spacing = 1, vertical = false) {
     if (end === (b.vertical ? h.y : h.x)) return []
     return b.starts.map((s) => expand([s, b.vertical ? point(s.x, end) : point(end, s.y)]))
   }
-  const across = b.bundle === 'x' ? Math.abs(to.y - h.y) > Math.abs(to.x - h.x) : Math.abs(to.x - h.x) > Math.abs(to.y - h.y)
   const at = b.bundle === 'x' ? (along, c) => point(along, c) : (along, c) => point(c, along)
   const A = (p) => (b.bundle === 'x' ? p.x : p.y),
     C = (p) => (b.bundle === 'x' ? p.y : p.x)
+  const across = b.turns && Math.abs(C(to) - C(h)) > Math.abs(A(to) - A(h))
   if (!across) {
     const end = A(to)
     if (end === A(h)) return []
     return b.along.map((s) => expand([s, at(end, C(s))]))
   }
   const end = C(to),
-    arms = b.bundle === 'x' ? 5 : 10
+    arms = b.bundle === 'x' ? 5 : 10,
+    rows = b.starts.map(C),
+    dir = Math.sign(end - C(h))
+  if (dir > 0 ? end <= Math.max(...rows) : end >= Math.min(...rows))
+    throw Error('Drag past the wires to take them off.')
   const tiles = (p) => board.cells.get(key(p)),
-    runs = (p) => {
-      const w = tiles(p)
-      return w?.kind === 'wire' && !w.inside && !!(w.mask & arms)
+    refuse = () => {
+      throw Error('A wire would join the end of another wire here.')
     }
-  const extend = [],
-    lanes = [],
+  // The rest of a wire past its join, if it is a dead end under the brush.
+  const lo = A(b.starts[0]),
+    hi = A(b.starts.at(-1)),
     trim = new Set()
-  const rows = new Map(b.along.map((s, j) => [C(s), j]))
-  b.starts.forEach((s, j) => {
-    // A join past the end of its wire carries the wire on to it.
-    if (!runs(s)) {
-      const from = b.along[j],
-        step = Math.sign(A(s) - A(from))
-      let q = A(from)
-      while (q !== A(s) && runs(at(q + step, C(s)))) q += step
-      const path = expand([at(q, C(s)), s])
-      path.extends = true
-      extend.push(path)
+  for (const s of b.starts)
+    for (const step of [-1, 1]) {
+      const stub = [],
+        runs = (t) => t?.kind === 'wire' && !t.inside && !!(t.mask & arms)
+      let q = A(s) + step
+      for (; q >= lo && q <= hi && runs(tiles(at(q, C(s)))); q += step) stub.push(tiles(at(q, C(s))))
+      // It must stop inside the brush, at an end facing back to the join.
+      const last = stub.at(-1)
+      if (!last || runs(tiles(at(q, C(s))))) continue
+      const back = b.bundle === 'x' ? (step > 0 ? 4 : 1) : step > 0 ? 8 : 2
+      if ((last.mask & 15) !== back) continue
+      if (stub.some((t) => t.reach || (t !== last && t.mask !== arms))) continue
+      for (const t of stub) trim.add(key(t))
     }
-    if (C(s) !== end) lanes.push(expand([s, at(A(s), end)]))
-  })
-  // A lane passing the end of another wire would join it there. The rest of
-  // a taken wire past its join is dropped; any other wire there is refused.
-  for (const lane of lanes)
+  const lanes = b.starts.map((s) => expand([s, at(A(s), end)]))
+  // A lane may cross wires on bridges, but not end on one or pass the end
+  // of one, which would join it.
+  for (const lane of lanes) {
+    const last = tiles(lane.at(-1))
+    if (last && !trim.has(key(last)) && last.kind === 'wire') throw Error('The wires would end on another wire here.')
     for (const p of lane.slice(1)) {
       const w = tiles(p)
-      if (w?.kind !== 'wire' || w.inside) continue
+      if (w?.kind !== 'wire' || w.inside || trim.has(key(p))) continue
       const m = w.mask & 15
-      if (m !== 1 && m !== 4 && m !== 2 && m !== 8) continue
-      if (!(m & arms)) continue
-      const j = rows.get(C(p))
-      if (j === undefined) throw Error('A wire would join the end of another wire here.')
-      const join = A(b.starts[j]),
-        step = Math.sign(A(p) - join),
-        refuse = () => {
-          throw Error('A wire would join the end of another wire here.')
-        }
-      // An end facing away from its join is carried on to it, and crossed.
-      if (m !== (b.bundle === 'x' ? (step > 0 ? 4 : 1) : step > 0 ? 8 : 2)) continue
-      for (let q = A(p); q !== join; q -= step) {
-        const t = tiles(at(q, C(p)))
-        if (t?.kind !== 'wire' || t.inside || t.reach || (q !== A(p) && t.mask !== arms)) refuse()
-        trim.add(key(at(q, C(p))))
-      }
+      if ((m === 1 || m === 2 || m === 4 || m === 8) && m & arms) refuse()
     }
-  const paths = [...extend, ...lanes]
-  paths.trim = trim
-  return paths
+  }
+  lanes.trim = trim
+  return lanes
 }
 export function paint(d, board, paths) {
   const tiles = d.tiles.copy()

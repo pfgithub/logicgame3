@@ -1197,10 +1197,11 @@ function brushKey(f) {
   return Math.round(f.x - half) + ',' + Math.round(f.y - half) + ',' + Math.round(f.x) + ',' + Math.round(f.y)
 }
 function wireGuide() {
-  const v = hover && board.cells.get(key(hover)),
-    n = plural(width) + (spacing > 1 ? ' ' + spacing + ' apart' : '')
-  if (v?.kind === 'wire' && !v.inside)
-    return 'Drag across to take ' + n + ' off here, in order · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
+  const b = cursor && strokeBrush(board, cursor, width, spacing, strokeVertical),
+    n = plural(b?.bundle ? b.starts.length : width) + (spacing > 1 ? ' ' + spacing + ' apart' : '')
+  if (b?.bundle && !b.turns) return 'Drag along to carry ' + n + ' on · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
+  if (b?.bundle)
+    return 'Drag across to take ' + n + ' off here, in order, or along to carry them on · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
   return (
     'Drag to draw ' +
     n +

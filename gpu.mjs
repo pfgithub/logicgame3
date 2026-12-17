@@ -298,6 +298,8 @@ function glyphKey(v) {
     '|' +
     ((v.internal || 0) | (v.mask || 0) | (v.reach || 0)) +
     '|' +
+    (v.run || 0) +
+    '|' +
     (v.lamp ? 1 : 0) +
     (v.inside ? 1 : 0) +
     (v.pin ? 1 : 0) +
