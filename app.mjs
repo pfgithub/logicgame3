@@ -2034,6 +2034,39 @@ function settings() {
     }
 }
 on('settings', settings)
+// Save the current level as a file to share: the draft, the input switches and
+// every saved chip it uses, including chips nested inside them.
+on('download', () => {
+  const chips = {}
+  const visit = (design) => {
+    for (const n of design.nodes)
+      if (lib[n.type] && !chips[n.type]) {
+        chips[n.type] = lib[n.type]
+        visit(lib[n.type].design)
+      }
+  }
+  visit(d)
+  const file = {
+    format: 'relay-level',
+    version: 3,
+    saved: new Date().toISOString(),
+    level: { index: db.level, name: s.name, title: s.title },
+    inputs: typeof bits === 'bigint' ? bits.toString() : bits,
+    time,
+    design: d,
+    chips,
+  }
+  const text = JSON.stringify(
+    file,
+    (k, v) => (ArrayBuffer.isView(v) ? Array.from(v) : typeof v === 'bigint' ? v.toString() : v),
+    1,
+  )
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+  a.download = (s.name || 'level').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.relay.json'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+})
 function contact(e, pressed) {
   const i = s.keys?.indexOf(e.key.length === 1 ? e.key.toLowerCase() : e.key)
   if (

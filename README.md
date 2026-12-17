@@ -101,6 +101,8 @@ A red path traces a combinational cycle, including the affected lanes of bridges
 
 ## Browser saves
 
+The download button in the header saves the current level as a `.relay.json` file. It holds the draft, the input switch settings and every saved chip the draft uses, so the file shows the whole circuit on its own.
+
 The redesigned workbench starts fresh. It stores drafts, chip revisions, progress, programs, and settings in the browser’s IndexedDB under `workbench-v3`. Saves from earlier versions are not loaded, because wires used to run under parts.
 
 ## Execution and checking
