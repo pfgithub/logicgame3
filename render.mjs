@@ -548,6 +548,9 @@ export function render(
       tint(p, color)
     }
     if (preview.error) for (const b of frames) if (b.depth === 1) frameRect(b, color + '18')
+    // A refused stroke: its lanes as usual, and only the tiles at fault in red.
+    const conflicts = new Set((preview.conflicts || []).map(key))
+    for (const p of preview.lanes || []) if (!conflicts.has(key(p))) tint(p, '#2663ff')
     for (const c of preview.conflicts || []) rect(g, c.x - 0.47, c.y - 0.47, 0.94, 0.94, 0.1, '#e3424233', '#e34242', 0.09)
   } else if (brush) {
     for (const p of brush) tint(p, blue)

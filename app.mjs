@@ -1214,7 +1214,7 @@ function strokePreview(a, p) {
     preview.error = e.message
     // A refused stroke still shows its lanes, with the tiles at fault boxed.
     if (e.cells) {
-      preview.cells = e.paths.flat()
+      preview.lanes = e.paths.flat()
       preview.conflicts = e.cells
     }
   }
