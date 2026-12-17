@@ -24,6 +24,7 @@ import {
   blueprint,
   footprint,
   stroke,
+  brush as strokeBrush,
   paint,
   erase,
   patch,
@@ -149,10 +150,14 @@ let s,
   redo = [],
   tool = 'select',
   width = 1,
+  spacing = 1,
+  strokeVertical = false,
   size = pitch,
   cx = 0,
   cy = 0
 let hover,
+  // The pointer in tiles, fractions kept, for centring the wire brush.
+  cursor,
   drag,
   preview,
   stamp,
@@ -210,8 +215,9 @@ function load(i) {
   bits = i ? 0 : 1
   undo = []
   redo = []
-  width = 1
-  $('lanes').value = 1
+  width = spacing = 1
+  strokeVertical = false
+  $('lanes').value = $('spacing').value = 1
   hover = null
   dialog.close()
   resetTool('select')
@@ -648,7 +654,7 @@ on(
       `
 <p>Drag from a terminal edge or wire to connect. Drag across a track to bridge it, or end there to join. Click a switch to toggle it. Drag parts by their centers. Use Wire to start anywhere or click successive corners. Tab changes the bend and Backspace removes a corner.</p>
 <p>Box-select on empty space. Shift adds or removes items. Drag the blue + handle to repeat. Hold Shift to vary gaps or type a count. Alt-drag duplicates. Select a lamp and pull its corners to resize its area.</p>
-<p>Press W for the Wire tool. Drag to draw straight wires, 1–9 setting how many side by side. Drag across existing wires to take them off in order: the leftmost new wire joins the topmost one. Esc returns to Select. Right-click to probe a signal. Double-click to inspect a chip. Space-drag pans and scrolling zooms.</p>
+<p>Press W for the Wire tool. Drag to draw straight wires from the brush centred on the pointer: 1–9 set how many, Shift+1–9 how far apart, R turns it. Drag across existing wires to take them off in order: the leftmost new wire joins the topmost one. Esc returns to Select. Right-click to probe a signal. Double-click to inspect a chip. Space-drag pans and scrolling zooms.</p>
 <p>The timeline follows your edits. Run tests to save a passing design. Open Settings to change keys and themes.</p><button id="showSettings" class="primary">Keyboard settings</button>`,
     ) || on('showSettings', settings),
 )
@@ -811,9 +817,13 @@ function mouse(e) {
   const r = canvas.getBoundingClientRect()
   return point(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2)
 }
-function tile(e) {
+function exact(e) {
   const p = mouse(e)
-  return point(Math.round(cx + p.x / size), Math.round(cy + p.y / size))
+  return point(cx + p.x / size, cy + p.y / size)
+}
+function tile(e) {
+  const p = exact(e)
+  return point(Math.round(p.x), Math.round(p.y))
 }
 function scale(z, p = point(0, 0)) {
   z = Math.min(150, Math.max(0.015, z))
@@ -857,6 +867,7 @@ canvas.onwheel = (e) => {
   e.preventDefault()
   scale(size * Math.exp(-Math.max(-1, Math.min(1, e.deltaY * 0.002))), mouse(e))
   hover = tile(e)
+  cursor = exact(e)
 }
 for (const t of ['pan', 'select', 'wire', 'pick']) on(t, () => choose(t))
 for (const el of document.querySelectorAll('[data-width]'))
@@ -909,7 +920,7 @@ function redraw() {
     equal(d.ports.B, point(0, 2)) &&
     !d.tiles.get('0,2') &&
     !board.cells.has('0,0')
-  const brush = tool === 'wire' && hover && !drag ? branchCells(hover) : null
+  const brush = tool === 'wire' && cursor && !drag ? brushCells() : null
   const areaPreview = drag?.zone && hover ? bounds([drag.zone, hover]) : null
   const invalidArea = areaPreview && !containsLamp(areaPreview, areaLamp)
   const dragging = (drag?.stretch || (drag?.part && !drag.copying)) && drag.moved,
@@ -1147,18 +1158,20 @@ function finishPlacement(repeat, select = false) {
   if (!repeat && !select) palette()
   draw()
 }
-// The Wire tool draws straight strokes of parallel wires. Off a wire they
-// start side by side; across wires they split them off in order.
+// The Wire tool draws straight strokes of parallel wires, centred on the
+// pointer. Off a wire they start side by side across the way R sets; across
+// wires they split them off in order.
 function strokePreview(a, p) {
   preview = { cells: [] }
   try {
-    const paths = stroke(board, a.p, p, width)
+    const paths = stroke(board, a.f, p, width, spacing, strokeVertical)
     if (!paths.length) {
       preview = null
       return
     }
+    const n = paths.length - paths.filter((q) => q.extends).length
     preview.cells = paths.flat()
-    preview.message = 'Release to draw ' + (width === 1 ? '1 wire' : width + ' wires') + ' · 1–9 change the width'
+    preview.message = 'Release to draw ' + plural(n) + ' · 1–9 width · Shift+1–9 spacing'
     const next = paint(d, board, paths)
     const candidate = relayout(board, s, next, lib)
     preview.next = next
@@ -1168,19 +1181,32 @@ function strokePreview(a, p) {
     preview.error = e.message
   }
 }
-// Where a stroke from a tile would join the wires there: lane j at j tiles
-// down and j to the right, the same whichever way the stroke goes.
-function branchCells(p) {
-  const v = board.cells.get(key(p))
-  if (v?.kind !== 'wire' || v.inside) return [p]
-  return Array.from({ length: width }, (_, j) => point(p.x + j, p.y + j))
+const plural = (n) => (n === 1 ? '1 wire' : n + ' wires')
+// Where a stroke from the pointer would start: side by side in empty space,
+// or on a diagonal across the wires it would take.
+function brushCells() {
+  const b = strokeBrush(board, cursor, width, spacing, strokeVertical)
+  const cells = b.starts
+  cells.stacked = !b.vertical
+  return cells
+}
+// What the brush depends on besides the board, to redraw it only on change.
+function brushKey(f) {
+  if (!f) return ''
+  const half = ((width - 1) * spacing) % 2 ? 0.5 : 0
+  return Math.round(f.x - half) + ',' + Math.round(f.y - half) + ',' + Math.round(f.x) + ',' + Math.round(f.y)
 }
 function wireGuide() {
   const v = hover && board.cells.get(key(hover)),
-    n = width === 1 ? '1 wire' : width + ' wires'
+    n = plural(width) + (spacing > 1 ? ' ' + spacing + ' apart' : '')
   if (v?.kind === 'wire' && !v.inside)
-    return 'Drag across to take ' + n + ' off here, in order · 1–9 set the width · Esc returns to Select'
-  return 'Drag to draw ' + n + (width > 1 ? ' side by side' : '') + ' · 1–9 set the width · Esc returns to Select'
+    return 'Drag across to take ' + n + ' off here, in order · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
+  return (
+    'Drag to draw ' +
+    n +
+    (width > 1 ? (strokeVertical ? ' side by side' : ' stacked') : '') +
+    ' · R turns · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
+  )
 }
 function selectionAt(p) {
   const v = board.cells.get(key(p))
@@ -1644,6 +1670,12 @@ $('lanes').onchange = (e) => {
   if (tool !== 'wire') choose('wire')
   else draw()
 }
+$('spacing').onchange = (e) => {
+  spacing = Math.max(1, Math.min(16, Math.floor(+e.target.value) || 1))
+  e.target.value = spacing
+  if (tool !== 'wire') choose('wire')
+  else draw()
+}
 function repeatPreview(a, p, shift) {
   const { part, f } = a
   const dx = p.x - a.p.x,
@@ -1741,7 +1773,7 @@ canvas.onpointerdown = (e) => {
     else choose('select')
     return
   } else if (tool === 'wire') {
-    drag = { p, stroke: true }
+    drag = { p, f: (cursor = exact(e)), stroke: true }
   } else {
     const pos = mouse(e)
     const hs = handles(),
@@ -1824,6 +1856,12 @@ canvas.onpointermove = (e) => {
     drag.moved = true
     sweep(drag.last)
   }
+  const was = cursor
+  cursor = exact(e)
+  if (tool === 'wire' && !drag && brushKey(was) !== brushKey(cursor)) {
+    hover = p
+    return draw()
+  }
   if (hover && equal(hover, p) && !e.shiftKey) return
   hover = p
   if (drag?.zone) return draw()
@@ -1849,7 +1887,7 @@ function controls() {
     html =
       item(['Shift'], drag.cut ? 'Hold to stretch wires' : 'Stretching wires', !drag.cut) +
       item(['Esc'], 'Cancel')
-  else if (drag?.stroke) html = item(['1–9'], 'Width') + item(['Esc'], 'Cancel')
+  else if (drag?.stroke) html = item(['1–9'], 'Width') + item(['Shift', '1–9'], 'Spacing') + item(['R'], 'Turn') + item(['Esc'], 'Cancel')
   el.hidden = !html
   if (el.innerHTML !== html) el.innerHTML = html
 }
@@ -2224,10 +2262,13 @@ window.onkeydown = (e) => {
     )
     return
   }
-  // In the Wire tool the digits set how many wires a stroke draws.
-  if (tool === 'wire' && /^[1-9]$/.test(k)) {
-    width = +k
-    $('lanes').value = width
+  // In the Wire tool the digits set how many wires a stroke draws, with
+  // Shift how far apart, and R which way it runs.
+  if (tool === 'wire' && (/^Digit[1-9]$/.test(e.code) || k === 'r') && !ctrl && !e.altKey) {
+    e.preventDefault()
+    if (k === 'r') strokeVertical = !strokeVertical
+    else if (e.shiftKey) $('spacing').value = spacing = +e.code.slice(5)
+    else $('lanes').value = width = +e.code.slice(5)
     if (drag?.stroke && hover) strokePreview(drag, hover)
     return draw()
   }

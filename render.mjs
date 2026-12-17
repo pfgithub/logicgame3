@@ -542,7 +542,7 @@ export function render(
     if (brush.length > 1) {
       const a = brush[0],
         b = brush.at(-1)
-      const vertical = a.x === b.x
+      const vertical = brush.stacked ?? a.x === b.x
       for (const p of brush) {
         const x = p.x,
           y = p.y
