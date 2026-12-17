@@ -343,11 +343,10 @@ export function render(
     for (const v of active) fillArea(v.area, (v.tint || '#20d99d') + '48')
   }
   const under = (v) => v.inside && !v.pin
-  for (const v of board.cells.values()) if (under(v) && visible(v)) drawCell(g, v, vm, size, mini)
-  const alpha = g.globalAlpha
-  for (const b of chips) {
-    frameRect(b, dark ? '#10151ec4' : '#f5f8fcc9')
-    if (mini) continue
+  function veil(chips, mini) {
+    for (const b of chips) {
+      frameRect(b, dark ? '#10151ec4' : '#f5f8fcc9')
+      if (mini) continue
     const z = Math.min(0.4, (b.w - 0.3) / (b.name.length * 0.76 + 0.9), (b.h - 0.2) / 1.65)
     if (z * size < 6) continue
     const x = b.left - 0.5 + b.w / 2,
@@ -355,7 +354,11 @@ export function render(
       wide = z * (b.name.length * 0.76 + 0.9)
     rect(g, x - wide / 2, y - z * 0.825, wide, z * 1.65, 0.07, frameColor(b))
     text(g, b.name, x, y, z, 'white')
+    }
   }
+  for (const v of board.cells.values()) if (under(v) && visible(v)) drawCell(g, v, vm, size, mini)
+  const alpha = g.globalAlpha
+  veil(chips, mini)
   g.globalAlpha = alpha
   for (const v of board.cells.values()) if (!under(v) && visible(v)) drawCell(g, v, vm, size, mini)
   g.globalAlpha = 1
@@ -453,11 +456,21 @@ export function render(
       1.5 / size,
     )
   if (preview) {
-    for (const p of preview.cells) {
-      if (preview.ghost && p.lamp && p.area) outline(p.area, preview.error ? '#e34242' : blue, 1.5)
-      if (preview.ghost && p && visible(p)) drawCell(g, p, null, size, false)
-      tint(p, preview.error ? '#e34242' : '#2663ff')
+    // A ghost chip is layered like a placed one: internals, veil, then face.
+    const color = preview.error ? '#e34242' : '#2663ff'
+    const frames = preview.ghost ? preview.frames || [] : []
+    if (frames.length) {
+      for (const p of preview.cells) if (p && under(p) && visible(p)) drawCell(g, p, null, size, false)
+      for (const b of frames) frameRect(b, color + '09')
+      veil(frames.filter((b) => b.depth === 1), false)
     }
+    for (const p of preview.cells) {
+      if (!p || (frames.length && under(p))) continue
+      if (preview.ghost && p.lamp && p.area) outline(p.area, preview.error ? '#e34242' : blue, 1.5)
+      if (preview.ghost && visible(p)) drawCell(g, p, null, size, false)
+      tint(p, color)
+    }
+    if (preview.error) for (const b of frames) if (b.depth === 1) frameRect(b, color + '18')
   } else if (brush) {
     for (const p of brush) tint(p, blue)
     if (brush.length > 1) {

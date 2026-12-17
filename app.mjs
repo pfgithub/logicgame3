@@ -958,7 +958,7 @@ function placement(p) {
   const base = item.rest || d
   const ghost = layout(s, place(empty(), item.part, t), lib)
   const cells = [...ghost.cells.values()]
-  preview = { cells, ghost: true }
+  preview = { cells, ghost: true, frames: ghost.frames }
   try {
     const next = place(base, item.part, t)
     const candidate = layout(s, next, lib)
@@ -976,9 +976,7 @@ function placement(p) {
         preview.error =
           'Here this would change what ' +
           [...new Set(labels)].slice(0, 4).join(', ') +
-          ' connects to · hold ' +
-          (mac ? '⌘' : 'Ctrl') +
-          ' to change connections'
+          ' connects to · release Shift to change connections'
       }
     }
   } catch (e) {
@@ -1713,7 +1711,7 @@ function beginMove(p, e) {
   const copying = e.altKey
   const { part, rest } = layerPatch(selection, !copying)
   if (!Number.isFinite(layout(s, part, lib).shape.x)) return
-  drag = { p, part: center(part, p), rest: copying ? d : rest, copying, free: e.ctrlKey || e.metaKey }
+  drag = { p, part: center(part, p), rest: copying ? d : rest, copying, free: !e.shiftKey }
 }
 canvas.onpointerdown = (e) => {
   document.activeElement?.blur()
@@ -1777,15 +1775,14 @@ canvas.onpointerdown = (e) => {
     ) {
       drag = { box: p, add: e.shiftKey }
       if (!e.shiftKey) selection.clear()
-    } else if (e.shiftKey) {
-      const keys = $('filter').value === 'wires' ? [key(p)] : selectionAt(p)
-      const remove = selection.has(key(p))
-      for (const k of keys)
-        if (remove) selection.delete(k)
-        else selection.add(k)
+    } else if (e.shiftKey && !v.owner) {
+      toggleSelection(p)
     } else if (!e.altKey && $('filter').value === 'all' && isWireTarget(v, p, e))
       wireStart(p, zoneAt(p, e))
     else {
+      // Shift-click still toggles a part in the selection. A Shift drag
+      // moves it while keeping its connections.
+      const before = e.shiftKey ? new Set(selection) : null
       const fresh = !selection.has(key(p))
       if (fresh) {
         selection = $('filter').value === 'wires' ? new Set([key(p)]) : selectionAt(p)
@@ -1796,13 +1793,17 @@ canvas.onpointerdown = (e) => {
         owner &&
         $('filter').value !== 'wires' &&
         [...selection].every((k) => board.cells.get(k)?.owner === owner)
-      // A wired part drags along its wires. Holding Ctrl at any point during the
-      // drag cuts it free instead, and letting go goes back to extending.
+      // A drag moves the part freely and may change its connections. Holding
+      // Shift at any point keeps them: a wired part then drags along its
+      // wires, and letting go of Shift goes back to a free move.
       if (single && !e.altKey && isAttached(board, d, owner)) {
         drag = { p, owner, stretch: stretcher(s, d, lib, owner) }
-        setCut(e.ctrlKey || e.metaKey)
+        setCut(!e.shiftKey)
       } else beginMove(p, e)
-      if (drag) drag.fresh = fresh
+      if (drag) {
+        drag.fresh = fresh
+        if (before) drag.toggle = { before, p }
+      }
     }
   }
   draw()
@@ -1843,7 +1844,7 @@ canvas.onpointermove = (e) => {
   if (!drag) hoverAction(p, e)
   if (drag?.stretch || (drag?.part && !drag.copying)) {
     if (!equal(p, drag.p)) drag.moved = true
-    setCut(e.ctrlKey || e.metaKey)
+    setCut(!e.shiftKey)
   }
   if (drag?.turns) {
     const a = mouse(e)
@@ -1872,7 +1873,6 @@ canvas.onpointermove = (e) => {
   }
   draw()
 }
-const mac = /Mac|iPhone|iPad/.test(navigator.platform)
 // Show the keys that change the drag in progress.
 function controls() {
   const el = $('controls')
@@ -1881,11 +1881,11 @@ function controls() {
   let html = ''
   if (drag?.part && !drag.stretch && !drag.copying)
     html =
-      item([mac ? '⌘' : 'Ctrl'], drag.free ? 'Changing connections' : 'Hold to change connections', drag.free) +
+      item(['Shift'], drag.free ? 'Hold to keep connections' : 'Keeping connections', !drag.free) +
       item(['Esc'], 'Cancel')
   else if (drag?.stretch)
     html =
-      item([mac ? '⌘' : 'Ctrl'], drag.cut ? 'Cutting wires · drop anywhere' : 'Hold to cut wires', drag.cut) +
+      item(['Shift'], drag.cut ? 'Hold to stretch wires' : 'Stretching wires', !drag.cut) +
       item(['Esc'], 'Cancel')
   else if (drag?.turns)
     html =
@@ -1897,10 +1897,17 @@ function controls() {
 }
 // Switch a wired-part drag between extending its wires and cutting it free.
 // A cut drag is an ordinary move of the part off its wires.
+function toggleSelection(p) {
+  const keys = $('filter').value === 'wires' ? [key(p)] : selectionAt(p)
+  const remove = selection.has(key(p))
+  for (const k of keys)
+    if (remove) selection.delete(k)
+    else selection.add(k)
+}
 function setCut(on) {
   const a = drag
-  // A part with nothing to stretch moves freely; Ctrl only lifts the rule
-  // that its connections must stay the same.
+  // A part with nothing to stretch moves freely; Shift adds the rule that
+  // its connections must stay the same.
   if (a?.part && !a.stretch && !a.copying) {
     if (!!a.free === on) return
     a.free = on
@@ -1983,6 +1990,13 @@ canvas.onpointerup = (e) => {
       return draw()
     }
     return finishPlacement(false, true)
+  }
+  if (a.toggle && !a.moved && equal(p, a.p)) {
+    drag = null
+    preview = null
+    selection = a.toggle.before
+    toggleSelection(p)
+    return draw()
   }
   if (a.part && !equal(p, a.p)) placement(p)
   drag = null
@@ -2192,7 +2206,7 @@ function contact(e, pressed) {
   return true
 }
 window.onkeyup = (e) => {
-  if ((drag?.stretch || drag?.part) && (e.key === 'Control' || e.key === 'Meta')) return setCut(false)
+  if ((drag?.stretch || drag?.part) && e.key === 'Shift') return setCut(true)
   if (spaceHeld && e.code === 'Space') {
     spaceHeld = false
     if (!panMoved && !dialog.open && $('map').hidden) $('playClock').click()
@@ -2205,7 +2219,7 @@ window.onblur = () => {
 }
 window.onkeydown = (e) => {
   if (dialog.open) return
-  if ((drag?.stretch || drag?.part) && (e.key === 'Control' || e.key === 'Meta')) return setCut(true)
+  if ((drag?.stretch || drag?.part) && e.key === 'Shift') return setCut(false)
   if (!$('map').hidden) {
     if (e.key === 'Escape') $('return').click()
     return
