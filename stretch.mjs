@@ -1,4 +1,4 @@
-import { point, key, dirs, step, layout, side } from './grid.mjs'
+import { point, key, dirs, step, layout, relayout, side, ownedBy } from './grid.mjs'
 
 // Dragging a wired part keeps its connections. The move is one axis at a
 // time. Wires along that axis grow behind the part and shrink in front of
@@ -15,9 +15,8 @@ const isWire = (v) => v?.kind === 'wire' && !v.inside
 function footprintOf(board, d, group) {
   const picked = typeof group === 'string' ? null : new Set(group)
   const owners = new Set(picked ? [...picked].map((k) => board.cells.get(k)?.owner) : [group])
-  const cells = [...board.cells.values()].filter(
-    (v) => (v.owner && owners.has(v.owner)) || (picked?.has(key(v)) && isWire(v)),
-  )
+  const cells = [...owners].filter(Boolean).flatMap((o) => ownedBy(board, o).map((p) => board.cells.at(p.x, p.y)))
+  if (picked) for (const k of picked) if (isWire(board.cells.get(k))) cells.push(board.cells.get(k))
   const keys = new Set(cells.map(key))
   const attachments = [],
     contacts = []
@@ -143,7 +142,7 @@ export function stretchJump(s, d, lib, board, group, i, k) {
   next.nodes = d.nodes.map((n) => (owners.has(n.id) ? { ...n, ...at(n, k) } : n))
   let after
   try {
-    after = layout(s, next, lib)
+    after = relayout(board, s, next, lib)
   } catch {
     throw Error('Something is in the way.')
   }
@@ -173,8 +172,8 @@ export function differences(a, b) {
 // Drag distances along one direction, computed lazily and cached for a drag.
 // The drag reaches every tile up to the first block. A tile where the
 // connections would change is reported with changed set, not as a block.
-export function stretcher(s, d, lib, group) {
-  const base = layout(s, d, lib)
+export function stretcher(s, d, lib, group, board) {
+  const base = board ? relayout(board, s, d, lib) : layout(s, d, lib)
   const chains = new Map()
   return function to(i, count) {
     if (!chains.has(i))

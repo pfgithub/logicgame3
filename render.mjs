@@ -517,3 +517,61 @@ export function render(
     }
   } else if (hover) tint(hover, blue)
 }
+// The minimap shows each tile as one pixel. A chunk of tiles is painted once
+// and kept with the chunk, which later layouts share until they change it.
+const chunkPictures = new WeakMap()
+function chunkPicture(c, key) {
+  const kept = chunkPictures.get(c)
+  if (kept?.key === key) return kept
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 32
+  const g = canvas.getContext('2d'),
+    img = g.createImageData(32, 32)
+  const color = (v) =>
+    v.kind === 'fill'
+      ? [132, 98, 207, 60]
+      : v.inside && !v.pin
+        ? [...rgba(off).slice(0, 3).map((n) => n * 255), 90]
+        : v.lamp
+          ? [55, 220, 165, 255]
+          : v.kind === 'wire'
+            ? [...rgba(off).slice(0, 3).map((n) => n * 255), 255]
+            : v.kind === 'gate'
+              ? [...rgba(ink).slice(0, 3).map((n) => n * 255), 255]
+              : [152, 114, 205, 255]
+  let x0 = 0,
+    y0 = 0
+  c.cells.forEach((v, i) => {
+    if (!v) return
+    x0 = v.x - (v.x & 31)
+    y0 = v.y - (v.y & 31)
+    img.data.set(color(v), ((i & 31) * 32 + (i >> 5)) * 4)
+  })
+  g.putImageData(img, 0, 0)
+  const picture = { key, canvas, x: x0, y: y0 }
+  chunkPictures.set(c, picture)
+  return picture
+}
+// Draw a whole board as a minimap, with the tile at (cx, cy) in the middle
+// and z pixels per tile.
+export function overview(canvas, board, cx, cy, z) {
+  const ratio = devicePixelRatio || 1,
+    w = canvas.clientWidth,
+    h = canvas.clientHeight
+  canvas.width = Math.round(w * ratio)
+  canvas.height = Math.round(h * ratio)
+  const g = canvas.getContext('2d')
+  const key = theme().key
+  g.setTransform(z * ratio, 0, 0, z * ratio, ratio * (w / 2 - (cx + 0.5) * z), ratio * (h / 2 - (cy + 0.5) * z))
+  g.imageSmoothingEnabled = z < 1
+  for (const c of board.cells.chunks.values()) {
+    const p = chunkPicture(c, key)
+    g.drawImage(p.canvas, p.x, p.y)
+  }
+  g.lineWidth = 1.5 / z
+  for (const b of board.frames)
+    if (b.depth === 1) {
+      g.strokeStyle = '#8462cf'
+      g.strokeRect(b.left, b.top, b.w, b.h)
+    }
+}

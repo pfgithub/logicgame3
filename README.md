@@ -111,7 +111,9 @@ The redesigned workbench starts fresh. It stores drafts, chip revisions, progres
 
 The board draws on the GPU. Each kind of tile, such as a wire with a given set of arms, a NOT facing east or a port named A0, is painted once into a sprite texture, at several levels of detail and in each combination of signal values. Every tile on the board is then one instanced quad that picks its sprite, so panning and zooming upload nothing. Signal values live in a small texture with one entry per net, so a simulation step uploads only that texture. A 2D canvas on top draws chip names, the selection, hover marks and drag previews.
 
-A layout looks up tiles by number rather than by string, and keeps the expanded tiles of each placed chip between layouts until the chip moves. Dragging a part or placing one from the sidebar checks only the tiles it would land on and lays out the whole board once, on drop.
+A layout stores its tiles in 32×32 chunks. An edit lays out the board again by changing the previous layout: it takes away the tiles, ports and parts that differ, puts back the new ones, and traces again only the nets that touch them. The new layout copies only the chunks it changes and shares the rest, so earlier layouts used for undo and previews stay valid. Laying out from nothing is the same process starting from an empty board. The expanded tiles of each placed chip are kept between layouts until the chip moves.
+
+The GPU keeps instances per chunk and rebuilds only the chunks an edit replaced, and it skips chunks outside the view. The minimap paints each chunk once, at one pixel per tile. Dragging a part or placing one from the sidebar checks only the tiles it would land on and lays out the board once, on drop.
 
 ## Execution and checking
 

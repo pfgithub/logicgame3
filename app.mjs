@@ -14,6 +14,8 @@ import {
   initial,
   bounds,
   layout,
+  relayout,
+  ownedBy,
   blueprint,
   footprint,
   lanes,
@@ -29,7 +31,7 @@ import {
 } from './grid.mjs'
 import { route, exposeSlice } from './routing.mjs'
 import { stretcher, isAttached, differences } from './stretch.mjs'
-import { render, value } from './render.mjs'
+import { render, value, overview as drawOverview } from './render.mjs'
 import { createGpu } from './gpu.mjs'
 import { arrangeLamps, physicalPanel, lampLabel, panelFor } from './panels.mjs'
 import { traceFeedback } from './diagnostics.mjs'
@@ -295,7 +297,7 @@ function setupLamps() {
   $('lampTools').querySelector('div').textContent = message
   function apply(next) {
     try {
-      const view = layout(s, next, lib)
+      const view = relayout(board, s, next, lib)
       if (view.lampError) throw Error(view.lampError)
       resetTool('select')
       commit(next)
@@ -728,7 +730,7 @@ let laid = null
 function update(visualOnly = false) {
   queueTrace()
   $('verdict').textContent = ''
-  board = laid?.d === d ? laid.board : layout(s, d, lib)
+  board = laid?.d === d ? laid.board : relayout(board, s, d, lib)
   laid = null
   d.wires = board.wires
   if (d.lampGrid === 'nested') d.lampError = board.lampError
@@ -918,7 +920,7 @@ function redraw() {
   let lifted = null
   if (dragging && drag.part && drag.rest) {
     try {
-      lifted = drag.restView ||= layout(s, drag.rest, lib)
+      lifted = drag.restView ||= relayout(board, s, drag.rest, lib)
     } catch {
       lifted = null
     }
@@ -1054,14 +1056,15 @@ function placement(p) {
   // A move that may change connections only has to fit where it lands, so
   // check those tiles and lay out the whole board once, on drop.
   if (item === stamp || item.copying || item.free) {
-    const rest = item.rest && item.rest !== d ? (item.restView ||= layout(s, item.rest, lib)) : board
+    const rest = item.rest && item.rest !== d ? (item.restView ||= relayout(board, s, item.rest, lib)) : board
     preview.error = clash(rest, cells) || undefined
     preview.make = () => place(base, item.part, t)
     return
   }
   try {
     const next = place(base, item.part, t)
-    const candidate = layout(s, next, lib)
+    const from = base === d ? board : (item.restView ||= relayout(board, s, base, lib))
+    const candidate = relayout(from, s, next, lib)
     preview.cells = cells.map((v) => candidate.cells.get(key(v)))
     preview.next = next
     // A plain move never changes a connection. Holding Ctrl allows it.
@@ -1142,7 +1145,7 @@ function finishPlacement(repeat, select = false) {
   if (!error && !next && make)
     try {
       next = make()
-      laid = { d: next, board: layout(s, next, lib) }
+      laid = { d: next, board: relayout(board, s, next, lib) }
     } catch (e) {
       error = e.message
     }
@@ -1187,7 +1190,7 @@ function wirePreview(a, p, shift) {
       preview.cells = path
       next = paint(d, board, [path])
     }
-    const candidate = layout(s, next, lib)
+    const candidate = relayout(board, s, next, lib)
     preview.next = next
     preview.ghost = true
     preview.cells = preview.cells.map((p) => candidate.cells.get(key(p))).filter(Boolean)
@@ -1199,7 +1202,7 @@ function selectionAt(p) {
   const v = board.cells.get(key(p))
   if (!v) return new Set()
   if (!v.owner) return new Set([key(p)])
-  return new Set([...board.cells].filter(([, u]) => u.owner === v.owner).map(([k]) => k))
+  return new Set(ownedBy(board, v.owner).map(key))
 }
 function inspectClick(p) {
   const v = board.cells.get(key(p))
@@ -1209,7 +1212,7 @@ function inspectClick(p) {
     bits = s.ins.length > 32 ? BigInt(bits) ^ (1n << BigInt(index)) : bits ^ (1 << index)
     truth()
   } else if (v?.kind === 'wire' && !v.inside && (v.mask & 15) === 15) {
-    const next = structuredClone(d)
+    const next = { ...d, tiles: { ...d.tiles } }
     next.tiles[key(p)] ^= bridge
     commit(next)
   }
@@ -1749,7 +1752,7 @@ function fanPreview(p) {
         if (v && v.kind !== 'wire') throw Error('Clear the space between the banks.')
       }
     const next = paint(d, board, paths),
-      view = layout(s, next, lib)
+      view = relayout(board, s, next, lib)
     preview = { next, ghost: true, cells: paths.flat().map((v) => view.cells.get(key(v))) }
   } catch (e) {
     preview.error = e.message
@@ -1902,7 +1905,7 @@ canvas.onpointerdown = (e) => {
       // stretch, and letting go of Shift goes back to a free move.
       const group = [...selection]
       if (!e.altKey && isAttached(board, d, group)) {
-        drag = { p, stretch: stretcher(s, d, lib, group) }
+        drag = { p, stretch: stretcher(s, d, lib, group, board) }
         setCut(!e.shiftKey)
       } else beginMove(p, e)
       if (drag) {
@@ -2135,7 +2138,7 @@ canvas.onpointerup = (e) => {
     return menu(e)
   }
   if (a.erase && a.keys.size) {
-    const next = structuredClone(d)
+    const next = { ...d, tiles: { ...d.tiles } }
     erase(next, a.keys, a.axes)
     commit(next)
   } else if (a.box && marquee) {
@@ -2451,7 +2454,7 @@ function overview() {
       clientWidth: { value: el.clientWidth },
       clientHeight: { value: el.clientHeight },
     })
-    render(picture, { board, cx: x, cy: y, size: z, mini: true })
+    drawOverview(picture, board, x, y, z)
     minimap = { board, key, picture }
   }
   const g = el.getContext('2d')

@@ -291,7 +291,9 @@ export function createGpu(canvas) {
     return id
   }
 
+  const spare = []
   function layer() {
+    if (spare.length) return spare.pop()
     const vao = gl.createVertexArray(),
       buffer = gl.createBuffer()
     gl.bindVertexArray(vao)
@@ -313,8 +315,6 @@ export function createGpu(canvas) {
     gl.bindVertexArray(null)
     return { vao, buffer, count: 0 }
   }
-  const under = layer(),
-    over = layer()
 
   function rectLayer() {
     const vao = gl.createVertexArray(),
@@ -346,10 +346,17 @@ export function createGpu(canvas) {
 
   const netTexture = gl.createTexture()
   let netRows = 0
+  // Nets are numbered once and kept across layouts, so a chunk's instances
+  // stay valid until its tiles change. A new generation renumbers everything.
   let built = null,
-    nets = [],
+    nets = [[]],
     netIndex = new Map(),
-    stamped = null
+    stamped = null,
+    generation = 0,
+    live = -1
+  // The instances of each chunk of tiles, under and over the veil, kept while
+  // the board being drawn still has that chunk.
+  let resident = new Map()
 
   function netOf(prefix, list) {
     if (!list?.length) return 0
@@ -363,32 +370,68 @@ export function createGpu(canvas) {
     return i
   }
 
-  function build(board) {
-    nets = [[]]
-    netIndex = new Map()
+  function fill(target, list) {
+    const n = list.length / 5
+    const data = new ArrayBuffer(n * STRIDE),
+      f = new Float32Array(data),
+      u = new Uint32Array(data)
+    for (let j = 0; j < n; j++) {
+      f[j * 5] = list[j * 5]
+      f[j * 5 + 1] = list[j * 5 + 1]
+      u[j * 5 + 2] = list[j * 5 + 2]
+      u[j * 5 + 3] = list[j * 5 + 3]
+      u[j * 5 + 4] = list[j * 5 + 4]
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, target.buffer)
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
+    target.count = n
+  }
+  function chunkEntry(c) {
     const lists = [[], []]
-    for (const v of board.cells.values()) {
+    let x = 0,
+      y = 0
+    for (const v of c.cells) {
+      if (!v) continue
+      x = v.x - (v.x & 31)
+      y = v.y - (v.y & 31)
       if (v.kind === 'fill') continue
       const prefix = v.prefix || ''
       lists[v.inside && !v.pin ? 0 : 1].push(v.x, v.y, glyphOf(v), netOf(prefix, v.h), netOf(prefix, v.v))
     }
-    for (const [i, target] of [under, over].entries()) {
-      const list = lists[i],
-        n = list.length / 5
-      const data = new ArrayBuffer(n * STRIDE),
-        f = new Float32Array(data),
-        u = new Uint32Array(data)
-      for (let j = 0; j < n; j++) {
-        f[j * 5] = list[j * 5]
-        f[j * 5 + 1] = list[j * 5 + 1]
-        u[j * 5 + 2] = list[j * 5 + 2]
-        u[j * 5 + 3] = list[j * 5 + 3]
-        u[j * 5 + 4] = list[j * 5 + 4]
+    const layers = lists.map((list) => {
+      if (!list.length) return null
+      const target = layer()
+      fill(target, list)
+      return target
+    })
+    return { generation, x, y, layers }
+  }
+  function renumber() {
+    generation++
+    nets = [[]]
+    netIndex = new Map()
+    live = -1
+  }
+  function release(e) {
+    for (const target of e.layers) if (target) spare.push(target)
+  }
+  function build(board) {
+    // Numbering grows as tiles change; start over once most numbers are stale.
+    if (nets.length > 4 * live + 4096) renumber()
+    const next = new Map()
+    for (const c of board.cells.chunks.values()) {
+      let e = resident.get(c)
+      if (e && e.generation !== generation) {
+        release(e)
+        e = null
       }
-      gl.bindBuffer(gl.ARRAY_BUFFER, target.buffer)
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
-      target.count = n
+      next.set(c, e || chunkEntry(c))
     }
+    for (const [c, e] of resident) if (next.get(c) !== e) release(e)
+    resident = next
+    // How many nets a whole board needed, measured on the first build after
+    // renumbering.
+    if (live < 0) live = nets.length
     large.upload()
     small.upload()
     built = board
@@ -444,8 +487,7 @@ export function createGpu(canvas) {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, target.count)
   }
 
-  function drawTiles(target, view, screen, level, alpha) {
-    if (!target.count) return
+  function drawTiles(which, view, screen, level, alpha) {
     const atlas = level === 4 ? large : small
     gl.useProgram(tiles.p)
     gl.uniform4fv(tiles.u.view, view)
@@ -461,8 +503,17 @@ export function createGpu(canvas) {
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, atlas.texture)
     gl.uniform1i(tiles.u.sprites, 1)
     gl.activeTexture(gl.TEXTURE0)
-    gl.bindVertexArray(target.vao)
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, target.count)
+    // Only chunks that reach the screen, with a tile of margin for glows.
+    const halfW = screen[0] / 2 / view[2] + 2,
+      halfH = screen[1] / 2 / view[2] + 2
+    for (const e of resident.values()) {
+      const target = e.layers[which]
+      if (!target) continue
+      if (e.x > view[0] + halfW || e.x + 32 < view[0] - halfW) continue
+      if (e.y > view[1] + halfH || e.y + 32 < view[1] - halfH) continue
+      gl.bindVertexArray(target.vao)
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, target.count)
+    }
   }
 
   return {
@@ -481,6 +532,7 @@ export function createGpu(canvas) {
         glyphs.clear()
         large.reset()
         small.reset()
+        renumber()
         built = null
       }
       if (board !== built) build(board)
@@ -511,9 +563,9 @@ export function createGpu(canvas) {
       fillRects(above, rectangles.above)
       const level = size >= 14 ? 4 : size >= 10 ? 3 : size >= 8 ? 2 : size >= 5 ? 1 : 0
       drawRects(below, view, screen, alpha)
-      drawTiles(under, view, screen, level, alpha)
+      drawTiles(0, view, screen, level, alpha)
       drawRects(veils, view, screen, 1)
-      drawTiles(over, view, screen, level, alpha)
+      drawTiles(1, view, screen, level, alpha)
       drawRects(above, view, screen, 1)
     },
     // Redraw every sprite, for example once web fonts have loaded.

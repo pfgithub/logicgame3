@@ -5,6 +5,7 @@ import {
   empty,
   initial,
   layout,
+  relayout,
   paint,
   erase,
   lanes,
@@ -348,4 +349,40 @@ test('a diode on the board takes input at its back and drives its front', () => 
   // Turned around, the diode faces A: nothing drives Y but B.
   const back = layout(s, { ...d, nodes: [{ ...d.nodes[0], r: 2 }] }, {})
   assert.equal(back.wires['d.A'], undefined)
+})
+test('changing an earlier layout gives the same board as laying out from nothing', () => {
+  const s = levels[1],
+    d = initial(s)
+  d.nodes.push({ id: 'g', type: 'NOT', x: 1, y: 0 })
+  let e = wire(s, d, p(-5, -1), p(-1, -1), p(-1, 0), p(1, 0))
+  e = wire(s, e, p(-5, 0), p(-1, 0))
+  e = wire(s, e, p(1, 0), p(5, 0))
+  const lib = { nor: verify(s, e, {}) }
+  const seen = (b) =>
+    JSON.stringify([
+      [...b.cells.values()].map((v) => [v.x, v.y, v.kind, v.mask, v.h, v.v].join('|')).sort(),
+      Object.entries(b.wires).sort(),
+      b.shape,
+      b.frames.length,
+    ])
+  let t = { ...empty(), ports: { A: p(-7, -1), B: p(-7, 0), Y: p(7, 0) } }
+  let board = layout(s, t, lib)
+  const steps = [
+    (t) => ({ ...t, nodes: [{ type: 'nor', id: 'n', x: 0, y: -1 }] }),
+    (t) => paint(t, board, lanes([p(-7, -1), p(-5, -1)], 1)),
+    (t) => paint(t, board, lanes([p(-7, 0), p(-5, 0)], 1)),
+    (t) => paint(t, board, lanes([p(5, 0), p(7, 0)], 1)),
+    (t) => ({ ...t, nodes: [...t.nodes, { type: 'NOT', id: 'm', x: 8, y: 0 }], ports: { ...t.ports, Y: p(9, 0) } }),
+    (t) => {
+      const next = { ...t, tiles: { ...t.tiles } }
+      erase(next, ['-6,0'])
+      return next
+    },
+    (t) => ({ ...t, nodes: t.nodes.filter((n) => n.id !== 'n') }),
+  ]
+  for (const change of steps) {
+    t = change(t)
+    board = relayout(board, s, t, lib)
+    assert.equal(seen(board), seen(layout(s, t, lib)))
+  }
 })
