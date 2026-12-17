@@ -56,65 +56,42 @@ test('a perpendicular drag creates independent bridge channels in both orders', 
 // A column of taps splits a bus into eight NOTs and another column joins
 // their outputs into a second bus, bit for bit.
 const names = (k) => Array.from({ length: 8 }, (_, i) => k + i)
-function inverters() {
+test('a bus port is a strip of tiles, one bit each, wired bit by bit', () => {
   const s = { ins: names('A'), outs: names('B') },
-    d = { ...empty(), ports: { A: p(-1, -1), B: p(1, -1) } }
-  for (let i = 0; i < 8; i++)
-    d.nodes.push(
-      { id: 'n' + i, type: 'NOT', x: 0, y: i },
-      { id: 'a' + i, type: 'TAP', x: -1, y: i, r: 0, lo: i, hi: i },
-      { id: 'b' + i, type: 'TAP', x: 1, y: i, r: 2, lo: i, hi: i },
-    )
-  return { s, d }
-}
-test('taps split a bus into eight gates and join their outputs into another bus', () => {
-  const { s, d } = inverters()
+    d = { ...empty(), ports: { A: p(-3, 0), B: p(3, 0) } }
+  for (let i = 0; i < 8; i++) {
+    d.nodes.push({ id: 'n' + i, type: 'NOT', x: 0, y: i })
+    for (const x of [-2, -1, 1, 2]) d.tiles.setAt(x, i, 5)
+  }
   const board = layout(s, d, {})
-  assert.equal(board.cells.get('-1,0').width, 8)
-  assert.equal(board.cells.get('-1,0').width2, 1)
+  assert.equal(board.cells.get('-3,5').pin, 'A5')
+  assert.equal(board.cells.get('-3,5').bit, 5)
   d.wires = board.wires
   assert.equal(d.wires['n3.A'], 'A3')
   assert.equal(d.wires.B5, 'n5.Y')
   const vm = compile(s, d, {})
   for (let x = 0; x < 256; x++) assert.equal(vm.run(x), 255 - x)
 })
-test('a tap joins both ways, and wires of different widths must meet through one', () => {
+test('a cable carries its bits side by side, and a bit leaves it by a branch', () => {
   const s = { ins: ['A0', 'A1', 'A2', 'A3', 'C'], outs: ['Y', 'Z0', 'Z1', 'Z2', 'Z3'] }
-  // A 4-bit wire from A to Z, with a tap at bit 2 reading Y and another at bit
-  // 3 driven by C, so Z3 carries A3 OR C.
-  const d = {
-    ...empty(),
-    ports: { A: p(-4, 0), Z: p(4, 0), Y: p(0, 3), C: p(1, -3) },
-    nodes: [
-      { id: 't', type: 'TAP', x: 0, y: 0, r: 1, lo: 2 },
-      { id: 'u', type: 'TAP', x: 1, y: 0, r: 3, lo: 3 },
-    ],
-    tiles: Tiles.of({ '-3,0': 5, '-2,0': 5, '-1,0': 5, '2,0': 5, '3,0': 5, '0,1': 10, '0,2': 10, '1,-1': 10, '1,-2': 10 }),
-  }
+  // A 4-bit cable from A to Z. Bit 2 branches down to Y over bit 3, and C
+  // comes down over bits 0 to 2 to join bit 3.
+  const cable = { id: 'c', type: 'CABLE', x: 0, y: 0, width: 4, side: 1, ends: [true, true], turns: [p(-6, 0), p(6, 0)] }
+  let d = { ...empty(), ports: { A: p(-6, 0), Z: p(6, 0), Y: p(0, 5), C: p(1, -2) }, nodes: [cable] }
+  d = paint(d, layout(s, d, {}), [expand([p(0, 2), p(0, 5)]), expand([p(1, -2), p(1, 3)])])
+  assert.equal(d.tiles.get('0,3'), 26)
+  assert.equal(d.tiles.get('0,2'), 2)
   const board = layout(s, d, {})
+  assert.deepEqual(board.cables.get('0,1'), ['c', 1])
+  assert.equal(board.cells.get('0,3').mask, 31)
   assert.equal(board.wires.Y, 'A2')
   assert.deepEqual(board.wires.Z3, ['A3', 'C'])
   assert.equal(board.wires.Z0, 'A0')
-  assert.equal(board.cells.get('-2,0').width, 4)
-  // Without the tap, the 4-bit bus would meet Y's 1-bit wire.
-  const plain = { ...d, nodes: d.nodes.slice(1), tiles: d.tiles.copy() }
-  plain.tiles.set('0,0', 7)
-  assert.throws(() => layout(s, plain, {}), /1 bit and 4 bits meet here/)
-  // A tap past the bus's last bit is refused.
-  const far = { ...d, nodes: [{ ...d.nodes[0], lo: 6 }, d.nodes[1]] }
-  assert.throws(() => layout(s, far, {}), /takes bit 6, but its bus has 4 bits/)
-})
-test('repeating a tap advances it to the next bits of its bus', () => {
-  const part = { ...empty(), nodes: [{ id: 't', type: 'TAP', x: 0, y: 0, r: 0, lo: 0, hi: 3 }] }
-  const out = repeatPart({ ins: [], outs: [] }, part, {}, 1, 3)
-  assert.deepEqual(
-    out.nodes.map((n) => [n.y, n.lo, n.hi]),
-    [
-      [0, 0, 3],
-      [1, 4, 7],
-      [2, 8, 11],
-    ],
-  )
+  // A cable may not lie along a wire, nor turn more tightly than its width.
+  const along = { ...d, tiles: Tiles.of({ '-2,1': 5 }) }
+  assert.throws(() => layout(s, along, {}), /along another wire/)
+  const tight = { ...d, tiles: new Tiles(), nodes: [{ ...cable, turns: [p(-6, 0), p(-5, 0), p(-5, 6)] }] }
+  assert.throws(() => layout(s, tight, {}), /too tightly/)
 })
 test('wires that end at a gate connect its input and output sides only', () => {
   const s = levels[0],
@@ -365,21 +342,19 @@ test('changing an earlier layout gives the same board as laying out from nothing
     assert.equal(seen(board), seen(layout(s, t, lib)))
   }
 })
-test('the first bus level is solved with four taps and two 2-bit wires', () => {
+test('the first bus level is solved with two cables crossing', () => {
   const s = byName.SWAP
+  const cable = (id, turns) => ({ id, type: 'CABLE', x: 0, y: 0, width: 2, side: 1, ends: [true, true], turns })
   const d = {
     ...empty(),
-    ports: { A: p(0, 0), Q: p(3, 0) },
+    ports: { A: p(0, 0), Q: p(8, 0) },
     nodes: [
-      { id: 'a', type: 'TAP', x: 0, y: 1, r: 0, lo: 0, hi: 1 },
-      { id: 'b', type: 'TAP', x: 0, y: 2, r: 0, lo: 2, hi: 3 },
-      { id: 'c', type: 'TAP', x: 3, y: 1, r: 2, lo: 2, hi: 3 },
-      { id: 'e', type: 'TAP', x: 3, y: 2, r: 2, lo: 0, hi: 1 },
+      cable('low', [p(0, 0), p(4, 0), p(4, 2), p(8, 2)]),
+      cable('high', [p(0, 2), p(1, 2), p(1, -2), p(7, -2), p(7, 0), p(8, 0)]),
     ],
-    tiles: Tiles.of({ '1,1': 5, '2,1': 5, '1,2': 5, '2,2': 5 }),
   }
   const board = layout(s, d, {})
-  assert.equal(board.cells.get('1,1').width, 2)
+  assert.equal(board.cells.get('1,1').mask & 16, 16)
   d.wires = board.wires
   assert.deepEqual(verify(s, d, {}).table, Array.from({ length: 16 }, (_, x) => ((x & 3) << 2) | (x >> 2)))
 })

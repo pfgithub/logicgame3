@@ -32,7 +32,7 @@ export function atlas(db, current, load) {
   let headings = ''
   const rows = [
     ['Logic', 'OR'],
-    ['', 'TAP'],
+    ['', 'SWAP ONEWAY'],
     ['', 'NOR AND CHAR'],
     ['', 'XOR MUX DEMUX DEC BAR'],
     ['Arithmetic · memory · displays', 'HALF CMP SHIFT BIT DIGIT GLYPH'],

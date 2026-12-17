@@ -22,7 +22,7 @@ The map is a directed acyclic graph. Follow any ready branch or jump ahead. Comp
 4. Computer — a small accumulator processor with a clocked instruction interface.
 5. Output — a light bar, address decoder, pixel digits, letter patterns, an ASCII text buffer and a player-wired 60-pixel screen.
 
-6. Tiling — give a full adder its carry on the top and bottom edges, stack four into a carry slice with buses tapped beside it, then repeat eight slices into a 32-bit adder. Repeat arbitrary patches with Array.
+6. Tiling — give a full adder its carry on the top and bottom edges, stack four into a carry slice with cables beside it and a branch to each pin, then repeat eight slices into a 32-bit adder. Repeat arbitrary patches with Array.
 7. Dedicated machines — make a stopwatch, sequencer, drawing tablet and two-player lamp court. Play them directly on the bench.
 8. Programming tools — build memory banks, a keypad, an instruction encoder, a cursor and an assembly editor. Supply the editor, processor, control and monitor for a fixed machine.
 9. Software — write programs for seven challenges, then return to hardware to optimize multiplication.

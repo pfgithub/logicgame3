@@ -306,16 +306,11 @@ function glyphKey(v) {
     '|' +
     (v.tint || '') +
     '|' +
-    (v.kind === 'port' ? v.name : '') +
+    (v.kind === 'port' ? v.name + (v.width > 1 ? v.bit : '') : '') +
     '|' +
     (v.type || '') +
     '|' +
-    (v.dir || 0) +
-    '|' +
-    (v.width || 1) +
-    ',' +
-    (v.width2 || 1) +
-    (v.kind === 'tap' ? '|' + v.lo + ':' + v.hi : '')
+    (v.dir || 0)
   )
 }
 

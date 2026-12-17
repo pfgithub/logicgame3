@@ -305,11 +305,11 @@ levels.push({
 // Also appended: the first level with buses, placed right after OR.
 levels.push({
   name: 'SWAP',
-  title: 'Buses and taps',
+  title: 'Cables',
   ins: bits('A'),
   outs: bits('Q'),
-  desc: 'A and Q are 4-bit buses: one tile carries all four bits. Make Q equal to A with its halves swapped, so A bits 0–1 become Q bits 2–3 and A bits 2–3 become Q bits 0–1.',
-  hint: 'Draw a wire from A and another from Q. Drag out of the side of the A wire to make a tap and type 0:1. Drag out of the side of the Q wire, type 2:3, and join the two branches. Do the same for the other half.',
+  desc: 'A and Q are 4-bit buses, a tile for each bit. Make Q equal to A with its halves swapped, so A bits 0–1 become Q bits 2–3 and A bits 2–3 become Q bits 0–1.',
+  hint: 'Drag out of A from bit 0 and press [ twice for a 2-bit cable of bits 0 and 1, then bend it down to Q bits 2 and 3. A drag from bit 2 takes bits 2 and 3. Route it up and over to Q bits 0 and 1, crossing the first cable straight.',
   fn: (x) => ((x & 3) << 2) | (x >> 2),
 })
 levels.forEach((level, index) => {

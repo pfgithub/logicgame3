@@ -34,7 +34,7 @@ add(
   [...A, ...B, 'Cin'],
   [...bus('S'), 'Cout'],
   'Add A + B + Cin. Stack four copies of your full adder with bit 0 at the top.',
-  'Give FULL Cin on top and Cout directly below, so stacked copies pass the carry by touch. Run the A, B and S buses down beside the column and tap one bit beside each pin.',
+  'Give FULL Cin on top and Cout directly below, so stacked copies pass the carry by touch. Run the A, B and S cables down beside the column and branch one bit off to each pin. A branch bridges the bits it crosses.',
   { fn: (x) => (x & 15) + ((x >> 4) & 15) + (x >> 8) },
 )
 add(
@@ -44,7 +44,7 @@ add(
   [...bus('A', 32), ...bus('B', 32), 'Cin'],
   [...bus('S', 32), 'Cout'],
   'Add two 32-bit words plus Cin. Stack eight carry slices. The last carry becomes bit 32.',
-  'Build one slice with its taps and the bus tiles beside it, select them, and repeat it eight times. Each copy of a tap takes the next four bits.',
+  'Put SLICE4 bus ports on its left and right edges. Run 32-bit cables down beside a column of eight slices and branch each slice its four bits.',
   {
     vectors: wideCases,
     fn: (x) => (x & 0xffffffffn) + ((x >> 32n) & 0xffffffffn) + (x >> 64n),

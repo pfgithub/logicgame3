@@ -1,5 +1,4 @@
 import { dirs, bridge, key, unpack, side, chipTile } from './grid.mjs'
-import { rangeLabel, wordOf } from './buses.mjs'
 let dark,
   blue = '#245ffd',
   ink = '#203353',
@@ -51,14 +50,6 @@ function leads(g, mask, col, width = 0.16) {
     }
   g.stroke()
 }
-// A wire grows thicker with the bits it carries.
-const thickness = (n, far) =>
-  n > 1 ? Math.min(far ? 0.7 : 0.44, (far ? 0.45 : 0.17) + 0.06 * Math.log2(n)) : far ? 0.45 : 0.17
-// A bus is drawn as a cable: a thick line with a groove down the middle.
-function cable(g, mask, col, n, far) {
-  leads(g, mask, col, thickness(n, far))
-  if (n > 1 && !far) leads(g, mask, dark ? '#10151e' : '#f8fbff', 0.035)
-}
 export function value(v, vm, vertical = false) {
   const signals = vertical ? v.v : v.h
   return !!vm && !!signals?.some((k) => vm.read((v.prefix || '') + k))
@@ -92,56 +83,31 @@ function drawCell(g, v, vm, size, mini) {
         0.09,
         dark ? (high || vertical ? '#163446' : '#202b3b') : high || vertical ? '#dce8ff' : '#e8edf5',
       )
-    const n = v.width || 1,
-      far = size < 8
     if (split) {
-      cable(g, 10, vertical ? blue : off, v.width2 || 1, far)
-      const t = thickness(n, false)
+      leads(g, 10, vertical ? blue : off)
       g.beginPath()
       g.moveTo(-0.505, 0)
       g.lineTo(-0.23, 0)
       g.arc(0, 0, 0.23, Math.PI, 0)
       g.lineTo(0.505, 0)
       g.strokeStyle = dark ? '#10151e' : '#f8fbff'
-      g.lineWidth = t + 0.14
+      g.lineWidth = 0.29
       g.stroke()
       g.strokeStyle = col
-      g.lineWidth = t
+      g.lineWidth = 0.145
       g.stroke()
     } else {
-      cable(g, m, col, n, far)
-      const count = (m & 15).toString(2).split('1').length - 1,
-        grow = n > 1 ? thickness(n, false) / 2 - 0.06 : 0
+      leads(g, m, col, size < 8 ? 0.45 : 0.17)
+      const count = (m & 15).toString(2).split('1').length - 1
       if (count >= 3) {
-        dot(g, 0, 0, 0.19 + grow, col)
+        dot(g, 0, 0, 0.19, col)
         dot(g, 0, 0, 0.075, 'white')
-      } else if (count === 1) dot(g, 0, 0, 0.13 + grow, col)
-      else if (m !== 5 && m !== 10) dot(g, 0, 0, 0.086 + grow, col)
-      else if (size > 25 && n === 1) dot(g, 0, 0, 0.055, high ? '#acc8ff' : '#e5ecfa')
+      } else if (count === 1) dot(g, 0, 0, 0.13, col)
+      else if (m !== 5 && m !== 10) dot(g, 0, 0, 0.086, col)
+      else if (size > 25) dot(g, 0, 0, 0.055, high ? '#acc8ff' : '#e5ecfa')
     }
-  } else if (v.kind === 'tap') {
-    // Bus through two opposite sides, the branch out of a third.
-    const branch = 1 << v.dir,
-      far = size < 8
-    cable(g, m & ~branch & 15, col, v.width || 1, far)
-    cable(g, m & branch, value(v, vm, true) ? blue : off, v.width2 || 1, far)
-    g.rotate((v.dir * Math.PI) / 2)
-    rect(g, -0.36, -0.3, 0.6, 0.6, 0.12, dark ? '#253754' : '#f2f6ff', high ? blue : ink, 0.035)
-    g.beginPath()
-    g.moveTo(0.24, -0.16)
-    g.lineTo(0.4, 0)
-    g.lineTo(0.24, 0.16)
-    g.closePath()
-    g.fillStyle = ink
-    g.fill()
-    g.rotate((-v.dir * Math.PI) / 2)
-    const label = rangeLabel(v.lo, v.hi),
-      dx = dirs[v.dir].x * -0.06,
-      dy = dirs[v.dir].y * -0.06
-    if (size >= 12) text(g, label, dx, dy + 0.01, Math.min(0.3, 0.75 / label.length), ink, 750)
   } else if (v.kind === 'port') {
-    if ((v.width || 1) > 1) cable(g, m, col, v.width, size < 8)
-    else leads(g, m, col)
+    leads(g, m, col)
     const input = v.source,
       exposed = !v.inside || v.pin
     const color = v.inside ? '#7956c9' : high ? blue : '#7b8ba5'
@@ -158,11 +124,10 @@ function drawCell(g, v, vm, size, mini) {
       0.035,
     )
     const foreground = high && input && !v.inside ? (dark ? '#102131' : 'white') : ink
-    if (size >= 14 && !mini && (v.width || 1) > 1) {
-      text(g, v.name, 0, -0.155, Math.min(0.34, 1.2 / v.name.length), foreground, 750)
-      rect(g, -0.3, 0.06, 0.6, 0.25, 0.08, dark ? '#405170' : '#d8e1f0')
-    } else if (size >= 14 && !mini) {
-      text(g, v.name, 0, -0.155, Math.min(0.34, 1.2 / v.name.length), foreground, 750)
+    if (size >= 14 && !mini) {
+      // Each bit of a bus port is labelled with its name and number.
+      const label = v.width > 1 ? v.name + v.bit : v.name
+      text(g, label, 0, -0.155, Math.min(0.34, 1.2 / label.length), foreground, 750)
       if (input && !v.inside) {
         rect(g, -0.25, 0.075, 0.5, 0.235, 0.117, high ? '#b9d1ff' : '#c2cee0')
         dot(g, high ? 0.13 : -0.13, 0.19, 0.09, high ? blue : 'white')
@@ -431,18 +396,6 @@ export function render(
     })
     g.globalAlpha = 1
     names(chips)
-    // A bus port shows its number, which a sprite cannot hold.
-    if (size >= 14 && vm && board.source)
-      for (const p of Object.values(board.source.ports)) {
-        const v = board.cells.at(p.x, p.y)
-        if (!v || (v.width || 1) < 2 || !visible(v)) continue
-        let word = 0
-        try {
-          word = wordOf((k) => vm.read(k), v.bits)
-        } catch {}
-        const label = String(word)
-        text(g, label, v.x, v.y + 0.19, Math.min(0.2, 0.55 / label.length), dark ? '#e0ebfa' : '#203353', 750)
-      }
     if (loop.length) feedback(g, loop, size)
   } else {
     // Thumbnails: frames, internals under the veil, then the outer layer.

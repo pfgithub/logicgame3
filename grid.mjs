@@ -23,11 +23,16 @@ export function copyDesign(d) {
 export const revive = (d) => d && { ...d, tiles: Tiles.of(d.tiles) }
 export function initial(s, starter = false) {
   const d = empty()
+  // Each side stacks its ports, a bus port taking a tile for each bit.
   for (const source of [true, false]) {
     const list = portsOf(s).filter((p) => p.source === source)
-    list.forEach((p, i) => {
-      d.ports[p.name] = point(source ? -5 : 5, i - Math.floor(list.length / 2))
-    })
+    const gap = list.some((p) => p.bits.length > 1) ? 1 : 0
+    const total = list.reduce((n, p) => n + p.bits.length, 0) + gap * (list.length - 1)
+    let y = -Math.floor(total / 2)
+    for (const p of list) {
+      d.ports[p.name] = point(source ? -5 : 5, y)
+      y += p.bits.length + gap
+    }
   }
   if (s.name === 'FULL') {
     d.ports.Cin = point(0, -5)
@@ -51,6 +56,8 @@ export function transform(p, t) {
   const moved = point(x + t.x, y + t.y)
   if (p.tint) moved.tint = p.tint
   if (p.zone) moved.zone = turnZone(p.zone, t)
+  // A bus port's strip turns with it.
+  if (p.dir !== undefined) moved.dir = direction(p.dir, t)
   return moved
 }
 // Areas are inclusive offsets from the lamp, independent of its wire and
@@ -115,8 +122,6 @@ export function bounds(points) {
 // a chip's terminal is open on every side not wired inside the chip.
 export function side(cell, i) {
   if (!cell || cell.kind === 'wire') return null
-  // A tap joins on its two bus sides and its branch side, both ways.
-  if (cell.kind === 'tap') return cell.inside || i === (cell.dir + 2) % 4 ? null : 'both'
   if (cell.inside) return cell.pin && cell.faces & (1 << i) ? (cell.source ? 'in' : 'out') : null
   if (cell.kind === 'port') return cell.source ? 'out' : 'in'
   if (cell.kind === 'lamp') return 'in'
@@ -168,7 +173,9 @@ function outward(p, box) {
 export function buried(s, d, lib) {
   if (s.panel) return []
   const board = layout(s, d, lib)
-  return Object.keys(d.ports).filter((name) => !outward(d.ports[name], board.shape))
+  return Object.keys(d.ports).filter((name) =>
+    stripOf(d.ports[name], widthOf(s, name)).some((p) => !outward(p, board.shape)),
+  )
 }
 const cache = new WeakMap()
 export function blueprint(c, lib) {
@@ -380,17 +387,12 @@ function placed(n, c, lib) {
     delete cell.mark
     delete cell.area
     if (v.zone) cell.zone = turnZone(v.zone, t)
-    if (v.kind === 'wire' && t.r % 2) {
-      ;[cell.h, cell.v] = [v.v, v.h]
-      ;[cell.width, cell.width2] = [v.width2, v.width]
-    }
+    if (v.kind === 'wire' && t.r % 2) [cell.h, cell.v] = [v.v, v.h]
     if ((v.kind === 'port' && !v.inside) || v.exportAs) {
       // A chip is a solid rectangle. A terminal connects only on the sides
       // that face out of it, so a terminal off the edge cannot be reached.
       cell.faces = outward(cell, box)
-      cell.terminal = v.exportAs || v.name
-      cell.local = v.exportAs ? [v.exportAs] : v.bits
-      delete cell.bits
+      cell.terminal = v.exportAs || v.pin
       delete cell.exportAs
       terminals.push(cell)
       at.set(spot(cell.x, cell.y), null)
@@ -439,6 +441,99 @@ function region(n, e) {
 // A layout contains only occupied tiles. Nested cells retain their path into
 // the simulator and their internal wire edges, separate from external pins.
 export const layout = (s, d, lib) => relayout(null, s, d, lib)
+// The width of a level's port: its number of bits.
+const widths = new WeakMap()
+export function widthOf(s, name) {
+  if (!widths.has(s)) widths.set(s, new Map(portsOf(s).map((p) => [p.name, p.bits.length])))
+  return widths.get(s).get(name) || 1
+}
+// The tiles of a port: one, or a strip for a bus, running from bit 0 at its
+// point toward its direction, down unless turned.
+export function stripOf(p, width) {
+  const u = dirs[p.dir ?? 1]
+  return Array.from({ length: width }, (_, j) => point(p.x + u.x * j, p.y + u.y * j))
+}
+// A cable is one piece N tiles wide: a node holding the path of bit 0 as
+// turns relative to the node, its width, and the side its other bits lie on
+// (1 to the right of the way it runs, -1 to the left). Its ends may be
+// points beyond it that it reaches into, such as the tiles of a port.
+// The lanes of a cable as absolute paths, bit 0 first.
+export function cableLanes(n) {
+  const t = { x: n.x, y: n.y, r: n.r || 0, flip: !!n.flip }
+  const turns = n.turns.map((p) => transform(p, t))
+  return offsetLanes(turns, n.width, (n.side || 1) * (n.flip ? -1 : 1))
+}
+// A path moved sideways by an offset, to the right of the way it runs for a
+// positive one. Each turn moves off both legs beside it.
+export function shiftTurns(turns, offset, legs = legsOf(turns)) {
+  return turns.map((p, k) => {
+    let { x, y } = p
+    const moved = new Set()
+    for (const leg of [legs[k - 1], legs[k]])
+      if (leg) {
+        const axis = leg.x ? 'y' : 'x'
+        if (moved.has(axis)) continue
+        moved.add(axis)
+        if (leg.x) y += offset * leg.x
+        else x -= offset * leg.y
+      }
+    return point(x, y)
+  })
+}
+const legsOf = (turns) =>
+  turns.slice(1).map((b, k) => point(Math.sign(b.x - turns[k].x), Math.sign(b.y - turns[k].y)))
+// Each lane keeps its distance from bit 0, so a corner nests its lanes.
+export function offsetLanes(turns, width, sign) {
+  if (turns.length < 2) return []
+  const legs = []
+  for (let k = 0; k + 1 < turns.length; k++) {
+    const a = turns[k],
+      b = turns[k + 1]
+    if (a.x !== b.x && a.y !== b.y) throw Error('Expected a straight segment')
+    legs.push(point(Math.sign(b.x - a.x), Math.sign(b.y - a.y)))
+  }
+  return Array.from({ length: width }, (_, j) => {
+    const lane = shiftTurns(turns, j * sign, legs)
+    for (let k = 0; k + 1 < lane.length; k++) {
+      const a = lane[k],
+        b = lane[k + 1]
+      if (Math.sign(b.x - a.x) !== legs[k].x || Math.sign(b.y - a.y) !== legs[k].y)
+        throw Error('This cable turns too tightly for its width.')
+    }
+    return expand(lane)
+  })
+}
+// The tiles of a design with its cables laid in, and which cable and bit
+// each cable tile carries. A cable crossing a wire straight over makes a
+// bridge, and a wire ending at a cable joins that bit.
+function withCables(d) {
+  const cables = d.nodes.filter((n) => n.type === 'CABLE')
+  if (!cables.length) return { tiles: d.tiles, index: null }
+  const tiles = d.tiles.copy(),
+    index = new Map()
+  for (const n of cables)
+    cableLanes(n).forEach((path, bit) => {
+      const last = path.length - 1
+      for (let i = 0; i <= last; i++) {
+        if ((i === 0 && n.ends?.[0]) || (i === last && n.ends?.[1])) continue
+        const p = path[i]
+        let mask = 0
+        for (const q of [path[i - 1], path[i + 1]])
+          if (q) mask |= 1 << dirs.findIndex((v) => v.x === q.x - p.x && v.y === q.y - p.y)
+        const k = key(p),
+          there = tiles.at(p.x, p.y)
+        if (there !== undefined) {
+          if (there & mask & 15) throw Error('A cable cannot run along another wire.')
+          if ((mask === 5 && (there & 15) === 10) || (mask === 10 && (there & 15) === 5)) mask |= bridge
+          else if (there & bridge || index.has(k)) throw Error('A cable cannot turn where it crosses.')
+          mask |= there
+        }
+        tiles.setAt(p.x, p.y, mask)
+        index.set(k, [n.id, bit])
+      }
+    })
+  return { tiles, index }
+}
 const dx = [1, 0, -1, 0],
   dy = [0, 1, 0, -1]
 const isWire = (v) => v?.kind === 'wire' && !v.inside
@@ -447,19 +542,16 @@ const isWire = (v) => v?.kind === 'wire' && !v.inside
 function lane(v, i) {
   if (v.pin) return 0
   if (v.kind === 'gate') return v.input && i !== v.dir ? 1 : 0
-  if (v.kind === 'tap') return i === v.dir ? 1 : 0
   return v.mask & bridge && i % 2 ? 1 : 0
 }
-const laneCount = (v) =>
-  v.kind === 'gate' ? (v.input ? 2 : 1) : v.kind === 'tap' || (v.kind === 'wire' && v.mask & bridge) ? 2 : 1
-// The bits a channel names, and whether it drives them.
+const laneCount = (v) => (v.kind === 'gate' ? (v.input ? 2 : 1) : v.kind === 'wire' && v.mask & bridge ? 2 : 1)
+// The pin a channel names, and whether it drives its net.
 function pinOf(v, l) {
-  if (v.kind === 'gate') return l ? [[v.input], false] : [[v.out], true]
+  if (v.kind === 'gate') return l ? [v.input, false] : [v.out, true]
   if (!v.pin) return null
-  if (v.inside) return [v.bits, !v.source]
-  return [v.bits, v.kind === 'port' && v.source]
+  if (v.inside) return [v.pin, !v.source]
+  return [v.pin, v.kind === 'port' && v.source]
 }
-const plural = (n) => n + (n === 1 ? ' bit' : ' bits')
 let epoch = 0
 const sameValue = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b)
 // Lay out a design by changing an earlier layout of the same level: tiles,
@@ -469,6 +561,8 @@ export function relayout(prev, s, d, lib) {
   const old = prev?.source
   if (!old || old.s !== s || old.lampGrid !== d.lampGrid || old.lampPitch !== d.lampPitch || d.lampGrid === 'nested')
     prev = null
+  const laid = withCables(d),
+    tiles = laid.tiles
   const w = writer(prev?.cells),
     wires = prev ? { ...prev.wires } : {},
     changed = [],
@@ -497,7 +591,7 @@ export function relayout(prev, s, d, lib) {
     const v = w.get(x, y)
     if (!v) return
     if (v.kind === 'gate') delete wires[v.input]
-    else if (v.bits) for (const b of v.bits) delete wires[b]
+    else if (v.pin) delete wires[v.pin]
     const b = prev.shape
     if (x === b.left || x === b.right || y === b.top || y === b.bottom) shrunk = true
     w.remove(x, y)
@@ -539,7 +633,7 @@ export function relayout(prev, s, d, lib) {
   if (prev) {
     for (const [name, p] of Object.entries(old.ports))
       if (!d.ports[name] || !sameValue(p, d.ports[name])) {
-        take(p.x, p.y)
+        for (const q of stripOf(p, widthOf(s, name))) take(q.x, q.y)
         gone.add(name)
       }
     for (const n of d.nodes) {
@@ -559,21 +653,29 @@ export function relayout(prev, s, d, lib) {
     }
     // A changed tile takes away only the wire there; a part on that spot
     // stays, so a wire written under it is refused as in a full layout.
-    for (const [x, y] of changes(old.tiles, d.tiles)) if (isWire(w.get(x, y))) take(x, y)
+    for (const [x, y] of changes(old.tiles, tiles)) if (isWire(w.get(x, y))) take(x, y)
     for (const [name, p] of Object.entries(old.ports)) if (!gone.has(name)) ports[name] = p
     if (gone.size) lamps = lamps.filter((v) => !gone.has(v.owner))
   }
   // Put back the new and changed parts, then the wires between them.
+  // A bus port is a strip of tiles, one for each bit, bit 0 first.
   const defs = new Map(portsOf(s).map((p) => [p.name, p]))
   for (const [name, p] of Object.entries(d.ports)) {
     if (Object.hasOwn(ports, name)) continue
     ports[name] = p
     const def = defs.get(name),
       bits = def ? def.bits : [name],
-      source = def ? def.source : s.ins.includes(name)
-    put({ ...p, kind: 'port', lamp: !!d.lampGrid && !source, name, source, pin: name, bits, width: bits.length, owner: name })
+      source = def ? def.source : s.ins.includes(name),
+      lamp = !!d.lampGrid && !source
+    stripOf(p, bits.length).forEach((q, bit) => {
+      const cell = { ...p, ...q, kind: 'port', lamp, name, source, pin: bits[bit], owner: name }
+      if (bits.length > 1) Object.assign(cell, { bit, width: bits.length })
+      put(cell)
+    })
   }
   for (const n of d.nodes) {
+    // Cables are laid out as tiles.
+    if (n.type === 'CABLE') continue
     if (kept.has(n.id) && !parts.has(n.id)) {
       parts.set(n.id, old.parts.get(n.id))
       continue
@@ -581,15 +683,7 @@ export function relayout(prev, s, d, lib) {
     // A repeated id is kept apart from the first part with it.
     const id = parts.has(n.id) ? n.id + '\0' + parts.size : n.id
     if (n.type === 'LAMP') {
-      put({ ...n, kind: 'lamp', lamp: true, owner: n.id, pin: n.id + '.in', bits: [n.id + '.in'] })
-      parts.set(id, { n })
-      continue
-    }
-    if (n.type === 'TAP') {
-      const lo = n.lo | 0,
-        hi = n.hi ?? lo
-      if (lo < 0 || hi < lo) throw Error('A tap needs a range of bits such as 3 or 0:7.')
-      put({ ...n, kind: 'tap', owner: n.id, dir: direction(0, n), lo, hi })
+      put({ ...n, kind: 'lamp', lamp: true, owner: n.id, pin: n.id + '.in' })
       parts.set(id, { n })
       continue
     }
@@ -615,8 +709,6 @@ export function relayout(prev, s, d, lib) {
           owner: n.id,
           prefix: n.id + '.' + v.rel,
           pin: n.id + '.' + v.terminal,
-          bits: v.local.map((b) => n.id + '.' + b),
-          width: v.local.length,
         },
         false,
         true,
@@ -627,11 +719,11 @@ export function relayout(prev, s, d, lib) {
     parts.set(id, { n, c, region: R })
   }
   if (prev)
-    for (const [x, y] of changes(old.tiles, d.tiles)) {
-      const mask = d.tiles.at(x, y)
+    for (const [x, y] of changes(old.tiles, tiles)) {
+      const mask = tiles.at(x, y)
       if (mask !== undefined) put({ x, y, kind: 'wire', mask }, true)
     }
-  else d.tiles.each((x, y, mask) => put({ x, y, kind: 'wire', mask }, true))
+  else tiles.each((x, y, mask) => put({ x, y, kind: 'wire', mask }, true))
   // Everything next to a change may connect differently now.
   const around = []
   for (let j = 0; j < changed.length; j += 2)
@@ -677,150 +769,57 @@ export function relayout(prev, s, d, lib) {
     if (isWire(n)) return n.mask & (1 << o) ? n : null
     if (n.owner === v.owner) return null
     const b = side(n, o)
-    if (!b) return null
-    return a === 'both' || b === 'both' || (a === 'out' && b === 'in') || (a === 'in' && b === 'out') ? n : null
+    return (a === 'out' && b === 'in') || (a === 'in' && b === 'out') ? n : null
   }
-  // Trace each net that touches a change, together with the nets that taps
-  // join to it, and give every bit its drivers.
+  // Trace each net that touches a change and give it its drivers.
   const none = []
   for (const near of around)
     for (let l = 0; l < laneCount(near); l++) {
-      const first = w.get(near.x, near.y)
-      if (marks(first) & (2 << l)) continue
-      const nets = [],
-        seeds = [first, l],
-        taps = new Map()
-      for (let q = 0; q < seeds.length; q += 2) {
-        const start = w.get(seeds[q].x, seeds[q].y),
-          sl = seeds[q + 1]
-        if (marks(start) & (2 << sl)) continue
-        mark(start, 2 << sl)
-        const net = [start, sl],
-          pins = [],
-          index = nets.length
-        for (let j = 0; j < net.length; j += 2) {
-          const v = net[j],
-            lv = net[j + 1]
-          if (v.kind === 'tap' && !v.inside) {
-            const k = v.x + ',' + v.y
-            if (!taps.has(k)) taps.set(k, { v, lanes: [] })
-            taps.get(k).lanes[lv] = index
-            seeds.push(v, 1 - lv)
-          }
-          const p = pinOf(v, lv)
-          if (p) pins.push(p)
-          for (let i = 0; i < 4; i++) {
-            if (isWire(v) ? !(v.mask & (1 << i)) : !side(v, i)) continue
-            if (lane(v, i) !== lv) continue
-            const n = joined(v, i)
-            if (!n) continue
-            const ln = lane(n, (i + 2) % 4)
-            if (marks(n) & (2 << ln)) continue
-            mark(n, 2 << ln)
-            net.push(n, ln)
-          }
+      const start = w.get(near.x, near.y)
+      if (marks(start) & (2 << l)) continue
+      mark(start, 2 << l)
+      const net = [start, l],
+        pins = []
+      for (let j = 0; j < net.length; j += 2) {
+        const v = net[j],
+          lv = net[j + 1]
+        const p = pinOf(v, lv)
+        if (p) pins.push(p)
+        for (let i = 0; i < 4; i++) {
+          if (isWire(v) ? !(v.mask & (1 << i)) : !side(v, i)) continue
+          if (lane(v, i) !== lv) continue
+          const n = joined(v, i)
+          if (!n) continue
+          const ln = lane(n, (i + 2) % 4)
+          if (marks(n) & (2 << ln)) continue
+          mark(n, 2 << ln)
+          net.push(n, ln)
         }
-        nets.push({ cells: net, pins })
       }
-      settle(nets, [...taps.values()])
-    }
-  // Give the nets joined by taps their widths, join their bits, and write
-  // each bit's drivers to its sinks and each net's to its tiles.
-  function settle(nets, taps) {
-    for (const net of nets) {
-      net.fixed = 0
-      net.least = 1
-      for (const [bits] of net.pins) fix(net, bits.length)
-    }
-    function fix(net, n) {
-      if (net.fixed && net.fixed !== n)
-        throw Error('Wires of ' + plural(Math.min(n, net.fixed)) + ' and ' + plural(Math.max(n, net.fixed)) + ' meet here. Join them through a Tap.')
-      net.fixed = n
-    }
-    for (const { v, lanes } of taps) {
-      fix(nets[lanes[1]], v.hi - v.lo + 1)
-      const bus = nets[lanes[0]]
-      bus.least = Math.max(bus.least, v.hi + 1)
-    }
-    let total = 0
-    for (const net of nets) {
-      net.width = net.fixed || net.least
-      if (net.width < net.least)
-        throw Error('A tap takes bit ' + (net.least - 1) + ', but its bus has ' + plural(net.width) + '.')
-      net.base = total
-      total += net.width
-    }
-    const parent = Array.from({ length: total }, (_, i) => i)
-    const root = (i) => {
-      while (parent[i] !== i) i = parent[i] = parent[parent[i]]
-      return i
-    }
-    for (const { v, lanes } of taps) {
-      const bus = nets[lanes[0]].base + v.lo,
-        branch = nets[lanes[1]].base
-      for (let j = 0; j <= v.hi - v.lo; j++) parent[root(bus + j)] = root(branch + j)
-    }
-    const driven = new Map()
-    for (const net of nets)
-      for (const [bits, drives] of net.pins)
-        if (drives)
-          bits.forEach((b, j) => {
-            const r = root(net.base + j)
-            if (!driven.has(r)) driven.set(r, [])
-            driven.get(r).push(b)
-          })
-    for (const list of driven.values()) list.sort()
-    const driversOf = (i) => driven.get(root(i)) || none
-    for (const net of nets) {
-      for (const [bits, drives] of net.pins)
-        if (!drives)
-          bits.forEach((b, j) => {
-            const list = driversOf(net.base + j)
-            if (list.length) wires[b] = list.length === 1 ? list[0] : list
-            else delete wires[b]
-          })
-      const width = net.width
-      let value, word
-      if (width === 1) value = driversOf(net.base)
-      else {
-        word = Array.from({ length: width }, (_, j) => driversOf(net.base + j))
-        value = [...new Set(word.flat())].sort()
-      }
-      const cells = net.cells
-      for (let j = 0; j < cells.length; j += 2) {
-        const v = cells[j],
-          lv = cells[j + 1]
+      const drivers = pins.filter((p) => p[1]).map((p) => p[0])
+      drivers.sort()
+      const value = drivers.length ? drivers : none
+      for (const [name, source] of pins)
+        if (!source) {
+          if (drivers.length) wires[name] = drivers.length === 1 ? drivers[0] : drivers
+          else delete wires[name]
+        }
+      for (let j = 0; j < net.length; j += 2) {
+        const v = net[j],
+          lv = net[j + 1]
         if (v.inside) continue
-        const c = own(w.get(v.x, v.y))
         if (v.kind === 'wire' || v.kind === 'lamp') {
-          if (lane(c, 0) === lv) {
-            c.h = value
-            c.width = width
-            c.word = word
-          }
-          if (lane(c, 1) === lv) {
-            c.v = value
-            c.width2 = width
-            c.word2 = word
-          }
-        } else if (v.kind === 'tap') {
-          if (lv) {
-            c.v = value
-            c.width2 = width
-            c.word2 = word
-          } else {
-            c.h = value
-            c.width = width
-            c.word = word
-          }
+          const c = own(w.get(v.x, v.y))
+          if (lane(c, 0) === lv) c.h = value
+          if (lane(c, 1) === lv) c.v = value
         } else if (v.kind === 'gate') {
+          const c = own(w.get(v.x, v.y))
           c.h = [c.out]
           if (lv) c.v = value
           else if (!c.input) c.v = none
-        } else c.h = c.local || c.bits
+        } else own(w.get(v.x, v.y)).h = v.source ? [v.pin] : value
       }
     }
-  }
   const cells = w.done()
   // Lamps whose tiles were copied are read again from the new layout.
   lamps = [...lamps, ...added].map((v) => cells.at(v.x, v.y))
@@ -866,9 +865,9 @@ export function relayout(prev, s, d, lib) {
       ])
     : shape
   // The tiles as they are now; the design's own tiles may still be written.
-  const tiles = prev && !changed.length ? old.tiles : d.tiles.copy()
-  const source = { s, lampGrid: d.lampGrid, lampPitch: d.lampPitch, ports, parts, tiles }
-  return { cells, frames, lamps, lampError, wires, shape, extent, source }
+  const stored = prev && !changed.length ? old.tiles : tiles === d.tiles ? tiles.copy() : tiles
+  const source = { s, lampGrid: d.lampGrid, lampPitch: d.lampPitch, ports, parts, tiles: stored }
+  return { cells, frames, lamps, lampError, wires, shape, extent, source, cables: laid.index }
 }
 export const footprint = (s, d, lib) => layout(s, d, lib).shape
 export function segment(a, b) {
@@ -900,12 +899,14 @@ export function paint(d, board, paths) {
         }
       if (!mask) continue
       const existing = tiles.get(k) || 0
+      // A cable's tiles are on the board but not in the design's tiles.
+      const seen = cell?.kind === 'wire' && !cell.inside ? cell.mask : existing
       if ((cell && cell.kind !== 'wire') || cell?.inside) {
         // A stroke may start or end at a part, where its neighbor's end faces it.
         if (j && j < path.length - 1) throw Error('A wire cannot pass through a part.')
         continue
-      } else if ((mask === 5 && existing === 10) || (mask === 10 && existing === 5)) mask |= bridge
-      else if (existing & bridge && mask !== 5 && mask !== 10 && j && j < path.length - 1)
+      } else if ((mask === 5 && (seen & 31) === 10) || (mask === 10 && (seen & 31) === 5)) mask |= bridge
+      else if (seen & bridge && mask !== 5 && mask !== 10 && j && j < path.length - 1)
         throw Error('A bridge must stay straight.')
       tiles.set(k, existing | mask)
     }
@@ -934,11 +935,32 @@ export function erase(d, keys, axes = new Map()) {
     keep(d.tiles, k, 15 ^ bits)
   }
 }
+// Take cables out of a design. A wire that crossed one stays, and a wire
+// that ended at one of its bits loses that end.
+export function dropCables(d, ids) {
+  const gone = d.nodes.filter((n) => n.type === 'CABLE' && ids.has(n.id))
+  const next = { ...d, nodes: d.nodes.filter((n) => !gone.includes(n)), tiles: d.tiles.copy() },
+    ends = []
+  for (const p of gone.flatMap(cableTiles)) {
+    const m = next.tiles.at(p.x, p.y)
+    if (m === undefined) continue
+    if (m & bridge) next.tiles.setAt(p.x, p.y, m & 15)
+    else ends.push(key(p))
+  }
+  erase(next, ends)
+  return next
+}
+// The tiles a cable lies on, leaving out the points its ends reach into.
+export function cableTiles(n) {
+  return cableLanes(n).flatMap((path) =>
+    path.filter((_, i) => !((i === 0 && n.ends?.[0]) || (i === path.length - 1 && n.ends?.[1]))),
+  )
+}
 // The tiles of one port or part, read from the record its layout keeps.
 export function ownedBy(board, owner) {
   const { ports, parts } = board.source,
     found = []
-  if (ports[owner]) found.push(ports[owner])
+  if (ports[owner]) found.push(...stripOf(ports[owner], widthOf(board.source.s, owner)))
   const r = parts.get(owner)
   // A chip is a solid rectangle, so its edge stands for all of it.
   const R = r?.region
@@ -955,14 +977,15 @@ export function touching(board, names) {
   const { ports, parts } = board.source,
     found = []
   for (const owner of new Set([...names].map((k) => k.split('.')[0]))) {
-    if (ports[owner]) found.push(board.cells.at(ports[owner].x, ports[owner].y))
+    if (ports[owner])
+      for (const p of stripOf(ports[owner], widthOf(board.source.s, owner))) found.push(board.cells.at(p.x, p.y))
     const r = parts.get(owner),
       R = r?.region
     if (R) for (const v of R.e.terminals) found.push(board.cells.at(v.x + R.x, v.y + R.y))
     else if (r) found.push(board.cells.at(r.n.x, r.n.y))
   }
   return found.filter(
-    (v) => v && [v.pin, v.out, v.input, ...(v.bits || [])].some((k) => names.has(k)),
+    (v) => v && [v.pin, v.out, v.input].some((k) => names.has(k)),
   )
 }
 // The tiles inside the chip at a path such as g1 or g1.h2.
@@ -1005,10 +1028,14 @@ export function patch(d, board, keys, ports = true) {
   }
   const chosen = new Set()
   for (const k of keys) if (board.cells.get(k) && !board.cells.get(k).owner) chosen.add(k)
+  // A cable moves whole with any of its tiles.
+  const cables = new Set()
+  for (const k of keys) if (board.cables?.has(k)) cables.add(board.cables.get(k)[0])
+  for (const n of d.nodes) if (cables.has(n.id)) for (const p of cableTiles(n)) chosen.add(key(p))
   for (const owner of owners) for (const p of ownedBy(board, owner)) chosen.add(key(p))
   if (ports && d.lampGrid === true) part.lampGrid = true
   if (ports) for (const name of owners) if (d.ports[name]) part.ports[name] = d.ports[name]
-  part.nodes = d.nodes.filter((n) => owners.has(n.id))
+  part.nodes = d.nodes.filter((n) => owners.has(n.id) || cables.has(n.id))
   // Moving a component leaves its track in place. A region containing
   // explicit wire tiles still carries the wiring between selected parts.
   const tracks = [...chosen].filter((k) => !board.cells.get(k).owner)
@@ -1018,13 +1045,13 @@ export function patch(d, board, keys, ports = true) {
       let m = 0
       for (let i = 0; i < 4; i++) if (d.tiles.get(k) & (1 << i) && chosen.has(key(step(p, i)))) m |= 1 << i
       if (m) part.tiles.set(k, m | (d.tiles.get(k) & bridge))
-      else if (board.cells.get(k)?.kind === 'wire' && !board.cells.get(k).inside) part.tiles.set(k, 0)
+      else if (board.cells.get(k)?.kind === 'wire' && !board.cells.get(k).inside && d.tiles.has(k)) part.tiles.set(k, 0)
     }
   // Erasing writes tile values only, so a shallow copy is enough.
   const rest = { ...d, ports: { ...d.ports }, tiles: tracks.length ? d.tiles.copy() : d.tiles }
   erase(rest, tracks)
   for (const name of Object.keys(part.ports)) delete rest.ports[name]
-  rest.nodes = rest.nodes.filter((n) => !owners.has(n.id))
+  rest.nodes = rest.nodes.filter((n) => !owners.has(n.id) && !cables.has(n.id))
   return { part, rest, chosen }
 }
 export function place(base, part, t) {
@@ -1065,17 +1092,9 @@ export function repeatPart(s, part, lib, cols, rows, gapX = 0, gapY = 0, signX =
   const out = empty()
   for (let y = 0; y < rows; y++)
     for (let x = 0; x < cols; x++) {
-      const t = point(signX * x * (w + gapX), signY * y * (h + gapY)),
-        copy = y * cols + x
+      const t = point(signX * x * (w + gapX), signY * y * (h + gapY))
       for (const n of part.nodes) {
-        const m = { ...n, ...transform(n, t), id: 'g' + (out.nodes.length + 1) }
-        // Each copy of a tap takes the next bits of its bus.
-        if (n.type === 'TAP') {
-          const span = (n.hi ?? n.lo) - n.lo + 1
-          m.lo = n.lo + copy * span
-          m.hi = m.lo + span - 1
-        }
-        out.nodes.push(m)
+        out.nodes.push({ ...n, ...transform(n, t), id: 'g' + (out.nodes.length + 1) })
       }
       for (const [tx, ty, m] of part.tiles.cells()) out.tiles.setAt(tx + t.x, ty + t.y, m)
     }

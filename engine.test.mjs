@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { compile, verify, primitives } from './engine.mjs'
 import { levels, byName, courseOrder, ready } from './levels.mjs'
 
-import { initial, layout, repeatPart, empty, point } from './grid.mjs'
+import { initial, layout, repeatPart, empty, point, stripOf, widthOf } from './grid.mjs'
 import { portsOf } from './buses.mjs'
 import { computer, softwareReport } from './machine.mjs'
 import { hardware } from './projects.mjs'
@@ -250,58 +250,68 @@ test('compose the original course, tile to 32 bits and program the resulting com
   assert.deepEqual(library.NOR.table, [1, 0, 0, 0])
   assert.equal(compile(levels[13], library.CPU.design, library).state, 8)
 })
-// Stack n copies of an adder chip with the carry passing by touch. Bus
-// columns run down the left and right, with a tap beside each chip's A, B
-// and sum terminals. The B taps' wires bridge across the A column.
+// Stack n copies of an adder chip with the carry passing by touch. The A
+// and B cables come in from ports on the left, turn down beside the chips,
+// and each bit branches off straight to its terminal, bridging over the bits
+// between. The sum bits branch out to a cable on the right the same way.
 function column(s, type, n, library) {
   const c = library[type],
     f = layout(c, c.design, library).shape,
     P = c.design.ports
-  const w = portsOf(c).find((p) => p.name === 'A').bits.length
+  const w = widthOf(c, 'A'),
+    N = n * w,
+    Sn = P.Sum ? 'Sum' : 'S',
+    h = f.h
   const rel = (k) => point(P[k].x - f.x, P[k].y - f.y)
-  const A = rel('A'),
-    B = rel('B'),
-    S = rel(P.Sum ? 'Sum' : 'S'),
-    cin = rel('Cin'),
-    cout = rel('Cout')
+  // The terminal of each bit of a bus, down the column.
+  const pins = (k) => {
+    const strip = stripOf(rel(k), widthOf(c, k))
+    return Array.from({ length: N }, (_, b) => point(strip[b % w].x, strip[b % w].y + Math.floor(b / w) * h))
+  }
   const xL = f.left - f.x,
     xR = f.right - f.x,
-    h = f.h,
-    top = f.top - f.y,
     end = (n - 1) * h + f.bottom - f.y
-  const cA = xL - 1,
-    cB = xL - 3,
-    cS = xR + 1,
-    yA = top - 1,
-    yB = top - 2
+  const A = pins('A'),
+    B = pins('B'),
+    S = pins(Sn),
+    cin = rel('Cin'),
+    cout = rel('Cout')
+  const y0 = Math.min(A[0].y, B[0].y) - 2 * N - 1,
+    left = xL - 2 * N - 2,
+    right = xR + N + 2
   const d = empty()
-  const taps = new Set()
-  const tap = (x, y, r, lo) => {
-    d.nodes.push({ id: 't' + d.nodes.length, type: 'TAP', x, y, r, lo, hi: lo + w - 1 })
-    taps.add(x + ',' + y)
+  const cable = (id, turns, side, last) =>
+    d.nodes.push({ id, type: 'CABLE', x: 0, y: 0, width: N, side, ends: [true, false], turns: [...turns, last] })
+  // A and B turn right, so their bits run right to left after the turn, bit
+  // 0 nearest the chips. The sum turns left and runs out from the chips.
+  cable('a', [point(left, y0), point(xL - 1, y0)], 1, point(xL - 1, end))
+  cable('b', [point(left, y0 + N), point(xL - 1 - N, y0 + N)], 1, point(xL - 1 - N, end))
+  cable('s', [point(right, y0), point(xR + 1, y0)], -1, point(xR + 1, end))
+  const branch = (from, to, y) => {
+    const step = Math.sign(to - from)
+    for (let x = from; x !== to + step; x += step) {
+      let m = (x === from ? 0 : step > 0 ? 4 : 1) | (x === to ? 0 : step > 0 ? 1 : 4)
+      if (x !== from && x !== to) m |= 16
+      d.tiles.setAt(x, y, m)
+    }
   }
-  for (let i = 0; i < n; i++) {
-    d.nodes.push({ id: 'c' + i, type, x: 0, y: i * h })
-    tap(cA, A.y + i * h, 0, i * w)
-    tap(cB, B.y + i * h, 0, i * w)
-    tap(cS, S.y + i * h, 2, i * w)
-    d.tiles.setAt(xL - 2, B.y + i * h, 5)
+  // Each branch reaches into its terminal from the tile beside the chip.
+  const into = (x, y, arm) => d.tiles.setAt(x, y, (d.tiles.at(x, y) ?? 0) | arm)
+  for (let b = 0; b < N; b++) {
+    if (b) branch(xL - 1 - b, xL - 1, A[b].y)
+    into(xL - 1, A[b].y, 1)
+    branch(xL - 1 - N - b, xL - 1, B[b].y)
+    into(xL - 1, B[b].y, 1)
+    if (b) branch(xR + 1 + b, xR + 1, S[b].y)
+    into(xR + 1, S[b].y, 4)
   }
-  const run = (x, from, first) => {
-    for (let y = from; y <= end; y++) if (!taps.has(x + ',' + y)) d.tiles.setAt(x, y, y === from ? first : 10)
-  }
-  run(cB, yB, 6)
-  run(cA, yA, 6)
-  run(cS, yB, 3)
-  for (let i = 0; i < n; i++) d.tiles.setAt(cA, B.y + i * h, 31)
-  d.tiles.setAt(xL - 2, yA, 5)
-  d.tiles.setAt(cB, yA, 31)
-  d.tiles.setAt(cin.x, yA, 10)
+  for (let i = 0; i < n; i++) d.nodes.push({ id: 'c' + i, type, x: 0, y: i * h })
+  for (let y = y0 + 1; y < f.top - f.y; y++) d.tiles.setAt(cin.x, y, 10)
   Object.assign(d.ports, {
-    B: point(cB - 1, yB),
-    A: point(cB - 1, yA),
-    S: point(cS + 1, yB),
-    Cin: point(cin.x, yB),
+    A: point(left, y0),
+    B: point(left, y0 + N),
+    S: point(right, y0),
+    Cin: point(cin.x, y0),
     Cout: point(cout.x, end + 1),
   })
   d.wires = layout(s, d, library).wires

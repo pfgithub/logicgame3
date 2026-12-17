@@ -45,5 +45,3 @@ export function wordOf(read, bits) {
   for (let i = 0; i < bits.length; i++) if (read(bits[i])) x += 2 ** i
   return x
 }
-// A tap's bits as written on the board: [5] or [8:15].
-export const rangeLabel = (lo, hi) => (lo === hi ? lo + '' : lo + ':' + hi)
