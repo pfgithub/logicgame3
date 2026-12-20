@@ -415,6 +415,28 @@ test('a wire joins a part only where an arm goes into it', () => {
   assert.equal(faulty.cells.get('0,-1').fault, 2)
   assert.deepEqual(faulty.wires, {})
 })
+test('a lane that meets an open end from the side bends there with no stub', () => {
+  // From the recording full.relay-recording.json: a wire from Y ends open
+  // just left of its row, with a NOT's blank side above that spot. A stroke
+  // from A up to it should bend into the wire, not poke a red arm into the NOT.
+  const s = { ins: ['A'], outs: ['Y'] }
+  const d = {
+    ...empty(),
+    ports: { A: p(0, 1), Y: p(3, -1) },
+    nodes: [{ id: 'n', type: 'NOT', x: 0, y: -2, r: 0 }],
+    tiles: Tiles.of({ '1,-1': 5, '2,-1': 5 }),
+  }
+  const board = layout(s, d, {})
+  assert.equal(board.cells.get('1,-1').open, 4)
+  const e = paint(d, board, stroke(board, p(0, 1), p(0, -1), 1, 1, true))
+  const after = layout(s, e, {})
+  assert.equal(e.tiles.get('0,-1'), 3)
+  assert.equal(after.cells.get('0,-1').fault, undefined)
+  assert.equal(after.wires.Y, 'A')
+  // Ending in empty space with nothing else to join, it still reaches on.
+  const loose = paint(d, board, stroke(board, p(0, 1), p(-1, 1), 1, 1))
+  assert.equal(loose.tiles.get('-1,1'), 5)
+})
 test('around a turned corner the brush offers the corner diagonal, to carry the wires on', () => {
   const s = { ins: ['A', 'B', 'C', 'D'], outs: [] }
   let d = { ...empty(), ports: { A: p(12, 9), B: p(12, 10), C: p(12, 11), D: p(12, 12) } }

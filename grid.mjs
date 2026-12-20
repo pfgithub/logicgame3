@@ -947,6 +947,7 @@ function check(board, paths) {
   const trim = paths.trim || new Set(),
     conflicts = new Map(),
     label = new Map()
+  let taken = false
   // The wire, as one channel of a bridge, that a tile's side belongs to.
   const node = (x, y, i, v) => x + ',' + y + (v.mask & bridge ? (i % 2 ? 'v' : 'h') : '')
   function net(p, i) {
@@ -994,8 +995,10 @@ function check(board, paths) {
   paths.forEach((path, j) => {
     if (path.length < 2) {
       if (!path.length) return
-      if (board.cells.get(key(path[0]))) conflicts.set(key(path[0]), path[0])
-      else joins(path[0], j, paths.axis ?? 5)
+      if (board.cells.get(key(path[0]))) {
+        conflicts.set(key(path[0]), path[0])
+        taken = true
+      } else joins(path[0], j, paths.axis ?? 5)
       return
     }
     const i = dirs.findIndex((v) => v.x === path[1].x - path[0].x && v.y === path[1].y - path[0].y),
@@ -1020,7 +1023,11 @@ function check(board, paths) {
       joins(p, j, out < 0 ? 0 : 1 << out, out < 0, [path[t - 1], path[t + 1]].filter(Boolean))
     })
   })
-  let message = conflicts.size ? 'These wires would join the wires they pass.' : ''
+  let message = taken
+    ? 'A single wire tile goes only on an empty tile; drag to draw from here.'
+    : conflicts.size
+      ? 'These wires would join the wires they pass.'
+      : ''
   for (const list of reach.values()) {
     const lanes = new Set(list.map((r) => r.j))
     if (lanes.size < 2 || list.every((r) => r.designed)) continue
@@ -1183,6 +1190,7 @@ export function paint(d, board, paths) {
   const dirOf = (p, q) => dirs.findIndex((v) => v.x === q.x - p.x && v.y === q.y - p.y)
   const before = new Set(),
     drop = [],
+    outs = [],
     painted = new Set()
   for (const path of paths) for (const p of path) if (tiles.has(key(p))) before.add(key(p))
   // A wire a lane starts or ends on drops the arms that went into empty
@@ -1226,8 +1234,8 @@ export function paint(d, board, paths) {
           mask |= 1 << i
         }
       const end = j === 0 || j === path.length - 1
-      // A new end goes on into the tile past it.
-      if (end && !before.has(k)) mask |= 1 << (j === 0 ? dirOf(p, path[1]) + 2 : dirOf(path[j - 1], p)) % 4
+      // A new end may go on into the tile past it, once the rest is laid.
+      if (end && !before.has(k)) outs.push([k, (j === 0 ? dirOf(p, path[1]) + 2 : dirOf(path[j - 1], p)) % 4])
       const existing = tiles.get(k) || 0
       if ((mask === 5 && (existing & 15) === 10) || (mask === 10 && (existing & 15) === 5)) mask |= bridge
       else if (existing & bridge && mask !== 5 && mask !== 10 && j && j < path.length - 1)
@@ -1242,6 +1250,21 @@ export function paint(d, board, paths) {
   for (const [k, i] of [...drop.filter(meets), ...drop.filter((x) => !meets(x))]) {
     const m = tiles.get(k)
     if (arms(m) > 2) tiles.set(k, m & ~(1 << i))
+  }
+  // A new end goes on into a wire or a part's input or output past it. Into
+  // empty space or a blank side it goes on only when it would otherwise have
+  // one arm, so a lane that meets a wire's open end from the side bends there
+  // without a stub.
+  for (const [k, o] of outs) {
+    const p = unpack(k),
+      q = step(p, o),
+      c = board.cells.get(key(q)),
+      m = tiles.get(k)
+    let into = tiles.has(key(q)) || (isPart(c) && !!side(c, (o + 2) % 4)),
+      count = arms(m)
+    for (let i = 0; i < 4 && !into; i++)
+      if (!(m & (1 << i)) && (tiles.get(key(step(p, i))) ?? 0) & (1 << ((i + 2) % 4))) count++
+    if (into || count < 2) tiles.set(k, m | (1 << o))
   }
   // Arms that meet a wire join it, either way round.
   for (const k of painted) {
