@@ -688,3 +688,10 @@ test('a lane taken off a wire may carry on past the end of a wire it meets head-
   assert.equal(e.tiles.get('10,0'), 14)
   assert.equal(e.tiles.get('2,0'), 5)
 })
+test('lifting a wire tile beside a bridge leaves no tile where it was', () => {
+  const s = levels[0],
+    d = wire(s, initial(s, true), p(0, 2), p(0, -5))
+  const { rest } = patch(d, layout(s, d, {}), new Set(['0,-3']))
+  assert.equal(rest.tiles.get('0,-3'), undefined)
+  assert.equal(rest.tiles.get('0,-2'), 5)
+})
