@@ -54,9 +54,33 @@ export function value(v, vm, vertical = false) {
   const signals = vertical ? v.v : v.h
   return !!vm && !!signals?.some((k) => vm.read((v.prefix || '') + k))
 }
+// An arm into empty space ends in a knob short of the edge; one into a
+// part's blank side is red.
+function ends(g, v, col) {
+  for (let i = 0; i < 4; i++) {
+    const { x, y } = dirs[i]
+    if (v.open & (1 << i)) {
+      g.strokeStyle = col
+      g.lineWidth = 0.17
+      g.beginPath()
+      g.moveTo(0, 0)
+      g.lineTo(x * 0.3, y * 0.3)
+      g.stroke()
+      dot(g, x * 0.3, y * 0.3, 0.11, col)
+    }
+    if (v.fault & (1 << i)) {
+      g.strokeStyle = '#e5484d'
+      g.lineWidth = 0.16
+      g.beginPath()
+      g.moveTo(x * 0.2, y * 0.2)
+      g.lineTo(x * 0.505, y * 0.505)
+      g.stroke()
+    }
+  }
+}
 function drawCell(g, v, vm, size, mini) {
   if (v.kind === 'fill') return
-  const m = (v.internal || 0) | (v.mask || 0) | (v.reach || 0),
+  const m = (v.internal || 0) | (v.mask || 0),
     high = value(v, vm),
     col = high ? blue : off
   g.save()
@@ -108,15 +132,15 @@ function drawCell(g, v, vm, size, mini) {
       g.lineWidth = 0.145
       g.stroke()
     } else {
-      leads(g, m, col, size < 8 ? 0.45 : 0.17)
+      leads(g, m & ~(size < 8 ? 0 : v.open || 0), col, size < 8 ? 0.45 : 0.17)
       const count = (m & 15).toString(2).split('1').length - 1
       if (count >= 3) {
         dot(g, 0, 0, 0.19, col)
         dot(g, 0, 0, 0.075, 'white')
-      } else if (count === 1) dot(g, 0, 0, 0.13, col)
-      else if (m !== 5 && m !== 10) dot(g, 0, 0, 0.086, col)
-      else if (size > 25) dot(g, 0, 0, 0.055, high ? '#acc8ff' : '#e5ecfa')
+      } else if (m !== 5 && m !== 10) dot(g, 0, 0, 0.086, col)
+      else if (size > 25 && !v.open) dot(g, 0, 0, 0.055, high ? '#acc8ff' : '#e5ecfa')
     }
+    if (size >= 8) ends(g, v, col)
   } else if (v.kind === 'port') {
     leads(g, m, col)
     const input = v.source,
@@ -552,6 +576,7 @@ export function render(
     for (const c of preview.conflicts || []) rect(g, c.x - 0.47, c.y - 0.47, 0.94, 0.94, 0.1, '#e3424233', '#e34242', 0.09)
   } else if (brush) {
     for (const p of brush) tint(p, blue)
+    if (brush.ghost && visible(brush.ghost)) drawCell(g, brush.ghost, null, size, false)
     if (brush.length > 1) {
       const a = brush[0],
         b = brush.at(-1)

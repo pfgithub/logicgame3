@@ -32,7 +32,7 @@ export function traceFeedback(board) {
     parts.set(k, sides)
   }
   // A wire's sides that join: its arms, and the part sides it touches.
-  const conducts = (c) => c.mask | c.internal | (c.reach || 0)
+  const conducts = (c) => c.mask | c.internal
   for (const c of all)
     for (let i = 0; i < 2; i++) {
       const k = key(c)

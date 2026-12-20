@@ -41,8 +41,8 @@ export function initial(s, starter = false) {
   if (s.name === 'TAP') d.ports = { A: point(-4, -2), Z: point(4, -2), B: point(-4, 2), Y: point(4, 2) }
   if (starter) {
     d.ports = { A: point(-5, -2), Y: point(5, -2), B: point(0, 2) }
-    // A bus from A to Y, its ends touching them.
-    for (let x = -4; x <= 4; x++) d.tiles.setAt(x, -2, (x > -4 ? 4 : 0) | (x < 4 ? 1 : 0))
+    // A bus from A to Y, its ends going into them.
+    for (let x = -4; x <= 4; x++) d.tiles.setAt(x, -2, 5)
   }
   return d
 }
@@ -125,10 +125,9 @@ export function side(cell, i) {
   return (i + 2) % 4 === cell.dir ? 'in' : null
 }
 // Whether cells laid out on their own could join a board, checked only
-// where they land and at their edges: the same errors a full layout would
-// raise for overlap and for wire edges that do not pair up.
+// where they land: the same errors a full layout would raise for overlap.
+// Wire arms that meet the board are joined by place().
 export function clash(board, cells, chips = []) {
-  const at = new Map(cells.map((c) => [key(c), c]))
   const wire = (v) => v?.kind === 'wire' && !v.inside
   // A chip needs its whole rectangle, checked as one piece.
   for (const { box: b } of chips)
@@ -143,15 +142,6 @@ export function clash(board, cells, chips = []) {
   for (const c of cells) {
     const v = board.cells.get(key(c))
     if (v) return wire(v) !== wire(c) ? 'A wire cannot run under a part.' : 'That tile is occupied.'
-  }
-  for (const c of cells) {
-    if (!wire(c)) continue
-    for (let i = 0; i < 4; i++) {
-      const n = board.cells.get(key(step(c, i))),
-        o = (i + 2) % 4
-      if (!wire(n) || at.has(key(n))) continue
-      if (!(c.mask & (1 << i)) !== !(n.mask & (1 << o))) return 'Unpaired tile edge'
-    }
   }
   return ''
 }
@@ -374,6 +364,8 @@ function placed(n, c, lib) {
       dir: direction(v.dir || 0, t),
       internal: turn(v.internal || 0, t) | turn(v.mask, t),
       inward: v.kind === 'port' ? turn(v.inside ? v.inward : v.mask, t) : 0,
+      open: turn(v.open || 0, t),
+      fault: turn(v.fault || 0, t),
       mask: 0,
     }
     delete cell.prefix
@@ -438,6 +430,8 @@ export const layout = (s, d, lib) => relayout(null, s, d, lib)
 const dx = [1, 0, -1, 0],
   dy = [0, 1, 0, -1]
 const isWire = (v) => v?.kind === 'wire' && !v.inside
+// How many arms a wire tile has.
+export const arms = (m) => (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1)
 // A cell joins nets through one or two channels: a bridge carries one per
 // axis and a gate one for its input and one for its output.
 function lane(v, i) {
@@ -625,18 +619,23 @@ export function relayout(prev, s, d, lib) {
   for (let v of around) {
     v = w.get(v.x, v.y)
     if (isWire(v)) {
-      let reach = 0
+      // Every wire tile has two arms or more, and its arms are its only
+      // connections. An arm into a wire meets that wire's arm, one into a
+      // part's input or output joins it, one into empty space is an open
+      // end, and one into a blank side is a fault.
+      if (arms(v.mask) < 2) throw Error('A wire tile needs two arms.')
+      let open = 0,
+        fault = 0
       for (let i = 0; i < 4; i++) {
+        if (!(v.mask & (1 << i))) continue
         const n = w.get(v.x + dx[i], v.y + dy[i])
-        if (!(v.mask & (1 << i))) {
-          if (n && !isWire(n) && side(n, (i + 2) % 4)) reach |= 1 << i
-          continue
-        }
-        // Arms run only between wire tiles; a wire joins a part by touching it.
-        if (!isWire(n) || !(n.mask & (1 << ((i + 2) % 4)))) throw Error('Unpaired tile edge')
+        if (!n) open |= 1 << i
+        else if (isWire(n)) {
+          if (!(n.mask & (1 << ((i + 2) % 4)))) throw Error('Unpaired tile edge')
+        } else if (!side(n, (i + 2) % 4)) fault |= 1 << i
       }
-      // Sides that join a part only by touching it, drawn as short leads.
-      if (reach !== (v.reach || 0)) own(v).reach = reach
+      if (open !== (v.open || 0)) own(v).open = open
+      if (fault !== (v.fault || 0)) own(v).fault = fault
       // A row of bridges is drawn as one long bridge.
       let run = 0
       if (v.mask & bridge)
@@ -644,9 +643,9 @@ export function relayout(prev, s, d, lib) {
       if (run !== (v.run || 0)) own(v).run = run
       continue
     }
-    // Wires never share a tile with a part. A wire touching a part's input
-    // or output side connects to it, and parts connect where an output
-    // touches an input. Anything else that touches stays apart.
+    // Wires never share a tile with a part. A wire connects to a part's
+    // input or output where an arm goes into it, and parts connect where an
+    // output touches an input. Anything else that touches stays apart.
     let links = 0
     for (let i = 0; i < 4; i++) if (joined(v, i)) links |= 1 << i
     if (links !== v.mask) own(v).mask = links
@@ -656,15 +655,14 @@ export function relayout(prev, s, d, lib) {
     const n = w.get(v.x + dx[i], v.y + dy[i])
     if (!n) return null
     const o = (i + 2) % 4
-    // A wire joins a wire its arm meets, and any part input or output it
-    // touches, whether or not an arm points there.
+    // A wire joins only what its arms go into.
     if (isWire(v)) {
-      if (v.mask & (1 << i)) return isWire(n) || side(n, o) ? n : null
-      return !isWire(n) && side(n, o) ? n : null
+      if (!(v.mask & (1 << i))) return null
+      return isWire(n) || side(n, o) ? n : null
     }
     const a = side(v, i)
     if (!a) return null
-    if (isWire(n)) return n
+    if (isWire(n)) return n.mask & (1 << o) ? n : null
     if (n.owner === v.owner) return null
     const b = side(n, o)
     return (a === 'out' && b === 'in') || (a === 'in' && b === 'out') ? n : null
@@ -977,9 +975,27 @@ function check(board, paths) {
     if (!reach.has(id)) reach.set(id, [])
     reach.get(id).push({ j, p, designed })
   }
+  const dirOf = (p, q) => dirs.findIndex((v) => v.x === q.x - p.x && v.y === q.y - p.y)
+  // A new tile joins any wire whose open end points at it, and the arms of
+  // a new end or a clicked tile join a wire they go on into. Lanes join
+  // other wires only at their ends, so an open end pointing at the middle of
+  // a lane is refused; the lane's own neighbours along it are its own.
+  const joins = (p, j, out, mid = false, own = []) => {
+    for (let k = 0; k < 4; k++) {
+      const q = step(p, k),
+        n = board.cells.get(key(q)),
+        o = (k + 2) % 4
+      if (!isWire(n) || trim.has(key(q)) || own.some((r) => equal(r, q))) continue
+      if (!(n.mask & (1 << o) || out & (1 << k))) continue
+      if (mid) conflicts.set(key(p), p)
+      else touch(net(q, o), j, p, false)
+    }
+  }
   paths.forEach((path, j) => {
     if (path.length < 2) {
-      if (path.length && board.cells.get(key(path[0]))) conflicts.set(key(path[0]), path[0])
+      if (!path.length) return
+      if (board.cells.get(key(path[0]))) conflicts.set(key(path[0]), path[0])
+      else joins(path[0], j, paths.axis ?? 5)
       return
     }
     const i = dirs.findIndex((v) => v.x === path[1].x - path[0].x && v.y === path[1].y - path[0].y),
@@ -997,6 +1013,11 @@ function check(board, paths) {
       if (v.mask & bridge || m === (15 ^ along)) return
       if (!(m & ~along)) return touch(net(p, i), j, p, false)
       conflicts.set(key(p), p)
+    })
+    path.forEach((p, t) => {
+      if (board.cells.get(key(p))) return
+      const out = t === 0 ? dirOf(path[1], p) : t === path.length - 1 ? dirOf(path[t - 1], p) : -1
+      joins(p, j, out < 0 ? 0 : 1 << out, out < 0, [path[t - 1], path[t + 1]].filter(Boolean))
     })
   })
   let message = conflicts.size ? 'These wires would join the wires they pass.' : ''
@@ -1044,9 +1065,13 @@ function plan(board, f, pointer, n, spacing, vertical, reversed = false) {
   }
   if (!b.along) {
     const end = b.vertical ? to.y : to.x
-    // A click without a drag puts down the brush itself: wire tiles with no
-    // arms, each joining whatever it touches.
-    if (end === (b.vertical ? h.y : h.x)) return b.starts.map((q) => [q])
+    // A click without a drag puts down the brush itself: one straight tile
+    // per lane, running the way the stroke would.
+    if (end === (b.vertical ? h.y : h.x)) {
+      const click = b.starts.map((q) => [q])
+      click.axis = b.vertical ? 10 : 5
+      return click
+    }
     const into = !reversed && ending(board, f, pointer, h, n, spacing, vertical, b.vertical, b.starts.length)
     if (into) return into
     return b.starts.map((s) => expand([s, b.vertical ? point(s.x, end) : point(end, s.y)]))
@@ -1095,12 +1120,10 @@ function plan(board, f, pointer, n, spacing, vertical, reversed = false) {
         runs = (t) => t?.kind === 'wire' && !t.inside && !!(t.mask & arms)
       let q = A(s) + step
       for (; q >= lo && q <= hi && runs(tiles(at(q, C(s)))); q += step) stub.push(tiles(at(q, C(s))))
-      // It must stop inside the brush, at an end facing back to the join.
+      // It must stop inside the brush, at an open end.
       const last = stub.at(-1)
-      if (!last || runs(tiles(at(q, C(s))))) continue
-      const back = bundle === 'x' ? (step > 0 ? 4 : 1) : step > 0 ? 8 : 2
-      if ((last.mask & 15) !== back) continue
-      if (stub.some((t) => t.reach || (t !== last && t.mask !== arms))) continue
+      if (!last || runs(tiles(at(q, C(s)))) || tiles(at(q, C(s)))) continue
+      if (stub.some((t) => t.mask !== arms)) continue
       for (const t of stub) trim.add(key(t))
     }
   const lanes = b.starts.map((s, j) => expand([s, meet ? meet[j] : at(A(s), end)]))
@@ -1114,118 +1137,153 @@ function plan(board, f, pointer, n, spacing, vertical, reversed = false) {
     throw fail('Drag past the wires to take them off.', short, lanes)
   }
   if (b.starts.length < n) throw fail(few(b.starts.length, n), b.missing, lanes)
-  // A lane may cross wires on bridges, but not end on one or pass the end
-  // of one, which would join it. It may end head-on on the end of a wire
-  // facing it, carrying that wire on.
-  const ends = [],
-    passes = []
+  // A lane may cross wires on bridges, but not end on one, which would
+  // join it. It may end head-on on the open end of a wire facing it,
+  // carrying that wire on.
+  const ends = []
+  const plain = (w) => w?.kind === 'wire' && !w.inside
   for (let j = 0; j < lanes.length; j++) {
     let lane = lanes[j]
-    const i = dirs.findIndex((v) => v.x === Math.sign(lane[1].x - lane[0].x) && v.y === Math.sign(lane[1].y - lane[0].y))
-    // A lane dragged on past the end of a wire facing it, along that wire,
-    // meets it head-on there: the rest is wire already.
-    if (!meet) {
-      const plain = (w) => w?.kind === 'wire' && !w.inside
+    const i = dirs.findIndex((v) => v.x === Math.sign(lane[1].x - lane[0].x) && v.y === Math.sign(lane[1].y - lane[0].y)),
+      along = i % 2 ? 10 : 5
+    // The open end of a wire running along the lane, pointing back at it.
+    const facing = (t) => {
+      const w = tiles(lane[t])
+      return plain(w) && !(w.mask & bridge) && (w.mask & 15) === along && !tiles(lane[t - 1]) && !trim.has(key(lane[t]))
+    }
+    // A lane dragged on past such an end, along that wire, meets it head-on
+    // there: the rest is wire already.
+    if (!meet)
       for (let t = 1; t < lane.length - 1; t++) {
-        const w = tiles(lane[t])
-        if (!plain(w) || w.mask & bridge || (w.mask & 15) !== 1 << i || trim.has(key(lane[t]))) continue
+        if (!facing(t)) continue
         if (lane.slice(t + 1).every((q) => plain(tiles(q)) && tiles(q).mask & (1 << ((i + 2) % 4))))
           lanes[j] = lane = lane.slice(0, t + 1)
         break
       }
-    }
     const last = tiles(lane.at(-1)),
-      headOn = last?.kind === 'wire' && !last.inside && !(last.mask & bridge) && (last.mask & 15) === 1 << i
+      headOn = facing(lane.length - 1)
     if (!meet && !headOn && last && !trim.has(key(last)) && last.kind === 'wire') ends.push(lane.at(-1))
-    for (const p of lane.slice(1, meet || headOn ? -1 : undefined)) {
-      const w = tiles(p)
-      if (w?.kind !== 'wire' || w.inside || trim.has(key(p))) continue
-      const m = w.mask & 15
-      if ((m === 1 || m === 2 || m === 4 || m === 8) && m & arms) passes.push(p)
-    }
   }
   if (ends.length) throw fail('The wires would end on another wire here.', ends, lanes)
-  if (passes.length) throw fail('A wire would join the end of another wire here.', passes, lanes)
   return lanes
 }
 const few = (k, n) => (k === 1 ? 'Only 1 wire is' : 'Only ' + k + ' wires are') + ' here for a brush of ' + n + '.'
+// A stroke's tiles each get arms toward the tiles before and after them
+// along their lane, parts included. A lane's new end goes on one tile past
+// the stroke, into whatever is there, and a click puts down straight tiles
+// along paths.axis. An arm that meets a wire joins it, and so does a wire
+// whose open end points at a new tile. A lane that starts or ends on a wire
+// drops that wire's open ends, so carrying a wire on past its end turns it.
 export function paint(d, board, paths) {
   const tiles = d.tiles.copy()
   // A stroke may first drop the dead ends of wires it turns.
   if (paths.trim?.size) erase({ tiles }, paths.trim)
+  const isPart = (c) => !!c && (c.kind !== 'wire' || !!c.inside)
+  const partAt = (p) => isPart(board.cells.get(key(p)))
+  const dirOf = (p, q) => dirs.findIndex((v) => v.x === q.x - p.x && v.y === q.y - p.y)
+  const before = new Set(),
+    drop = [],
+    painted = new Set()
+  for (const path of paths) for (const p of path) if (tiles.has(key(p))) before.add(key(p))
+  // A wire a lane starts or ends on drops the arms that went into empty
+  // tiles, other than the lane's own, so carrying a wire on past its end
+  // turns it.
+  for (const path of paths)
+    if (path.length > 1)
+      for (const [p, next] of [
+        [path[0], path[1]],
+        [path.at(-1), path.at(-2)],
+      ]) {
+        const m = tiles.get(key(p))
+        if (m === undefined || m & bridge) continue
+        for (let i = 0; i < 4; i++) {
+          const q = step(p, i)
+          if (m & (1 << i) && !equal(q, next) && !tiles.has(key(q)) && !partAt(q)) drop.push([key(p), i])
+        }
+      }
   for (const path of paths) {
+    if (path.length === 1) {
+      const p = path[0],
+        k = key(p)
+      if (partAt(p) || tiles.has(k)) continue
+      tiles.set(k, paths.axis ?? 5)
+      painted.add(k)
+      continue
+    }
     for (let j = 0; j < path.length; j++) {
       const p = path[j],
-        k = key(p),
-        cell = board.cells.get(k)
-      const isPart = (c) => !!c && (c.kind !== 'wire' || !!c.inside)
-      if (isPart(cell)) {
-        // A stroke may start or end at a part, which its neighbour touches.
+        k = key(p)
+      if (partAt(p)) {
+        // A stroke may start or end at a part, which its neighbour goes into.
         if (j && j < path.length - 1) throw Error('A wire cannot pass through a part.')
         continue
       }
-      // Arms run only between wire tiles: a wire joins a part by touching it.
       let mask = 0
       for (const q of [path[j - 1], path[j + 1]])
         if (q) {
-          const i = dirs.findIndex((v) => v.x === q.x - p.x && v.y === q.y - p.y)
+          const i = dirOf(p, q)
           if (i < 0) throw Error('Wire tiles must share an edge.')
-          if (!isPart(board.cells.get(key(q)))) mask |= 1 << i
+          mask |= 1 << i
         }
+      const end = j === 0 || j === path.length - 1
+      // A new end goes on into the tile past it.
+      if (end && !before.has(k)) mask |= 1 << (j === 0 ? dirOf(p, path[1]) + 2 : dirOf(path[j - 1], p)) % 4
       const existing = tiles.get(k) || 0
-      if (!mask) {
-        if (!tiles.has(k)) tiles.set(k, 0)
-        continue
-      }
-      // A wire end against a part runs straight on into it, so a lane that
-      // crosses another wire right beside a part still crosses on a bridge.
-      // A lone tile between two parts runs between them the same way.
-      const line = (m) => {
-        if (m & bridge) return m
-        let parts = 0
-        for (let i = 0; i < 4; i++) if (isPart(board.cells.get(key(step(p, i))))) parts |= 1 << i
-        for (const axis of [5, 10]) {
-          const own = m & axis,
-            other = m & (15 ^ axis)
-          if (other || (!own && (parts & axis) !== axis)) continue
-          if ((own | (parts & axis)) === axis) return axis
-        }
-        return m
-      }
-      const a = line(mask),
-        b = line(existing)
-      if ((a === 5 && b === 10) || (a === 10 && b === 5)) mask |= bridge
+      if ((mask === 5 && (existing & 15) === 10) || (mask === 10 && (existing & 15) === 5)) mask |= bridge
       else if (existing & bridge && mask !== 5 && mask !== 10 && j && j < path.length - 1)
         throw Error('A bridge must stay straight.')
       tiles.set(k, existing | mask)
+      painted.add(k)
+    }
+  }
+  // Arms that would now meet another lane go first, so a lane never joins
+  // its neighbour through the wire it turned.
+  const meets = ([k, i]) => painted.has(key(step(unpack(k), i)))
+  for (const [k, i] of [...drop.filter(meets), ...drop.filter((x) => !meets(x))]) {
+    const m = tiles.get(k)
+    if (arms(m) > 2) tiles.set(k, m & ~(1 << i))
+  }
+  // Arms that meet a wire join it, either way round.
+  for (const k of painted) {
+    const p = unpack(k)
+    for (let i = 0; i < 4; i++) {
+      const q = key(step(p, i)),
+        n = tiles.get(q),
+        o = 1 << ((i + 2) % 4)
+      if (n === undefined) continue
+      const m = tiles.get(k)
+      if (m & (1 << i) && !(n & o)) tiles.set(q, n | o)
+      else if (n & o && !(m & (1 << i))) tiles.set(k, m | (1 << i))
     }
   }
   return { ...d, tiles }
 }
-// Keep only some bits of a tile's mask, removing it once none are left.
-function keep(tiles, k, bits) {
-  const m = tiles.get(k) & bits
-  if (m) tiles.set(k, m)
-  else tiles.delete(k)
-}
-// Removing one arm of a bridge must never short its remaining channels.
+// Erase tiles, or with axes only some arms of a bridge. A wire whose arm
+// went into an erased tile keeps it as an open end, unless it has arms to
+// spare, so no tile is ever left with fewer than two. A wire whose arm meets
+// a tile that stays but lost that side loses the arm, or is erased itself.
 export function erase(d, keys, axes = new Map()) {
-  const pending = [...keys].map((k) => [k, axes.get(k) ?? 15])
-  while (pending.length) {
-    const [k, bits] = pending.pop(),
+  const t = d.tiles
+  const queue = [...keys].map((k) => [k, axes.get(k) ?? 15])
+  while (queue.length) {
+    const [k, bits] = queue.pop(),
+      m = t.get(k)
+    if (m === undefined) continue
+    const left = m & 15 & ~bits
+    const whole = !(bits !== 15 && m & bridge && arms(left) >= 2)
+    if (whole) t.delete(k)
+    else t.set(k, left)
+    const removed = whole ? m & 15 : m & bits & 15,
       p = unpack(k)
-    const removed = d.tiles.get(k) & bits
-    for (let i = 0; i < 4; i++)
-      if (removed & (1 << i)) {
-        const q = key(step(p, i))
-        const m = d.tiles.get(q)
-        // A neighbour erased already must not come back as a tile with no arms.
-        if (m === undefined) continue
-        if (m & bridge) pending.push([q, i % 2 ? 10 : 5])
-        // A neighbour left with no arms stays: it still touches any part beside it.
-        else d.tiles.set(q, m & (15 ^ (1 << ((i + 2) % 4))))
-      }
-    keep(d.tiles, k, 15 ^ bits)
+    for (let i = 0; i < 4; i++) {
+      if (!(removed & (1 << i))) continue
+      const q = key(step(p, i)),
+        n = t.get(q),
+        o = 1 << ((i + 2) % 4)
+      if (n === undefined || !(n & o)) continue
+      if (!(n & bridge) && arms(n) > 2) t.set(q, n & ~o)
+      else if (!whole) queue.push([q, n & bridge ? (i % 2 ? 10 : 5) : 15])
+    }
   }
 }
 // The tiles of one port or part, read from the record its layout keeps.
@@ -1289,7 +1347,8 @@ export function tally(board) {
   }
   return total
 }
-// A copied patch owns complete selected chips and internal edges only.
+// A copied patch owns complete selected chips and the selected wire tiles
+// with all their arms: an arm to anything left behind becomes an open end.
 export function patch(d, board, keys, ports = true) {
   const part = empty(),
     owners = new Set()
@@ -1303,17 +1362,10 @@ export function patch(d, board, keys, ports = true) {
   if (ports && d.lampGrid === true) part.lampGrid = true
   if (ports) for (const name of owners) if (d.ports[name]) part.ports[name] = d.ports[name]
   part.nodes = d.nodes.filter((n) => owners.has(n.id))
-  // Moving a component leaves its track in place. A region containing
-  // explicit wire tiles still carries the wiring between selected parts.
+  // Moving a component leaves its track in place, its wires' ends pointing
+  // at where it was.
   const tracks = [...chosen].filter((k) => !board.cells.get(k).owner)
-  if (tracks.length)
-    for (const k of chosen) {
-      const p = unpack(k)
-      let m = 0
-      for (let i = 0; i < 4; i++) if (d.tiles.get(k) & (1 << i) && chosen.has(key(step(p, i)))) m |= 1 << i
-      if (m) part.tiles.set(k, m | (d.tiles.get(k) & bridge))
-      else if (board.cells.get(k)?.kind === 'wire' && !board.cells.get(k).inside) part.tiles.set(k, 0)
-    }
+  for (const k of tracks) part.tiles.set(k, d.tiles.get(k))
   // Erasing writes tile values only, so a shallow copy is enough.
   const rest = { ...d, ports: { ...d.ports }, tiles: tracks.length ? d.tiles.copy() : d.tiles }
   erase(rest, tracks)
@@ -1344,11 +1396,25 @@ export function place(base, part, t) {
       flip: !!n.flip !== !!t.flip,
     })
   }
+  const put = []
   for (const [x, y, m] of part.tiles.cells()) {
     const target = transform(point(x, y), t)
     if (base.tiles.at(target.x, target.y) !== undefined) throw Error('Wire tile occupied.')
     d.tiles.setAt(target.x, target.y, turn(m, t))
+    put.push(target)
   }
+  // Where an arm of a placed wire meets a wire, or a wire's open end points
+  // at a placed one, the two join.
+  for (const p of put)
+    for (let i = 0; i < 4; i++) {
+      const q = step(p, i),
+        n = d.tiles.at(q.x, q.y),
+        m = d.tiles.at(p.x, p.y),
+        o = 1 << ((i + 2) % 4)
+      if (n === undefined) continue
+      if (m & (1 << i) && !(n & o)) d.tiles.setAt(q.x, q.y, n | o)
+      else if (n & o && !(m & (1 << i))) d.tiles.setAt(p.x, p.y, m | (1 << i))
+    }
   return d
 }
 // Copies run right and down, or left and up for a negative sign.

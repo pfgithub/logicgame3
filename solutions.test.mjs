@@ -13,7 +13,6 @@ import {
   shelveSolution,
   passing,
   copiesOf,
-  convertV4,
   label,
   starting,
 } from './solutions.mjs'
@@ -96,47 +95,6 @@ test('delay counts gates only, and a folded chip adds its own', () => {
   assert.equal(compile(not, two, { inv }, true, true).depth, 2)
 })
 
-test('a workbench-v4 save becomes solutions, passing copies and a sidebar', () => {
-  const lib = {}
-  const won = solved()
-  lib.c1 = { ...verify(s, won, {}), shape: footprint(s, won, {}), depth: 1 }
-  // A custom chip saved without passing.
-  const custom = initial(s, true)
-  lib.c2 = { ...verify(s, solved(), {}), name: 'MINE', design: custom, shape: footprint(s, custom, {}) }
-  const raw = (d) => ({ ...d, tiles: d.tiles.toJSON() })
-  for (const c of Object.values(lib)) c.design = raw(c.design)
-  const old = {
-    level: 0,
-    serial: 2,
-    drafts: { 0: raw(initial(s, true)) },
-    wins: { OR: 'c1', ECHO: true },
-    extra: { MINE: 'c2' },
-    lib,
-    favorites: ['c1'],
-    recent: [],
-    keys: {},
-    best: {},
-  }
-  const db = convertV4(old, levels)
-  assert.deepEqual(wins(db), { OR: true })
-  assert.deepEqual(
-    db.solutions.OR.map((x) => x.name),
-    ['Solution 1', 'Passed'],
-  )
-  // The level still opens the draft it had.
-  assert.equal(openSolution(db, s).name, 'Solution 1')
-  assert.deepEqual(db.sidebar, ['c1', 'c2'])
-  assert.equal(db.lib.c2.untested, true)
-  assert.equal(label(db, 'c2'), 'MINE')
-  assert.equal(db.lib.c1.delay, 0)
-  assert.equal(db.lib.c1.depth, undefined)
-  assert.ok(passing(db, 'OR', db.solutions.OR[1]))
-  assert.deepEqual(db.favorites, ['c1'])
-  assert.equal(db.serial > 2, true)
-  assert.ok(byName.ECHO && !copiesOf(db, 'ECHO').length)
-  assert.equal(empty().nodes.length, 0)
-})
-
 test('a sandbox design names its pins and goes in the sidebar as a lookup table', () => {
   const db = fresh(),
     l = byName.SANDBOX
@@ -146,8 +104,8 @@ test('a sandbox design names its pins and goes in the sidebar as a lookup table'
   const d = { ...starting(l), ports: { X: p(-2, 0), Inv: p(2, 0) }, pins: { ins: ['X'], outs: ['Inv'] } }
   d.nodes = [{ id: 'n', type: 'NOT', x: 0, y: 0 }]
   const spec = { ...l, ins: ['X'], outs: ['Inv'] }
-  d.tiles.setAt(-1, 0, 0)
-  d.tiles.setAt(1, 0, 0)
+  d.tiles.setAt(-1, 0, 5)
+  d.tiles.setAt(1, 0, 5)
   d.wires = layout(spec, d, {}).wires
   x.design = d
   x.name = 'NEG'

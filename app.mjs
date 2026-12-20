@@ -32,6 +32,7 @@ import {
   side,
   buried,
   clash,
+  dirs,
 } from './grid.mjs'
 import { changes } from './tiles.mjs'
 import { stretcher, isAttached, differences } from './stretch.mjs'
@@ -46,7 +47,6 @@ import { levels, byName, ready, missing, courseOrder } from './levels.mjs'
 import {
   fresh,
   reviveDb,
-  convertV4,
   wins,
   openSolution,
   addSolution,
@@ -74,11 +74,9 @@ const readSave = (name) =>
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => resolve(null)
   })
-// The workbench-v4 save, with one draft and one win per level, is
-// converted once to solutions and passing copies.
-const saved = await readSave('workbench-v5')
-const old = saved ? null : await readSave('workbench-v4')
-const db = saved ? reviveDb(saved) : old ? convertV4(old, levels) : fresh()
+// Saves from before wires connected only through their arms are not loaded.
+const saved = await readSave('workbench-v6')
+const db = saved ? reviveDb(saved) : fresh()
 const theme = () => document.documentElement.classList.toggle('light', !!db.light)
 theme()
 let probes = [],
@@ -178,7 +176,7 @@ function save() {
   tx.oncomplete = () => {
     $('saved').innerHTML = '<i></i>Saved locally'
   }
-  tx.objectStore('game').put(db, 'workbench-v5')
+  tx.objectStore('game').put(db, 'workbench-v6')
 }
 // Open a level's solution, or with a copy id, one of its passing copies
 // read-only: the first edit makes it a new solution.
@@ -1198,8 +1196,12 @@ function sketch(paths) {
   const cells = new Map()
   for (const path of paths)
     path.forEach((p, j) => {
-      let mask = 0
+      // A lone tile lies along the stroke's axis, and a lane's ends reach on
+      // out of it, as paint lays them.
+      let mask = path.length === 1 ? (paths.axis ?? 5) : 0
       for (const q of [path[j - 1], path[j + 1]]) if (q) mask |= 1 << dirOf(p, q)
+      if (path.length > 1 && j === 0) mask |= 1 << ((dirOf(p, path[1]) + 2) % 4)
+      if (path.length > 1 && j === path.length - 1) mask |= 1 << dirOf(path[j - 1], p)
       const k = key(p),
         v = board.cells.get(k),
         under = v?.kind === 'wire' && !v.inside ? v.mask & 15 : 0
@@ -1222,6 +1224,15 @@ function brushCells() {
   cells.stacked = !b.vertical
   // Where wires the brush asks for are missing, it shows them in red.
   cells.missing = b.missing
+  // A single tile on empty ground shows the way it will lie, which R turns.
+  const [c] = cells
+  if (cells.length === 1 && !board.cells.has(key(c))) {
+    const mask = b.vertical ? 10 : 5
+    let open = 0
+    for (let i = 0; i < 4; i++)
+      if (mask & (1 << i) && !board.cells.has(key(point(c.x + dirs[i].x, c.y + dirs[i].y)))) open |= 1 << i
+    cells.ghost = { x: c.x, y: c.y, kind: 'wire', mask, open }
+  }
   return cells
 }
 // The pointer to a tenth of a tile: the brush follows it that finely, since

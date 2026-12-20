@@ -11,8 +11,8 @@ const straight = (i) => (1 << i) | (1 << opposite(i))
 const isWire = (v) => v?.kind === 'wire' && !v.inside
 // The group being moved: whole parts for any selected tile of a part, plus
 // selected wire tiles. Returns its cells, the outside wires that connect to
-// it, and the outside parts that connect to it by touching. Arms run only
-// between wire tiles, so a wire and a part are joined by touching.
+// it, and the outside parts that connect to it. A wire joins whatever its
+// arms go into; parts join each other by touching.
 function footprintOf(board, d, group) {
   const picked = typeof group === 'string' ? null : new Set(group)
   const owners = new Set((picked ? [...picked].map((k) => board.cells.get(k)?.owner) : [group]).filter(Boolean))
@@ -28,13 +28,11 @@ function footprintOf(board, d, group) {
         v = board.cells.get(q)
       if (!v || keys.has(q) || owners.has(v.owner)) continue
       if (isWire(c)) {
-        // A selected wire joins outside wires by its arms, and parts by
-        // touching them.
-        if (isWire(v)) {
-          if (d.tiles.at(c.x, c.y) & (1 << j)) attachments.push({ c, j, n })
-        } else if (c.reach & (1 << j)) contacts.push({ c, j, n, wire: true })
+        if (!(d.tiles.at(c.x, c.y) & (1 << j))) continue
+        if (isWire(v)) attachments.push({ c, j, n })
+        else if (side(v, opposite(j))) contacts.push({ c, j, n, wire: true })
       } else if (isWire(v)) {
-        if (v.reach & (1 << opposite(j))) attachments.push({ c, j, n })
+        if (d.tiles.at(v.x, v.y) & (1 << opposite(j)) && side(c, j)) attachments.push({ c, j, n })
       } else if (c.mask & (1 << j)) contacts.push({ c, j, n })
     }
   return { cells, keys, owners, attachments, contacts }
@@ -73,45 +71,28 @@ export function stretchJump(s, d, lib, board, group, i, k) {
   const arms = new Map()
   const arm = (p, bits) => arms.set(key(p), (arms.get(key(p)) || 0) + bits)
   // A connection behind or beside the group grows a wire through the tiles
-  // it leaves. Its arms run between its own tiles, to a wire it starts from
-  // and to a carried wire it reaches; a part at either end is touched.
-  const grow = (c, j, n) => {
-    const fromWire = isWire(board.cells.get(key(n))),
-      toWire = isWire(c)
+  // it leaves, from what it joined to the group where it lands.
+  const grow = (c, j) => {
     for (let t = 0; t < k; t++) {
       if (keys.has(key(at(c, t - k)))) throw Error('A part touching the side would come loose.')
-      let mask = 0
-      if (t > 0) mask |= 1 << opposite(i)
-      if (t < k - 1 || toWire) mask |= 1 << i
-      if (t === 0 && fromWire) mask |= 1 << j
-      write(at(c, t), mask)
+      write(at(c, t), (t > 0 ? 1 << opposite(i) : 1 << j) | (1 << i))
     }
-    if (toWire && !(d.tiles.at(c.x, c.y) & (1 << opposite(i)))) arm(at(c, k), 1 << opposite(i))
+    if (isWire(c) && !(d.tiles.at(c.x, c.y) & (1 << opposite(i)))) arm(at(c, k), 1 << opposite(i))
   }
   for (const { c, j, n } of attachments) {
-    // A part touches its wire's end, a tile whose only arm points away; a
-    // selected wire runs straight into it.
-    const touch = !isWire(c),
-      end = touch ? 1 << j : straight(j)
+    const end = straight(j)
     if (j === i) {
-      // The wire in front shortens, one straight tile per step. Where it
-      // ends, the part goes on to touch what the wire touched.
+      // The wire in front shortens, one straight tile per step, and still
+      // goes into the group. Where it is used up, the group goes on to
+      // whatever the wire went into.
       let ended = false
       for (let t = 0; t < k && !ended; t++) {
-        const back = t || !touch ? 1 << opposite(i) : 0
-        if (!plain(board, d, at(n, t), back | (1 << i))) {
-          if (!plain(board, d, at(n, t), back)) throw Error('A wire in front turns or branches here.')
-          ended = true
-        }
+        if (!plain(board, d, at(n, t), straight(i))) throw Error('A wire in front turns or branches here.')
         removes.add(key(at(n, t)))
+        if (!isWire(board.cells.get(key(at(n, t + 1))))) ended = true
       }
-      // Its new end then touches the part, with no arm toward it. A
-      // carried wire keeps its arm, so the end keeps the arm that meets it.
-      if (!ended && touch) arm(at(n, k), -(1 << opposite(i)))
-    } else if (j === opposite(i)) {
-      grow(c, j, n)
-      if (touch) arm(n, 1 << opposite(j))
-    } else {
+    } else if (j === opposite(i)) grow(c, j)
+    else {
       // A sideways wire slides its straight run up to the first bend.
       const run = []
       let b = n
@@ -146,8 +127,8 @@ export function stretchJump(s, d, lib, board, group, i, k) {
   // touching a part beside it could not keep touching it.
   for (const { c, j, n, wire } of contacts) {
     if (j === i) continue
-    if (wire && j !== opposite(i)) throw Error('A selected wire touching a part beside it would come loose.')
-    grow(c, j, n)
+    if (wire && j !== opposite(i)) throw Error('A selected wire going into a part beside it would come loose.')
+    grow(c, j)
   }
   // The part sweeps every tile on its way, so it never jumps over anything.
   const landing = new Set(cells.map((c) => key(at(c, k))))

@@ -59,7 +59,7 @@ test('16 lanes turn together and cross 16 other lanes independently', () => {
   const s = { ins: [], outs: [] },
     d = empty()
   const a = paint(d, layout(s, d, {}), lanes([p(0, 0), p(24, 0), p(24, 24)], 16))
-  for (let i = 0; i < 16; i++) assert.equal(a.tiles.get(key(p(24 - i, 24))), 8)
+  for (let i = 0; i < 16; i++) assert.equal(a.tiles.get(key(p(24 - i, 24))), 10)
   const b = paint(d, layout(s, d, {}), lanes([p(-2, 0), p(17, 0)], 16))
   const c = paint(b, layout(s, b, {}), lanes([p(0, -2), p(0, 17)], 16))
   assert.equal([...c.tiles.cells()].map((c) => c[2]).filter((x) => x === 31).length, 256)
@@ -157,14 +157,17 @@ test('moving a selection rotates its edges and detaches external wires', () => {
   const { part, rest } = patch(d, layout(s, d, {}), new Set(['-5,-2', '-4,-2', '-3,-2']))
   const moved = place(rest, part, { x: 5, y: 1, r: 1 })
   assert.deepEqual(moved.ports.A, p(7, -4))
-  assert.equal(moved.tiles.get('7,-3'), 2)
+  // The moved wire keeps its arms; the one left behind ends open.
+  assert.equal(moved.tiles.get('7,-3'), 10)
+  assert.equal(moved.tiles.get('-2,-2'), 5)
   assert.equal(layout(s, moved, {}).wires.Y, undefined)
 })
 test('erasing an approach to a crossing leaves the other lane isolated', () => {
   const s = levels[0]
   const d = wire(s, initial(s, true), p(0, 2), p(0, -4))
   erase(d, ['0,-1'])
-  assert.equal(d.tiles.get('0,-2'), 5)
+  // The bridge keeps its arm toward the gap, an open end.
+  assert.equal(d.tiles.get('0,-2'), 31)
   assert.deepEqual(layout(s, d, {}).wires, { Y: 'A' })
 })
 test('a gate placed in a gap joins the wire ends and lifting it leaves the gap', () => {
@@ -235,7 +238,7 @@ test('a chip is a solid rectangle whose terminals connect only out of its edges'
       { id: 'g2', type: 'NOT', x: -4, y: 0 },
       { id: 'g3', type: 'NOT', x: -2, y: 0 },
     ],
-    tiles: Tiles.of({ '-3,-1': 2, '-3,0': 8 }),
+    tiles: Tiles.of({ '-3,-1': 6, '-3,0': 13 }),
   }
   inner.wires = layout(and, inner, {}).wires
   const lib = { c5: verify(and, inner, {}) }
@@ -394,13 +397,23 @@ test('a stroke from across a bundle splits it in order, and from its end turns i
     assert.deepEqual(stroke(board, p(0, 1), p(9, 4), 3, 1, turned).map(ends), ['0,0>9,0', '0,1>9,1', '0,2>9,2'])
   }
 })
-test('a wire touching a part input or output joins it without pointing at it', () => {
+test('a wire joins a part only where an arm goes into it', () => {
   const s = { ins: ['A'], outs: ['Y'] }
-  // A wire runs along the row above both ports.
-  const d = { ...empty(), ports: { A: p(0, 1), Y: p(4, 1) }, tiles: Tiles.of({ '0,0': 1, '1,0': 5, '2,0': 5, '3,0': 5, '4,0': 4 }) }
-  const board = layout(s, d, {})
-  assert.equal(board.wires.Y, 'A')
-  assert.equal(board.cells.get('0,0').reach, 2)
+  // A wire runs along the row above both ports, its ends open.
+  const past = { ...empty(), ports: { A: p(0, 1), Y: p(4, 1) }, tiles: Tiles.of({ '0,0': 5, '1,0': 5, '2,0': 5, '3,0': 5, '4,0': 5 }) }
+  const board = layout(s, past, {})
+  assert.deepEqual(board.wires, {})
+  assert.equal(board.cells.get('0,0').open, 4)
+  // Turned down into both ports at its ends, it joins them.
+  const into = { ...past, tiles: Tiles.of({ '0,0': 3, '1,0': 5, '2,0': 5, '3,0': 5, '4,0': 6 }) }
+  assert.equal(layout(s, into, {}).wires.Y, 'A')
+  // A tile with fewer than two arms does not exist.
+  assert.throws(() => layout(s, { ...past, tiles: Tiles.of({ '0,0': 2 }) }, {}), /two arms/)
+  // An arm into a blank side connects nothing and is a fault.
+  const not = { ...empty(), nodes: [{ id: 'n', type: 'NOT', x: 0, y: 0 }], tiles: Tiles.of({ '0,-1': 10 }) }
+  const faulty = layout({ ins: [], outs: [] }, not, {})
+  assert.equal(faulty.cells.get('0,-1').fault, 2)
+  assert.deepEqual(faulty.wires, {})
 })
 test('around a turned corner the brush offers the corner diagonal, to carry the wires on', () => {
   const s = { ins: ['A', 'B', 'C', 'D'], outs: [] }
@@ -500,6 +513,22 @@ test('random strokes join other wires only at their lanes’ ends, and never joi
           const m = d.tiles.get(t.x + ',' + t.y)
           if (m && !(m & 16) && !(m & 15 & ~along)) found.add(before(t.x, t.y, [0, 1, 2, 3].find((k) => m & (1 << k))))
         }
+        // A new end also joins an open end pointing at it, and whatever
+        // wire it goes on into.
+        for (const [t, out] of [
+          [q[0], dir(q[1], q[0])],
+          [q.at(-1), dir(q.at(-2), q.at(-1))],
+        ]) {
+          if (d.tiles.has(t.x + ',' + t.y)) continue
+          for (let k = 0; k < 4; k++) {
+            const n = p(t.x + [1, 0, -1, 0][k], t.y + [0, 1, 0, -1][k]),
+              m = d.tiles.get(n.x + ',' + n.y),
+              o = (k + 2) % 4
+            if (m === undefined) continue
+            if (m & (1 << o)) found.add(before(n.x, n.y, o))
+            else if (k === out) found.add(before(n.x, n.y, [0, 1, 2, 3].find((i) => m & (1 << i))))
+          }
+        }
         found.delete(null)
         return found
       })
@@ -519,28 +548,24 @@ test('random strokes join other wires only at their lanes’ ends, and never joi
       }
       for (let i = 0; i < paths.length; i++)
         for (let j = i + 1; j < paths.length; j++)
-          if (lane[i] === lane[j]) assert.ok([...joins[i]].some((o) => joins[j].has(o)), 'lanes ' + i + ',' + j + ' join')
+          if (lane[i] === lane[j]) assert.ok([...joins[i]].some((o) => joins[j].has(o)), 'lanes ' + i + ',' + j + ' join\n' + calls.join('\n'))
       accepted++
       d = next
     }
   }
   assert.ok(accepted > 600, 'most strokes are drawn: ' + accepted)
 })
-test('a stroke across the end of a bundle is refused, with the ends it would join', () => {
+test('a stroke across the end of a bundle crosses each end on a bridge', () => {
   const s = { ins: [], outs: [] }
   let d = empty()
   // Four wires from 22 to 31 on rows 33 to 36.
   d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(22, 34.5), p(31, 34.5), 4))
   const board = layout(s, d, {})
-  let refused
-  try {
-    stroke(board, p(23.5, 38), p(23.5, 31), 4, 1, true)
-  } catch (e) {
-    refused = e
-  }
-  assert.match(refused.message, /join the wires they pass/)
-  assert.deepEqual(refused.cells.map(key).sort(), ['22,33', '22,34', '22,35', '22,36'])
-  assert.equal(refused.paths.length, 4)
+  const crossed = paint(d, board, stroke(board, p(23.5, 38), p(23.5, 31), 4, 1, true))
+  for (let x = 22; x <= 25; x++) for (let y = 33; y <= 36; y++) assert.equal(crossed.tiles.get(x + ',' + y), 31)
+  layout(s, crossed, {})
+  // A lane passing just in front of the open ends would join all four.
+  assert.throws(() => stroke(board, p(20.5, 38), p(20.5, 31), 1, 1, true), /join/)
 })
 test('beside an earlier split the brush offers a fresh diagonal, never one on a bridge', () => {
   // From the recording alu.relay-recording.json: two wires, split upward,
@@ -626,16 +651,19 @@ test('carrying wires on into the side of a bundle merges them over its diagonal'
   for (let j = 0; j < 3; j++) assert.equal(nets(j, 6, 3), nets(3, -10 + j, 2))
   assert.equal(new Set([0, 1, 2].map((j) => nets(j, 6, 3))).size, 3)
 })
-test('a click puts down the brush: wire tiles with no arms', () => {
+test('a click puts down the brush: one straight tile per lane, turned with R', () => {
   const s = { ins: [], outs: [] }
   let d = empty()
   let board = layout(s, d, {})
-  // A 1×5 brush, stacked, from a click.
+  // A 1×5 brush, stacked, from a click: five horizontal tiles, kept apart.
   const paths = stroke(board, p(3.2, 4.1), p(3.2, 4.1), 5, 1, false)
   assert.deepEqual(paths.map((q) => q.map(key)), [['3,2'], ['3,3'], ['3,4'], ['3,5'], ['3,6']])
   d = paint(d, board, paths)
-  for (let y = 2; y <= 6; y++) assert.equal(d.tiles.get('3,' + y), 0)
+  for (let y = 2; y <= 6; y++) assert.equal(d.tiles.get('3,' + y), 5)
   board = layout(s, d, {})
+  for (let y = 2; y <= 6; y++) assert.equal(board.cells.get('3,' + y).open, 5)
+  // Turned, a single tile runs vertically.
+  assert.equal(paint(empty(), layout(s, empty(), {}), stroke(layout(s, empty(), {}), p(0, 0), p(0, 0), 1, 1, true)).tiles.get('0,0'), 10)
   // Clicking where a wire already is draws nothing there.
   assert.throws(() => stroke(board, p(3, 6.6), p(3, 6.6), 2, 1, false), (e) => e.cells.map(key).join() === '3,6')
 })
@@ -693,5 +721,5 @@ test('lifting a wire tile beside a bridge leaves no tile where it was', () => {
     d = wire(s, initial(s, true), p(0, 2), p(0, -5))
   const { rest } = patch(d, layout(s, d, {}), new Set(['0,-3']))
   assert.equal(rest.tiles.get('0,-3'), undefined)
-  assert.equal(rest.tiles.get('0,-2'), 5)
+  assert.equal(rest.tiles.get('0,-2'), 31)
 })

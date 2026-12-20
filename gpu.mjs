@@ -296,7 +296,11 @@ function glyphKey(v) {
   return (
     v.kind +
     '|' +
-    ((v.internal || 0) | (v.mask || 0) | (v.reach || 0)) +
+    ((v.internal || 0) | (v.mask || 0)) +
+    '|' +
+    (v.open || 0) +
+    '|' +
+    (v.fault || 0) +
     '|' +
     (v.run || 0) +
     '|' +
