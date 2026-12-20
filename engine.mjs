@@ -196,8 +196,14 @@ export function compile(spec, design, library, strict = true, unfold = false) {
     // Observe every output at the same instant, before the active edge.
     let result = 0
     if (outputs.length > 32) {
-      result = 0n
-      for (let i = outputs.length - 1; i >= 0; i--) result = (result << 1n) | BigInt(v[outputs[i]])
+      // In 32-bit words, joined once through hex.
+      let hex = ''
+      for (let w = Math.ceil(outputs.length / 32) - 1; w >= 0; w--) {
+        let x = 0
+        for (let i = Math.min(outputs.length, w * 32 + 32) - 1; i >= w * 32; i--) x = (x << 1) | v[outputs[i]]
+        hex += (x >>> 0).toString(16).padStart(8, '0')
+      }
+      result = BigInt('0x' + hex)
     } else {
       for (let i = 0; i < outputs.length; i++) result |= v[outputs[i]] << i
       result >>>= 0
@@ -264,7 +270,74 @@ export function vectors(s) {
   })
 }
 
+// Program levels type keys into the machine on the board and read what it
+// prints. Each case starts from the design's saved state, holds Run low for
+// one tick to send the CPU to address 0, then runs. A key is pressed only
+// while the program waits for one, and the run ends when it halts, or waits
+// with no keys left.
+export function runProgram(s, vm, keys, limit = s.program.limit) {
+  const pin = (k) => s.ins.indexOf(k),
+    out = (k) => s.outs.indexOf(k)
+  const run = 1 << pin('Run'),
+    press = 1 << pin('Press'),
+    key = pin('Key0'),
+    char = out('Char0')
+  const [print, wait, halt] = ['Print', 'Wait', 'Halt'].map((k) => 1 << out(k))
+  vm.reset()
+  vm.run(0, true)
+  let text = '',
+    next = 0,
+    pressed = false,
+    pressing = false
+  for (let t = 1; t <= limit; t++) {
+    let bits = run
+    if (pressing) bits |= press | ((keys.charCodeAt(next++) & 127) << key)
+    const r = Number(vm.run(bits, true))
+    if (r & print) text += String.fromCharCode((r >> char) & 127)
+    if (r & halt) return { text, ticks: t, done: true }
+    pressed = (pressed || pressing) && !!(r & wait)
+    pressing = false
+    if (r & wait && !pressed) {
+      if (next >= keys.length) return { text, ticks: t, done: true }
+      pressing = true
+    }
+  }
+  return { text, ticks: limit, done: false }
+}
+export function programReport(s, d, lib, vm) {
+  let error = '',
+    cycles = 0,
+    slowest = 0
+  try {
+    vm ??= compile(s, d, lib, false)
+    if (vm.missing.length) throw Error('Connect ' + vm.missing[0] + ' first.')
+  } catch (e) {
+    error = e.message
+    vm = null
+  }
+  const rows = s.program.cases.map(({ keys = '', text: want }, i) => {
+    if (!vm) return { bits: i, keys, want, got: undefined, bad: false }
+    const r = runProgram(s, vm, keys)
+    cycles += r.ticks
+    slowest = Math.max(slowest, r.ticks)
+    const bad = r.text !== want || !r.done
+    if (bad && !error) {
+      const at = [...want].findIndex((c, j) => r.text[j] !== c)
+      error =
+        'Case ' + (i + 1) + ' · ' +
+        (!r.done && r.text === want
+          ? 'still running after ' + s.program.limit + ' ticks'
+          : at < 0
+            ? 'printed too much: ' + JSON.stringify(r.text.slice(want.length, want.length + 12))
+            : 'character ' + (at + 1) + ' should be ' + JSON.stringify(want[at]) + ', got ' + JSON.stringify(r.text[at] ?? 'nothing'))
+    }
+    return { bits: i, keys, want, got: r.text, bad, ticks: r.ticks }
+  })
+  return { rows, error, cycles, slowest }
+}
+
 export function analyze(s, d, lib) {
+  if (s.program) return programReport(s, d, lib)
   let vm,
     lamps,
     error,
@@ -327,10 +400,11 @@ export function verify(s, d, lib, report = analyze(s, d, lib)) {
     name: s.name,
     panel: s.panel,
     groupWidth: s.groupWidth,
+    groupHeight: s.groupHeight,
     design: d,
     delay: compile(s, d, lib).depth,
     table:
-      !s.step && !s.vectors && s.ins.length <= 10 && s.outs.length <= 32
+      !s.step && !s.program && !s.vectors && s.ins.length <= 10 && s.outs.length <= 32
         ? report.rows.map((r) => r.raw)
         : null,
   }

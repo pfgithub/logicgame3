@@ -5,7 +5,7 @@
 // to check that it gives the same edit as the game did.
 import { readFileSync } from 'node:fs'
 import { layout, paint, stroke, revive, point } from './grid.mjs'
-import { levels } from './levels.mjs'
+import { byId } from './levels.mjs'
 
 const [path, ...flags] = process.argv.slice(2)
 if (!path) throw Error('Usage: node replay.mjs <recording.json> [--moves]')
@@ -13,7 +13,7 @@ const file = JSON.parse(readFileSync(path, 'utf8'))
 if (file.format !== 'relay-recording') throw Error('Not a recording: ' + path)
 const moves = flags.includes('--moves')
 const lib = Object.fromEntries(Object.entries(file.chips || {}).map(([k, c]) => [k, { ...c, design: revive(c.design) }]))
-const spec = levels[file.level?.index] || { ins: [], outs: [] }
+const spec = byId[file.level?.id] || { ins: [], outs: [] }
 let d = revive(file.design)
 
 const glyph = (m) => (m === undefined ? '·' : m & 16 ? '┼' : ' ╶╷┌╴─┐┬╵└│├┘┴┤┼'[m & 15])

@@ -1,10 +1,16 @@
 // A panel stores only output names. Every lamp reads a single wire.
 export function panelFor(spec, w, h) {
   const cells = Array(w * h).fill(null)
+  // Outputs fill each group of lamps, such as one character, in reading
+  // order, and the groups follow in reading order too.
+  const own = spec.panel?.[0] === w && spec.panel?.[1] === h,
+    gw = (own && spec.groupWidth) || w,
+    gh = (own && spec.groupHeight) || h,
+    across = w / gw
   spec.outs.forEach((name, i) => {
-    const group = spec.groupWidth && spec.panel[0] === w && spec.panel[1] === h ? spec.groupWidth : w
-    const block = group * h
-    const pos = Math.floor(i / block) * group + Math.floor((i % block) / group) * w + (i % group)
+    const g = Math.floor(i / (gw * gh)),
+      j = i % (gw * gh)
+    const pos = ((Math.floor(g / across) * gh + Math.floor(j / gw)) * w) + (g % across) * gw + (j % gw)
     if (i < cells.length) cells[pos] = name
   })
   return { w, h, cells }

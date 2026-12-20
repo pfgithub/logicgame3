@@ -41,11 +41,11 @@ import { createGpu } from './gpu.mjs'
 import { arrangeLamps, physicalPanel, lampLabel, panelFor } from './panels.mjs'
 import { traceFeedback } from './diagnostics.mjs'
 import { timeline } from './timeline.mjs'
-import { mountConsole, programReport } from './machine.mjs'
-import { compile, verify, analyze, bitAt } from './engine.mjs'
-import { levels, byName, ready, missing, courseOrder } from './levels.mjs'
+import { compile, verify, analyze, bitAt, runProgram } from './engine.mjs'
+import { levels, byId, partsOf, ready, missing, courseOrder } from './levels.mjs'
 import {
   fresh,
+  format,
   reviveDb,
   wins,
   openSolution,
@@ -74,9 +74,10 @@ const readSave = (name) =>
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => resolve(null)
   })
-// Saves from before wires connected only through their arms are not loaded.
-const saved = await readSave('workbench-v6')
-const db = saved ? reviveDb(saved) : fresh()
+// One save, naming levels only by their ids. A save in another format, or
+// from before this one, is not loaded.
+const saved = await readSave('relay-save')
+const db = saved?.format === format ? reviveDb(saved) : fresh()
 const theme = () => document.documentElement.classList.toggle('light', !!db.light)
 theme()
 let probes = [],
@@ -97,8 +98,8 @@ on('collapse', () => {
   compact()
   save()
 })
-$('level').innerHTML = courseOrder.map((l) => `<option value="${l.index}">${l.title}</option>`).join('')
-$('level').onchange = (e) => load(+e.target.value)
+$('level').innerHTML = courseOrder.map((l) => `<option value="${l.id}">${l.title}</option>`).join('')
+$('level').onchange = (e) => load(e.target.value)
 const lib = db.lib,
   dialog = document.querySelector('dialog'),
   canvas = $('canvas')
@@ -131,7 +132,13 @@ dialog.onclick = (e) => {
   if (e.target === dialog) dialog.close()
 }
 
-let consoleUI,
+// Keys typed for a level with a keyboard, waiting their turn, and the text
+// its Print pin has sent since the clock was reset.
+let typed = [],
+  typing = false,
+  pressed = false,
+  waiting = true,
+  printed = '',
   // The solution open in the workbench, or a read-only passing copy.
   solution,
   readonly = null,
@@ -176,13 +183,12 @@ function save() {
   tx.oncomplete = () => {
     $('saved').innerHTML = '<i></i>Saved locally'
   }
-  tx.objectStore('game').put(db, 'workbench-v6')
+  tx.objectStore('game').put(db, 'relay-save')
 }
 // Open a level's solution, or with a copy id, one of its passing copies
 // read-only: the first edit makes it a new solution.
-function load(i, open = {}) {
+function load(id, open = {}) {
   stopClock()
-  consoleUI = null
   display = false
   loop = []
   closeTrace()
@@ -194,7 +200,8 @@ function load(i, open = {}) {
   lastOffset = null
   $('crumbs').hidden = true
   $('objective').open = true
-  $('level').value = i
+  s = byId[id] ?? levels[0]
+  $('level').value = s.id
   document.activeElement?.blur()
   $('time').textContent = 'T = 0'
   $('filter').value = 'all'
@@ -202,14 +209,16 @@ function load(i, open = {}) {
   $('search').value = ''
   $('parts').replaceChildren()
   $('verdict').textContent = ''
-  db.level = i
-  s = levels[i]
-  if (open.solution) db.open[s.name] = open.solution
-  solution = openSolution(db, s, !i)
+  db.at = s.id
+  if (open.solution) db.open[s.id] = open.solution
+  solution = openSolution(db, s, lib)
   readonly = open.copy ? db.copies[open.copy] : null
   d = readonly ? copyDesign(lib[readonly.id].design) : solution.design
   s = specOf(s, d)
-  bits = i ? 0 : 1
+  bits = s.id === 'or' ? 1 : 0
+  typed = []
+  printed = ''
+  typing = false
   undo = []
   redo = []
   width = spacing = 1
@@ -218,30 +227,15 @@ function load(i, open = {}) {
   hover = null
   dialog.close()
   resetTool('select')
-  $('console').hidden = !s.program
   $('test').disabled = !!s.sandbox
   sidebar()
   update()
   fit()
-  // The console drives the pins of the computer placed on the board.
-  if (s.program)
-    consoleUI = mountConsole($('console'), {
-      read: () => (vm && !vm.missing.length ? vm.run(bits) : undefined),
-      drive(next, tick) {
-        bits = next
-        if (tick && vm) {
-          vm.run(bits, true)
-          time++
-          hold()
-        }
-        draw()
-      },
-    })
   if (readonly) notice('A passing copy is read-only. Your first edit makes it a new solution.')
 }
 function sidebar() {
   $('mission').innerHTML = missionHeader()
-  $('badge').textContent = s.name + (wins(db)[s.name] ? ' ✓' : '')
+  $('badge').textContent = s.name + (wins(db)[s.id] ? ' ✓' : '')
   bindLevels($('mission'))
   truth()
   setupLamps()
@@ -291,14 +285,13 @@ function targetGuide() {
   const {
     panel: [w, h],
   } = s
-  const examples = s.examples ? byName[s.examples] : s
-  const [cols, rows] = examples.panel
-  $('truth').innerHTML = `<div class="label">Target · ${w} × ${h} lamps</div><div class="targets">${[
-    0, 1, 2, 3,
-  ]
+  const [cols, rows] = s.panel
+  // A font shows a few characters; anything else its first inputs.
+  const samples = s.id === 'font' ? [...'AZ3?'].map((c) => c.charCodeAt(0)) : [0, 1, 2, 3]
+  $('truth').innerHTML = `<div class="label">Target · ${w} × ${h} lamps</div><div class="targets">${samples
     .map((x) => {
-      const cells = Array.from({ length: cols * rows }, (_, i) => bitAt(examples.fn(x), i))
-      return `<div><div class="lights" style="--cols:${cols};--rows:${rows}">${cells.map((on) => `<i class="${on ? 'on' : ''}"></i>`).join('')}</div><small>${x.toString(2).padStart(2, '0')}</small></div>`
+      const cells = Array.from({ length: cols * rows }, (_, i) => bitAt(s.fn(x), i))
+      return `<div><div class="lights" style="--cols:${cols};--rows:${rows}">${cells.map((on) => `<i class="${on ? 'on' : ''}"></i>`).join('')}</div><small>${s.id === 'font' ? String.fromCharCode(x) : x.toString(2).padStart(2, '0')}</small></div>`
     })
     .join('')}</div>`
 }
@@ -343,11 +336,13 @@ function pinEditor() {
 function truth() {
   if (s.sandbox) return pinEditor()
   if (s.program) {
+    const esc = (t) => t.replace(/[&<>]/g, (c) => '&#' + c.charCodeAt(0) + ';').replaceAll('\n', '⏎')
     $('truth').innerHTML =
-      '<span class="label">Place your COMPUTER and connect its pins. Program it with the console.</span>'
+      '<span class="label">Your machine, from its saved memory · keys typed → text printed</span>' +
+      s.program.cases.map((c) => `<p class="case"><code>${esc(c.keys || '—')}</code> → <code>${esc(c.text) || '—'}</code></p>`).join('')
     return
   }
-  if (s.panel && (!s.step || s.examples)) return targetGuide()
+  if (s.panel && !s.step) return targetGuide()
   if (s.panel) {
     $('truth').textContent = 'Target · ' + s.panel.join(' × ') + ' lamps'
     return
@@ -420,13 +415,8 @@ on('tick', (e) => {
     const n = e.shiftKey ? 1000 : 1
     let i = 0
     while (i < n) {
-      const r = vm.run(bits, true)
+      ticked(vm.run(press(), true))
       i++
-      // A program stops the clock where the computer halts.
-      if (consoleUI?.ticked(r)) {
-        stopClock()
-        break
-      }
     }
     time += i
     hold()
@@ -438,9 +428,64 @@ on('reset', () => {
   closeTrace()
   vm?.clear()
   time = 0
+  printed = ''
+  typed = []
   hold()
   draw()
 })
+// A keyboard level takes the next typed key on Key0–6 with Press for one
+// tick, when its Wait pin shows, or at once if it has none. The key code
+// stays on the pins after.
+const keyboard = () => s.ins.includes('Press') && s.ins.includes('Key0')
+function press() {
+  const p = s.ins.indexOf('Press')
+  if (!keyboard() || !typed.length || pressed || !waiting) return bits & ~(1 << p)
+  const code = typed.shift().charCodeAt(0) & 127
+  for (let i = 0; i < 7; i++) {
+    const j = s.ins.indexOf('Key' + i)
+    if (j >= 0) bits = code & (1 << i) ? bits | (1 << j) : bits & ~(1 << j)
+  }
+  pressed = s.outs.includes('Wait')
+  return bits | (1 << p)
+}
+function ticked(raw) {
+  const r = Number(raw),
+    out = (k) => s.outs.indexOf(k)
+  if (out('Wait') >= 0) {
+    waiting = !!(r & (1 << out('Wait')))
+    if (!waiting) pressed = false
+  }
+  if (out('Print') >= 0 && r & (1 << out('Print')) && out('Char0') >= 0)
+    printed = (printed + String.fromCharCode((r >> out('Char0')) & 127)).slice(-2000)
+  showPrinted()
+}
+function showPrinted() {
+  const el = $('printed')
+  if (!el) return
+  el.hidden = !keyboard() && !s.outs.includes('Print')
+  const prints = s.outs.includes('Print')
+  el.querySelector('.label').textContent = prints ? 'Printed' : 'Keyboard'
+  el.querySelector('pre').hidden = !prints
+  el.querySelector('pre').textContent = printed + (typing ? '▌' : '')
+  el.querySelector('button').classList.toggle('active', typing)
+  el.querySelector('small').textContent = typed.length ? typed.length + ' keys waiting' : ''
+}
+function type(e) {
+  if (!typing || e.ctrlKey || e.metaKey || e.altKey) return false
+  const c = e.key === 'Enter' ? '\n' : e.key === 'Backspace' ? '\b' : e.key.length === 1 ? e.key : null
+  if (c === null || c.charCodeAt(0) > 127) return false
+  e.preventDefault()
+  typed.push(c)
+  // With the clock stopped, each key runs the machine until it is taken.
+  if (!playing && vm) {
+    for (let i = 0; i < 5000 && typed.length; i++) ticked(vm.run(press(), true)), time++
+    hold()
+  }
+  showPrinted()
+  draw()
+  return true
+}
+
 // The design keeps the state of its Delay parts, and its tests start there.
 // A running clock saves at most twice a second.
 let holding
@@ -455,7 +500,7 @@ function hold() {
 
 function report() {
   stopClock()
-  return s.program ? programReport(s, d, lib) : analyze(s, d, lib)
+  return analyze(s, d, lib)
 }
 function closeTrace() {
   clearTimeout(refresh)
@@ -483,7 +528,12 @@ function showTrace(result, keep = false) {
     result,
     (rows, i) => {
       selectedSample = i
-      if (s.program) return vm && consoleUI.inspect(vm, rows[i].bits, rows[i].emission)
+      // A program case shows the machine where its run ended.
+      if (s.program) {
+        if (vm) runProgram(s, vm, rows[i].keys)
+        bits = 1 << s.ins.indexOf('Run')
+        return draw()
+      }
       vm?.reset()
       if (s.step) for (let j = 0; j < i; j++) vm?.run(rows[j].bits, true)
       time = s.step ? i : 0
@@ -576,29 +626,37 @@ on('test', () => {
   showTrace(result)
   $('verdict').textContent = '✓ ' + s.name + ' complete · ' + describe(stats)
   if (!s.program) warnBuried()
-  const next = ready(wins(db), s.name)[0]
+  const next = ready(wins(db), s.id)[0]
   if (next) {
     $('verdict').innerHTML +=
-      ' <button data-level="' + next.index + '">Next · ' + next.name + ' →</button>'
+      ' <button data-level="' + next.id + '">Next · ' + next.name + ' →</button>'
     bindLevels($('verdict'))
   }
   save()
 })
 function missionHeader() {
   const needs = missing(s, wins(db))
-  const reached = wins(db)[s.name]
-  return ` <h1>${s.title}</h1><p>${s.desc}</p>${needs.length && !reached ? `<p class="requires">Suggested first · ${needs.map((k) => `<button data-level="${byName[k].index}">${k}</button>`).join(' ')}</p>` : ''}<div id="truth"></div>${s.panel ? '<div id="lampTools"></div>' : ''}
+  const reached = wins(db)[s.id]
+  return ` <h1>${s.title}</h1><p>${s.desc.replaceAll('\n', '</p><p>')}</p>${needs.length && !reached ? `<p class="requires">Suggested first · ${needs.map((k) => `<button data-level="${k}">${byId[k].name}</button>`).join(' ')}</p>` : ''}<div id="truth"></div>${s.panel ? '<div id="lampTools"></div>' : ''}<div id="printed" hidden><div class="row"><span class="label">Printed</span><span class="spacer"></span><small></small><button title="Type into Key0–6 and Press">Type</button></div><pre></pre></div>
  <details><summary>${icon('lightbulb')}Show hint<span class="spacer"></span>${icon('chevron-down')}</summary><p>${s.hint}</p></details>`
 }
 function bindLevels(root) {
-  for (const el of root.querySelectorAll('[data-level]')) el.onclick = () => load(+el.dataset.level)
+  for (const el of root.querySelectorAll('[data-level]')) el.onclick = () => load(el.dataset.level)
+  const typer = root.querySelector('#printed button')
+  if (typer)
+    typer.onclick = () => {
+      typing = !typing
+      typer.blur()
+      showPrinted()
+    }
+  showPrinted()
 }
 function course() {
   stopClock()
   hideMenu()
   atlas(db, s, load, save, () => {
     // The open solution may have been deleted on the levels screen.
-    if (!readonly && !(db.solutions[s.name] ?? []).includes(solution)) load(db.level)
+    if (!readonly && !(db.solutions[s.id] ?? []).includes(solution)) load(db.at)
     else sidebar()
   })
 }
@@ -691,7 +749,7 @@ function add(type) {
 let laid = null
 function update(visualOnly = false) {
   // A sandbox design carries its own pins, which undo can change.
-  if (s.sandbox && d.pins !== s.pins) s = { ...specOf(levels[db.level], d), pins: d.pins }
+  if (s.sandbox && d.pins !== s.pins) s = { ...specOf(byId[db.at], d), pins: d.pins }
   queueTrace()
   $('verdict').textContent = ''
   board = laid?.d === d ? laid.board : relayout(board, s, d, lib)
@@ -753,7 +811,7 @@ function commit(next, visualOnly = false) {
   edit('commit', d, next)
   const copied = !!readonly
   if (readonly) {
-    solution = addSolution(db, s.name, next, readonly.name + ' copy')
+    solution = addSolution(db, s, next, readonly.name + ' copy')
     readonly = null
   }
   madeWith.set(next, ['wire', 'pick', 'pan'].includes(tool) ? tool : 'select')
@@ -894,7 +952,7 @@ function redraw() {
   if (!board) return
   vm?.run(bits)
   const guide =
-    !db.level &&
+    s.id === 'or' &&
     !drag &&
     (tool === 'select' || tool === 'wire') &&
     d.tiles.get('0,-2') === 5 &&
@@ -1261,9 +1319,14 @@ function selectionAt(p) {
   if (!v.owner) return new Set([key(p)])
   return new Set(ownedBy(board, v.owner).map(key))
 }
+// A click toggles an input switch, or turns a Low part High and back.
+const constant = (v) => v?.kind === 'gate' && !v.inside && (v.type === '0' || v.type === '1')
+const clickable = (v) => (v?.kind === 'port' && v.source && !v.inside) || constant(v)
 function inspectClick(p) {
   const v = board.cells.get(key(p))
-  if (v?.kind === 'port' && !v.inside && v.source) {
+  if (constant(v)) {
+    commit({ ...d, nodes: d.nodes.map((n) => (n.id === v.owner ? { ...n, type: v.type === '0' ? '1' : '0' } : n)) })
+  } else if (v?.kind === 'port' && !v.inside && v.source) {
     if (!$('drawer').hidden) closeTrace()
     const index = s.ins.indexOf(v.name)
     bits = s.ins.length > 32 ? BigInt(bits) ^ (1n << BigInt(index)) : bits ^ (1 << index)
@@ -1336,8 +1399,10 @@ const nameOf = (t) => lib[t]?.name || basics[t]
 // The sidebar shows the basic parts and only the chips you put there.
 const titleOf = (t) => (lib[t] ? label(db, t) : basics[t])
 function matches(q) {
-  return [...baseTypes, ...db.sidebar.filter((t) => lib[t])].filter((t) =>
-    (titleOf(t) + ' ' + (byName[nameOf(t)]?.title || '')).toLowerCase().includes(q.toLowerCase()),
+  // A level offers only the basic parts it and the levels before it introduce.
+  const open = partsOf(s)
+  return [...baseTypes.filter((t) => !open || open.has(t)), ...db.sidebar.filter((t) => lib[t])].filter((t) =>
+    (titleOf(t) + ' ' + (byId[lib[t]?.source]?.title || '')).toLowerCase().includes(q.toLowerCase()),
   )
 }
 function previewChip(el, t) {
@@ -1358,7 +1423,7 @@ function palette() {
     const list = items.filter((t) => a.includes(t))
     if (list.length) groups[group] = list
   }
-  for (const t of a) (groups[lib[t] ? category(nameOf(t)) : 'Basics'] ??= []).push(t)
+  for (const t of a) (groups[lib[t] ? category(lib[t].source) : 'Basics'] ??= []).push(t)
   $('parts').innerHTML =
     Object.entries(groups)
       .map(
@@ -1370,7 +1435,10 @@ function palette() {
             })
             .join('')}</div></details>`,
       )
-      .join('') || '<p>No matching chips</p>'
+      .join('') ||
+    (partsOf(s)?.size === 0 && !$('search').value && !db.sidebar.length
+      ? '<p>No parts yet: this level needs only wires.</p>'
+      : '<p>No matching chips</p>')
   for (const el of $('parts').querySelectorAll('details')) {
     el.ontoggle = () => {
       if (el.open)
@@ -1423,7 +1491,7 @@ function palette() {
         ' tiles' +
         (c ? ' · ' + c.ins.length + ' in / ' + c.outs.length + ' out' : '') +
         '</small><p>' +
-        (byName[c?.name]?.desc ||
+        (byId[c?.source]?.desc ||
           {
             NOT: 'Inverts a signal.',
             DIODE: 'Passes a signal one way, from its back to its front. Signals joined at the front never flow back.',
@@ -1647,7 +1715,7 @@ function inspector() {
           .filter((x) => x.name === c.name)
           .indexOf(c) + 1
       const count = gateCount(c)
-      return `<section><div class="row"><h3>${c.name} · r${rev}</h3><span class="spacer"></span><button data-pin="${k}" class="${pinned.includes(k) ? 'active' : ''}" title="Pin inspector">${icon('pin')}</button><button data-hide="${k}">×</button></div><small>${k} · ${c.shape.w} × ${c.shape.h} · ${count} gates · depth ${c.depth ?? '–'}</small><select data-format>${['binary', 'hex', 'unsigned', 'signed'].map((m) => '<option ' + (mode === m ? 'selected' : '') + '>' + m + '</option>').join('')}</select>${group('Inputs', c.ins)}${group('Outputs', c.outs)}<div class="row"><button data-zoom="${k}">Inspect</button>${byName[c.name] || c.source !== undefined ? '<button data-level="' + (c.source ?? byName[c.name].index) + '" >Open design</button>' : ''}</div></section>`
+      return `<section><div class="row"><h3>${c.name} · r${rev}</h3><span class="spacer"></span><button data-pin="${k}" class="${pinned.includes(k) ? 'active' : ''}" title="Pin inspector">${icon('pin')}</button><button data-hide="${k}">×</button></div><small>${k} · ${c.shape.w} × ${c.shape.h} · ${count} gates · depth ${c.depth ?? '–'}</small><select data-format>${['binary', 'hex', 'unsigned', 'signed'].map((m) => '<option ' + (mode === m ? 'selected' : '') + '>' + m + '</option>').join('')}</select>${group('Inputs', c.ins)}${group('Outputs', c.outs)}<div class="row"><button data-zoom="${k}">Inspect</button>${byId[c.source] ? '<button data-level="' + c.source + '" >Open design</button>' : ''}</div></section>`
     })
     .join('')
   const lamp = currentLamp()
@@ -2078,7 +2146,7 @@ canvas.onpointerup = (e) => {
       if (!a.fresh) selection = new Set(a.result.keys)
     } else if (!a.moved) {
       const cell = board.cells.get(key(p))
-      if (cell?.kind === 'port' && cell.source && !cell.inside) {
+      if (clickable(cell)) {
         inspectClick(p)
         if (a.fresh) selection.clear()
       }
@@ -2108,7 +2176,7 @@ canvas.onpointerup = (e) => {
     lastOffset = null
   } else if (a.part) {
     const cell = board.cells.get(key(p))
-    if (equal(a.p, p) && cell?.kind === 'port' && cell.source && !cell.inside && !a.copying) {
+    if (equal(a.p, p) && clickable(cell) && !a.copying) {
       inspectClick(p)
       if (a.fresh) selection.clear()
     }
@@ -2248,7 +2316,7 @@ on('download', () => {
     format: 'relay-level',
     version: 3,
     saved: new Date().toISOString(),
-    level: { index: db.level, name: s.name, title: s.title },
+    level: { id: s.id, name: s.name, title: s.title },
     inputs: typeof bits === 'bigint' ? bits.toString() : bits,
     time,
     design: d,
@@ -2279,7 +2347,7 @@ on('record', () => {
         format: 'relay-recording',
         version: 1,
         started: new Date().toISOString(),
-        level: { index: db.level, name: s.name, title: s.title },
+        level: { id: s.id, name: s.name, title: s.title },
         design: d,
         chips: chipsOf(d),
         events: [],
@@ -2296,28 +2364,12 @@ on('record', () => {
   notice('Saved the recording. Attach the file to your report.')
   draw()
 })
-function contact(e, pressed) {
-  const i = s.keys?.indexOf(e.key.length === 1 ? e.key.toLowerCase() : e.key)
-  if (
-    i === undefined ||
-    i < 0 ||
-    (!playing && !pressed && !(bits & (1 << i))) ||
-    (!playing && pressed && !e.key.startsWith('Arrow'))
-  )
-    return false
-  if (selection.size && !playing) return false
-  e.preventDefault()
-  bits = pressed ? bits | (1 << i) : bits & ~(1 << i)
-  draw()
-  return true
-}
 window.onkeyup = (e) => {
   if ((drag?.stretch || drag?.part) && e.key === 'Shift') return setCut(true)
   if (spaceHeld && e.code === 'Space') {
     spaceHeld = false
     if (!panMoved && !dialog.open && $('map').hidden) $('playClock').click()
   }
-  contact(e, false)
 }
 window.onblur = () => {
   spaceHeld = false
@@ -2330,6 +2382,10 @@ window.onkeydown = (e) => {
   if (!$('map').hidden) {
     if (e.key === 'Escape') $('return').click()
     return
+  }
+  if (typing && e.key === 'Escape') {
+    typing = false
+    return showPrinted()
   }
   if (e.key === 'Escape') {
     if (e.target.matches('input,select')) e.target.blur()
@@ -2349,7 +2405,7 @@ window.onkeydown = (e) => {
     $('test').click()
     return
   }
-  if (!ctrl && contact(e, true)) return
+  if (type(e)) return
   if (drag?.repeat && /^\d$/.test(k)) {
     repeatCount = (repeatCount + k).slice(-4)
     repeatPreview(drag, hover || drag.p, e.shiftKey)
@@ -2472,6 +2528,6 @@ function overview() {
     canvas.clientHeight / size,
   )
 }
-load(db.level)
+load(db.at)
 new ResizeObserver(draw).observe(canvas)
 document.fonts.ready.then(draw)

@@ -15,7 +15,7 @@ import {
   expand,
 } from './grid.mjs'
 import { traceFeedback } from './diagnostics.mjs'
-import { byName } from './levels.mjs'
+import { byId } from './levels.mjs'
 import { value } from './render.mjs'
 import { arrangeLamps, physicalPanel } from './panels.mjs'
 
@@ -96,7 +96,7 @@ test('a probe lamp on a branch reads the track and stays live in a folded copy',
   assert.equal(layout(spec, d, {}).lamps.length, 2)
 })
 test('objective lamps are spaced, ordered physically and can be supplied by chips', () => {
-  const s = byName.BAR,
+  const s = byId.bar,
     d = initial(s)
   assert.deepEqual(
     layout(s, d, {}).lamps.map((v) => [v.x, v.y]),
@@ -158,7 +158,7 @@ test('areas contain their lamp, leave wires alone and transform with the circuit
 })
 
 test('dense display grids verify in row order and preserve custom areas after arranging', () => {
-  const s = byName.DIGIT
+  const s = byId.digit
   const d = arrangeLamps(s, initial(s), 0, 0, 1)
   assert.deepEqual(physicalPanel(s, d).cells, s.outs)
   const v = layout(s, d, {}).lamps[0]

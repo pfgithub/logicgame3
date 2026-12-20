@@ -4,16 +4,22 @@ import assert from 'node:assert/strict'
 import { point as p, empty, initial, layout, paint, lanes, stroke, erase } from './grid.mjs'
 import { stretcher, isAttached } from './stretch.mjs'
 import { verify } from './engine.mjs'
-import { levels } from './levels.mjs'
+import { byId } from './levels.mjs'
 
-const s = levels[0]
+const s = byId.or
+// The OR pins in their default columns, with no wires.
+function bare() {
+  const d = empty()
+  Object.assign(d.ports, { A: p(-5, -1), B: p(-5, 0), Y: p(5, 0) })
+  return d
+}
 function wire(d, ...turns) {
   const e = paint(d, layout(s, d, {}), lanes(turns, 1))
   e.wires = layout(s, e, {}).wires
   return e
 }
 // Starter board: A (-5,-2) to Y (5,-2), B at (0,2) wired up into the bus.
-const joined = () => wire(initial(s, true), p(0, 2), p(0, -2))
+const joined = () => wire(initial(s), p(0, 2), p(0, -2))
 const [E, S, W, N] = [0, 1, 2, 3]
 
 test('moving along a wire shortens it in front and extends it behind', () => {
@@ -42,7 +48,7 @@ test('a sideways wire that ends at a junction blocks the move', () => {
 })
 test('a sideways wire slides to its bend and the bend arm adjusts', () => {
   // B at (0,2) wired up to (0,0), then right to (3,0) and up into the bus at (3,-2).
-  let d = initial(s, true)
+  let d = initial(s)
   d = wire(d, p(0, 2), p(0, 0), p(3, 0), p(3, -2))
   assert.ok(isAttached(layout(s, d, {}), d, 'B'))
   const to = stretcher(s, d, {}, 'B')
@@ -60,11 +66,11 @@ test('a sideways wire slides to its bend and the bend arm adjusts', () => {
   assert.equal(left.d.tiles.get('-1,0'), 5)
 })
 test('an unwired part reports no attachment', () => {
-  const d = initial(s, true)
+  const d = initial(s)
   assert.equal(isAttached(layout(s, d, {}), d, 'B'), false)
 })
 test('a gate in a gap slides along its wire and keeps both sides connected', () => {
-  const d = initial(s, true)
+  const d = initial(s)
   erase(d, ['-2,-2'])
   d.nodes.push({ id: 'g1', type: 'NOT', x: -2, y: -2, r: 0 })
   d.wires = layout(s, d, {}).wires
@@ -79,7 +85,7 @@ test('a gate in a gap slides along its wire and keeps both sides connected', () 
 })
 test('a touching connection grows a wire when the part moves away and shrinks back', () => {
   // B touches the NOT's input; a wire runs from the NOT's output to Y.
-  const d = initial(s)
+  const d = bare()
   Object.assign(d.ports, { B: p(-1, 0), Y: p(3, 0) })
   d.nodes.push({ id: 'n', type: 'NOT', x: 0, y: 0 })
   d.tiles = Tiles.of({ '1,0': 5, '2,0': 5 })
@@ -97,7 +103,7 @@ test('a touching connection grows a wire when the part moves away and shrinks ba
   assert.equal(stretcher(s, back.d, {}, 'n')(E, 1).reached, 1)
 })
 test('a touching connection beside the move becomes a bend', () => {
-  const d = initial(s)
+  const d = bare()
   Object.assign(d.ports, { B: p(-1, 0) })
   d.nodes.push({ id: 'l', type: 'LAMP', x: 0, y: 0 })
   d.wires = layout(s, d, {}).wires
@@ -110,7 +116,7 @@ test('a touching connection beside the move becomes a bend', () => {
 })
 test('a drag passes a spot that would make a new connection and stops only at a block', () => {
   // B has a wire behind it and slides along the row above Y.
-  const d = initial(s)
+  const d = bare()
   Object.assign(d.ports, { A: p(-4, 0), B: p(0, 0), Y: p(2, 1) })
   d.tiles = Tiles.of({ '-3,0': 5, '-2,0': 5, '-1,0': 5 })
   d.wires = layout(s, d, {}).wires
@@ -131,7 +137,7 @@ test('a drag passes a spot that would make a new connection and stops only at a 
 test('a selection of ports and wire tiles stretches the wires leading to it', () => {
   // From a reported half adder: Sum, Cout and the two wire tiles above them
   // move right together, and the wire into Cout grows.
-  const s = levels[5]
+  const s = byId.half
   const d = {
     ...empty(),
     ports: { A: p(-3, 0), B: p(-3, 2), Sum: p(0, -1), Cout: p(0, 0) },
@@ -150,7 +156,7 @@ test('a selection of ports and wire tiles stretches the wires leading to it', ()
 test('wires touching a part stretch with it', () => {
   // From the recording mux.relay-recording.json: inputs touching their
   // wires' ends moved away together, and the wires had to grow.
-  let d = initial(s, true)
+  let d = initial(s)
   d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(0, 1), p(0, -2), 1, 1, true))
   d.wires = layout(s, d, {}).wires
   assert.equal(d.tiles.get('0,1'), (1 << N) | (1 << S))
@@ -169,7 +175,7 @@ test('wires touching a part stretch with it', () => {
   assert.equal(up.d.tiles.get('0,0'), (1 << N) | (1 << S))
 })
 test('dragging a selected wire end along its wire shortens it', () => {
-  const d = wire(initial(s, true), p(0, -6), p(0, -2))
+  const d = wire(initial(s), p(0, -6), p(0, -2))
   const r = stretcher(s, d, {}, ['0,-6'])(S, 2)
   assert.equal(r.reached, 2)
   assert.equal(r.d.tiles.get('0,-6'), undefined)

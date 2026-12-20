@@ -20,30 +20,15 @@ export function copyDesign(d) {
 }
 // A design as saved, with its tiles made usable again.
 export const revive = (d) => d && { ...d, tiles: Tiles.of(d.tiles) }
-export function initial(s, starter = false) {
+export function initial(s) {
   const d = empty()
   for (const list of [s.ins, s.outs])
     list.forEach((k, i) => {
       d.ports[k] = point(list === s.ins ? -5 : 5, i - Math.floor(list.length / 2))
     })
-  if (s.name === 'FULL' || s.name === 'SLICE4') {
-    const h = s.name === 'FULL' ? 5 : 12
-    d.ports.Cin = point(0, -h)
-    d.ports.Cout = point(0, h)
-    if (h === 5) Object.assign(d.ports, { A: point(-5, -2), B: point(-5, 2), Sum: point(5, 0) })
-  }
-  if (s.name === 'TEXT')
-    s.outs.forEach(
-      (k, i) => (d.ports[k] = point(3 + 8 * (i >> 4), (i % 8) - 4 + ((i >> 3) % 2 ? 5 : -5))),
-    )
+  // A level may lay out its own pins and wires.
+  s.layout?.(d)
   if (s.panel) return arrangeLamps(s, d)
-  // A opposite Z and B opposite Y, so the only crossing is the one-way one.
-  if (s.name === 'TAP') d.ports = { A: point(-4, -2), Z: point(4, -2), B: point(-4, 2), Y: point(4, 2) }
-  if (starter) {
-    d.ports = { A: point(-5, -2), Y: point(5, -2), B: point(0, 2) }
-    // A bus from A to Y, its ends going into them.
-    for (let x = -4; x <= 4; x++) d.tiles.setAt(x, -2, 5)
-  }
   return d
 }
 // Cell edges use bits E S W N. A bridge splits one four-way cell into two nets.

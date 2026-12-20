@@ -1,6 +1,6 @@
 # Relay — build a computer on a grid
 
-The game listens on `0.0.0.0:8765`. Start with two switches and a light. Join the second switch to the existing wire so either switch can turn on the light. Save that circuit as an OR chip, then learn to keep signals apart with a one-way Diode, and to invert them with NOT.
+The game listens on `0.0.0.0:8765`. Start with two switches and a light. Join the second switch to the existing wire so either switch can turn on the light. Then learn to invert signals with NOT and keep them apart with a one-way Diode, and build your way up to an 8-bit computer you program by typing into it.
 
 ## Workbench
 
@@ -14,20 +14,15 @@ Keep the grid in view while building and testing. The sidebar holds the objectiv
 
 ## Course
 
-The map is a directed acyclic graph. Follow any ready branch or jump ahead. Completing the initial OR challenge opens routes to inversion, AND and ASCII encoding. Later challenges combine earlier work, including the CPU and the writable display.
+The map is a directed acyclic graph. Follow any ready branch or jump ahead. Each part and tool appears where it is first needed: wires and joins at OR, NOT, the Diode at TAP, the Delay at DELAY, bridges at XOR, the multi-wire brush at the 4-bit adder and byte selector, the Lamp at BAR, and Low and High at COUNT.
 
-1. Logic — wire joins, inversion, AND, XOR and selection.
-2. Arithmetic — half and full adders, ripple addition and an ALU.
-3. State — a loadable bit, register, counter and addressable RAM.
-4. Computer — a small accumulator processor with a clocked instruction interface.
-5. Output — a light bar, address decoder, pixel digits, letter patterns, an ASCII text buffer and a player-wired 60-pixel screen.
+1. Gates — joins, NOT, one-way signals, NOR, AND, a delay line and a blinker.
+2. Logic — XOR, selectors and decoders.
+3. Arithmetic, memory and displays — adders up to 8 bits with subtraction and comparison, wide selectors and decoders, bits, registers, a counter, 16 bytes of memory tiled into 256, a light bar, a digit, a 5 × 7 font, a hex keypad, a key latch, character cells, a cursor and a 32 × 8 terminal.
+4. The computer — an ALU, an instruction decoder and an 8-bit processor, joined to 256 bytes of RAM and a key latch, then a front panel with a hex loader.
+5. Programs — typed into your own machine: HELLO, ECHO, a hex-to-binary printer, an assembler, then COUNTDOWN, FIB, MUL, DIV, PRIMES, REVERSE and SORT written with it.
 
-6. Tiling — put a full adder's carry pins on opposite edges, place four touching copies as a carry slice, then eight slices as a 32-bit adder. Repeat arbitrary patches with Array. Set brush pitch to route widely spaced buses.
-7. Dedicated machines — make a stopwatch, sequencer, drawing tablet and two-player lamp court. Play them directly on the bench.
-8. Programming tools — build memory banks, a keypad, an instruction encoder, a cursor and an assembly editor. Wire the editor, processor, control and memory into a stored-program computer, then place it in each software level and program it.
-9. Software — write programs for seven challenges, then return to hardware to optimize multiplication.
-
-Every challenge exposes a timeline of expected inputs and outputs. Compare results, jump between errors and replay a sample on the circuit grid. The software bench compares emitted values in order.
+Every challenge exposes a timeline of expected inputs and outputs. Compare results, jump between errors and replay a sample on the circuit grid. Program levels compare the text the machine prints.
 
 ## Execution
 

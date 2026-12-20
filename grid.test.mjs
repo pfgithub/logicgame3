@@ -21,7 +21,9 @@ import {
   expand,
 } from './grid.mjs'
 import { compile, verify } from './engine.mjs'
-import { levels, byName } from './levels.mjs'
+import { byId } from './levels.mjs'
+// A level's pins in their default columns, without the level's own layout.
+const plain = (s) => initial({ ...s, layout: null })
 import { value } from './render.mjs'
 function wire(s, d, ...turns) {
   const e = paint(d, layout(s, d, {}), lanes(turns, 1))
@@ -29,8 +31,8 @@ function wire(s, d, ...turns) {
   return e
 }
 test('ending a stroke creates a three-way OR, erasing removes it', () => {
-  const s = levels[0],
-    d = wire(s, initial(s, true), p(0, 2), p(0, -2))
+  const s = byId.or,
+    d = wire(s, initial(s), p(0, 2), p(0, -2))
   assert.equal(d.tiles.get('0,-2'), 7)
   assert.deepEqual(verify(s, d, {}).table, [0, 1, 1, 1])
   erase(d, ['0,-1'])
@@ -67,7 +69,7 @@ test('16 lanes turn together and cross 16 other lanes independently', () => {
 test('one stroke can connect eight adjacent gates without shorting', () => {
   const names = (k) => Array.from({ length: 8 }, (_, i) => k + i)
   const s = { ins: names('A'), outs: names('B') }
-  let d = initial(s)
+  let d = plain(s)
   for (let i = 0; i < 8; i++) d.nodes.push({ id: 'n' + i, type: 'NOT', x: 0, y: i - 4 })
   for (const [a, b] of [
     [-5, 0],
@@ -79,8 +81,8 @@ test('one stroke can connect eight adjacent gates without shorting', () => {
   for (let x = 0; x < 256; x++) assert.equal(vm.run(x), 255 - x)
 })
 test('wires that end at a gate connect its input and output sides only', () => {
-  const s = levels[0],
-    d = initial(s)
+  const s = byId.or,
+    d = plain(s)
   d.nodes.push({ id: 'n', type: 'NOT', x: 0, y: 0 })
   assert.throws(() => wire(s, d, p(-5, 0), p(5, 0)), /pass through/)
   let connected = wire(s, d, p(-5, 0), p(0, 0))
@@ -95,8 +97,8 @@ test('wires that end at a gate connect its input and output sides only', () => {
   assert.throws(() => layout(s, d, {}), /occupied/)
 })
 test('touching parts connect output to input without a wire', () => {
-  const s = levels[0],
-    d = initial(s)
+  const s = byId.or,
+    d = plain(s)
   Object.assign(d.ports, { B: p(-1, 0), Y: p(1, 0) })
   d.nodes.push({ id: 'n', type: 'NOT', x: 0, y: 0 })
   assert.deepEqual(layout(s, d, {}).wires, { 'n.A': 'B', Y: 'n.Y' })
@@ -109,8 +111,8 @@ test('touching parts connect output to input without a wire', () => {
   assert.deepEqual(layout(s, d, {}).wires, { Y: 'B' })
 })
 test('folded components expose live signals inside nested copies', () => {
-  const s = levels[1],
-    d = initial(s)
+  const s = byId.nor,
+    d = plain(s)
   d.nodes.push({ id: 'g', type: 'NOT', x: 1, y: 0 })
   let e = wire(s, d, p(-5, -1), p(-1, -1), p(-1, 0), p(1, 0))
   e = wire(s, e, p(-5, 0), p(-1, 0))
@@ -152,8 +154,8 @@ test('folded components expose live signals inside nested copies', () => {
   assert.equal(footprint(s, t, lib).w, 15)
 })
 test('moving a selection rotates its edges and detaches external wires', () => {
-  const s = levels[0],
-    d = initial(s, true)
+  const s = byId.or,
+    d = initial(s)
   const { part, rest } = patch(d, layout(s, d, {}), new Set(['-5,-2', '-4,-2', '-3,-2']))
   const moved = place(rest, part, { x: 5, y: 1, r: 1 })
   assert.deepEqual(moved.ports.A, p(7, -4))
@@ -163,16 +165,16 @@ test('moving a selection rotates its edges and detaches external wires', () => {
   assert.equal(layout(s, moved, {}).wires.Y, undefined)
 })
 test('erasing an approach to a crossing leaves the other lane isolated', () => {
-  const s = levels[0]
-  const d = wire(s, initial(s, true), p(0, 2), p(0, -4))
+  const s = byId.or
+  const d = wire(s, initial(s), p(0, 2), p(0, -4))
   erase(d, ['0,-1'])
   // The bridge keeps its arm toward the gap, an open end.
   assert.equal(d.tiles.get('0,-2'), 31)
   assert.deepEqual(layout(s, d, {}).wires, { Y: 'A' })
 })
 test('a gate placed in a gap joins the wire ends and lifting it leaves the gap', () => {
-  const s = levels[0],
-    base = initial(s, true)
+  const s = byId.or,
+    base = initial(s)
   assert.throws(
     () => layout(s, place(base, { ...empty(), nodes: [{ type: 'NOT', id: 'n', x: 0, y: 0 }] }, p(2, -2)), {}),
     /under a part/,
@@ -196,8 +198,8 @@ test('a gate placed in a gap joins the wire ends and lifting it leaves the gap',
   }
 })
 test('a gate in a vertical gap connects once it faces along the wire', () => {
-  const s = levels[0],
-    d = wire(s, initial(s, true), p(0, 2), p(0, -2))
+  const s = byId.or,
+    d = wire(s, initial(s), p(0, 2), p(0, -2))
   erase(d, ['0,0'])
   const not = { ...empty(), nodes: [{ type: 'NOT', id: 'n', x: 0, y: 0 }] }
   assert.equal(layout(s, place(d, not, p(0, 0)), {}).wires['n.A'], undefined)
@@ -242,7 +244,7 @@ test('a chip is a solid rectangle whose terminals connect only out of its edges'
   }
   inner.wires = layout(and, inner, {}).wires
   const lib = { c5: verify(and, inner, {}) }
-  const s = levels[3]
+  const s = byId.xor
   const chip = { ...empty(), ports: {}, nodes: [{ id: 'c', type: 'c5', x: 0, y: 0 }] }
   const board = layout(s, chip, lib)
   const [box] = board.frames
@@ -270,7 +272,7 @@ test('a chip is a solid rectangle whose terminals connect only out of its edges'
 })
 
 test('a diode on the board takes input at its back and drives its front', () => {
-  const s = byName.TAP
+  const s = byId.oneway
   // A at the left, a diode facing east, then Y. A also reaches Z below.
   const d = {
     ...empty(),
@@ -286,8 +288,8 @@ test('a diode on the board takes input at its back and drives its front', () => 
   assert.equal(back.wires['d.A'], undefined)
 })
 test('changing an earlier layout gives the same board as laying out from nothing', () => {
-  const s = levels[1],
-    d = initial(s)
+  const s = byId.nor,
+    d = plain(s)
   d.nodes.push({ id: 'g', type: 'NOT', x: 1, y: 0 })
   let e = wire(s, d, p(-5, -1), p(-1, -1), p(-1, 0), p(1, 0))
   e = wire(s, e, p(-5, 0), p(-1, 0))
@@ -721,8 +723,8 @@ test('every refused stroke carries its lanes and the tiles at fault', () => {
   }
 })
 test('erasing every tile of a crossing leaves no tile behind', () => {
-  const s = levels[0],
-    d = wire(s, initial(s, true), p(0, 2), p(0, -4))
+  const s = byId.or,
+    d = wire(s, initial(s), p(0, 2), p(0, -4))
   erase(d, [...d.tiles.keys()])
   assert.equal(d.tiles.size, 0)
 })
@@ -739,8 +741,8 @@ test('a lane taken off a wire may carry on past the end of a wire it meets head-
   assert.equal(e.tiles.get('2,0'), 5)
 })
 test('lifting a wire tile beside a bridge leaves no tile where it was', () => {
-  const s = levels[0],
-    d = wire(s, initial(s, true), p(0, 2), p(0, -5))
+  const s = byId.or,
+    d = wire(s, initial(s), p(0, 2), p(0, -5))
   const { rest } = patch(d, layout(s, d, {}), new Set(['0,-3']))
   assert.equal(rest.tiles.get('0,-3'), undefined)
   assert.equal(rest.tiles.get('0,-2'), 31)

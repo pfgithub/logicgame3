@@ -963,72 +963,26 @@ article input {
   width: 100%;
   margin: 16px 0;
 }
-#console {
-  flex: none;
-  width: 330px;
-  padding: 16px;
+#printed pre {
+  margin: 6px 0;
+  padding: 8px 10px;
+  min-height: 3em;
+  max-height: 14em;
   overflow: auto;
-  background: var(--panel);
-  border-left: 1px solid var(--line);
-}
-#console:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-#console h2 {
-  font-size: 20px;
-}
-#console button {
-  margin: 3px;
-}
-#monitor {
+  border-radius: 8px;
   background: #15233c;
   color: #c2d2ec;
-  font: 15px/2 monospace;
-  white-space: pre;
-  border-radius: 10px;
-  padding: 10px;
-}
-#monitor {
-  margin: 10px 0;
+  font: 13px/1.5 monospace;
   white-space: pre-wrap;
-}
-#console i {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 3px;
-  margin: 0 2px;
-  background: #384963;
-}
-#console i.hot {
-  background: #58f2bb;
-  box-shadow: 0 0 5px #58f2bb77;
-}
-#hexkeys {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  max-width: 300px;
-  margin: 9px 0;
-}
-#cpuinfo {
-  margin: 12px 0;
-}
-#console button {
-  display: inline-flex;
-}
-#console p {
-  margin: 9px 0;
-  line-height: 1.5;
-}
-#console #opkeys {
-  max-width: 360px;
-}
-#console #stream {
   overflow-wrap: anywhere;
 }
-#console button {
-  background: var(--raised);
+#printed button.active {
+  background: var(--accent);
+  color: white;
+}
+.case code {
+  font: 12px monospace;
+  white-space: pre-wrap;
 }
 @media (max-width: 1000px) {
   aside {

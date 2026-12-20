@@ -12,7 +12,7 @@ export function timeline(s, { rows, error }, replay, probes = [], position) {
     : s.outs.map((label, bit) => ({ bit, label }))
   const failures = rows.flatMap((r, i) => (r.bad ? [i] : []))
   let at = position ?? failures[0] ?? 0
-  const unit = s.program ? 'Emission' : s.step ? 'Clock' : 'Case'
+  const unit = s.step && !s.program ? 'Clock' : 'Case'
   ;(($('trace').innerHTML = `<div class="row"><strong>${s.name}</strong>
  <div id="result" class="${error ? 'failed' : 'passed'}"></div><span class="spacer"></span>${/loop/i.test(error || '') ? '<button id="faultLink">Focus loop</button>' : ''}<button id="closeTrace" title="Close timeline">✕</button></div>
  <div class="traceNav">
@@ -22,7 +22,7 @@ export function timeline(s, { rows, error }, replay, probes = [], position) {
 
  </div><div id="overview"></div><p id="numbers"></p>
  <div id="sampleLamps"></div><div class="signals"><div id="waves"></div></div>
- <small>${s.step ? 'Samples immediately before the clock edge. ' : s.program ? 'Each input starts from the saved state, with one tick of Run low. ' : ''}Select a column to inspect it. Red marks a mismatch. A dash means no reading.</small>`),
+ <small>${s.step ? 'Samples immediately before the clock edge. ' : s.program ? 'Each case starts from the saved memory with one tick of Run low, then types its keys while Wait shows. ' : ''}Select a column to inspect it. Red marks a mismatch. A dash means no reading.</small>`),
     ($('result').textContent = error || 'All ' + rows.length + ' samples match.'))
   $('overview').innerHTML = rows.map((r) => '<i class="' + (r.bad ? 'wrong' : '') + '"></i>').join('')
   $('overview').onclick = (e) => go(Math.floor((rows.length * e.offsetX) / e.currentTarget.clientWidth))
@@ -43,6 +43,14 @@ export function timeline(s, { rows, error }, replay, probes = [], position) {
     $('position').textContent = unit + ' ' + at + ' / ' + (rows.length - 1)
     const sample = rows[at]
     replay(rows, at)
+    // A program case compares text, not bits.
+    if (s.program) {
+      const show = (t) => (t === undefined ? '—' : JSON.stringify(t))
+      $('numbers').textContent =
+        'Keys ' + show(sample.keys) + '   ·   Expected ' + show(sample.want) + '   ·   Printed ' + show(sample.got) + (sample.ticks ? '   ·   ' + sample.ticks + ' ticks' : '')
+      $('waves').innerHTML = ''
+      return
+    }
     $('numbers').textContent =
       'Input ' + sample.bits + '   ·   Expected ' + val(sample.want) + '   ·   Actual ' + val(sample.got)
     if (pixels) {

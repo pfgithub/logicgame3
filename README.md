@@ -8,7 +8,7 @@ Open **Levels** to see the challenges. Each connection points from an earlier bu
 
 A level can have any number of solutions, managed on the levels screen: **+ New** starts one, **Copy** duplicates one, **Delete** removes one and the name field renames it. **Open** takes it to the workbench, where your edits save as you go. Each time a solution passes its tests, a read-only copy of it is kept under **Passing copies** with its stats: the bounding-box area, the delay (the longest chain of gates, ignoring wire length; in clocked designs, between delays) and the gate count, plus clock cycles in program levels. **Open read-only** shows a copy in the workbench; your first edit makes it a new solution and leaves the copy as it was. Personal bests are the best of each stat across all copies.
 
-The workbench sidebar offers NOT, Diode, Delay, Low, High and Lamp, and only the chips you put there. To add one, drag a passing copy or a solution from the right of the levels screen to **Workbench parts** on the left. Each one is a frozen copy, so later edits never change it or the chips already placed. A solution that has not passed as it is now goes in marked ⚠ untested, with a warning. You can add several solutions from the same level, and **Remove** takes one out of the sidebar.
+The course opens each basic part where it is first needed: wires alone at OR, NOT at NOT, the Diode at TAP, the Delay at DELAY, the Lamp at BAR, and Low and High at COUNT. A level offers the parts it opens and those of every level it builds on, and the sandbox offers them all. Click a Low part to make it High, and back. Besides those, the workbench sidebar offers only the chips you put there. To add one, drag a passing copy or a solution from the right of the levels screen to **Workbench parts** on the left. Each one is a frozen copy, so later edits never change it or the chips already placed. A solution that has not passed as it is now goes in marked ⚠ untested, with a warning. You can add several solutions from the same level, and **Remove** takes one out of the sidebar.
 
 **Sandbox**, at the end of the level map, is for building any component you like. Name its inputs and outputs in the objective panel and choose **Apply pins**; new pins appear at the first free tile of their column, and undo reverses a change. The sandbox has no tests, so its designs go into the parts sidebar marked untested, with no warning, under the solution's name. Like every chip, a design with no Delay parts and at most ten inputs runs as a lookup table wherever it is placed.
 
@@ -78,21 +78,27 @@ In Wire, press 8 and drag from beside the first pin of a column of eight to draw
 
 Drag the blue plus handle on a selection to repeat it in either direction or in two dimensions. Hold Shift to adjust gaps or type a count. For precise control, choose a chip or select a region, then open **Array**. Set rows, columns and gaps. Click **Preview array** and place the whole group in one edit. With no gap, an output on one chip’s boundary connects to a facing input on its neighbor, by the same touch rule as every other part. Moving the parts apart breaks the contact.
 
-For a ripple adder, build **FULL** with A and B on the left, Sum on the right, Cin on top and Cout directly below on the bottom edge. Then place copies of it in SLICE4 so each one's Cout touches the next one's Cin, and do the same with SLICE4 in ADD32. The original ADD4 still has no carry input.
+For a ripple adder, build **FULL** with A and B on the left, Sum on the right, Cin on top and Cout directly below on the bottom edge. Then stack four copies in ADD4 so each one's Cout touches the next one's Cin, and two ADD4 chips the same way in ADD8.
 
 ## Reading test results
 
 Open **Timeline** before building or run tests to jump to the first mismatch. Each column represents a test case, a pre-edge clock sample or an emitted program value. Select a column or use the failure buttons. The grid follows the selected sample immediately, outlining incorrect outputs. Drag the top of the drawer to resize it. Right-click a wire to add a probe. Editing with the timeline open refreshes the tests. Run tests explicitly to save a passing solution. For display levels, expected and actual traces follow the physical lamp positions and show both images at the selected sample.
 
-On clocked levels use **Play** to run continuously. Try COURT with A and D for the top paddle and left and right arrows for the bottom one.
+On clocked levels use **Play** to run continuously. Levels with Key0–6 and Press pins have a **Type** button: while it is on, each key you type goes in as its ASCII code on Key0–6 with Press on for one tick, waiting for the Wait pin if the level has one. With the clock stopped, typing runs the machine until it takes the key. **Printed** shows the characters sent on Char0–6 with Print. Escape stops typing.
 
 ## Programming
 
-Build the CPU, instruction control, 16-word BANK and EDITOR. The editor combines CURSOR, HEX and ASM with two banks for instructions. Then wire them together by hand in **Stored-program computer** (COMPUTER). With Run low, its keypad pins edit memory and each tick returns PC to 0. With Run high, each tick executes the instruction at PC, Out is high while an OUT runs, and on HLT nothing changes, so Halt stays high. Its outputs also show Q, PC, the code word, the cursor address and the assembled key.
+The computer is built from ordinary parts across several levels: an 8-bit ALU, an instruction decoder, the CPU, 256 bytes of RAM from a tileable 16-byte block, a key latch, and the COMPUTER that joins them. The MACHINE level adds a hex loader in hardware. Its pins are Key0–6, Press and Run in, and Char0–6, Print, Wait and Halt out. While Run is off, the processor is held at address 0 and the loader takes keys: `@` and two hex digits set its address, and each other pair of hex digits writes a byte there and moves on. It prints each key it takes. While Run is on, the computer runs and keys go to it.
 
-Software levels have the same pins as COMPUTER. Place your computer, connect its pins and program it. Memory is nothing special: it is the state of the Delay parts inside your computer, saved with the design like any other state, so two different programs are two different designs.
+The processor has registers A and X, flags C and Z, and 256 bytes of memory shared by code and data. An instruction is two bytes, an opcode then an argument, and takes three ticks. In the opcode, bits 0–3 are the operation, bit 4 (`#`) makes the argument the value itself, and bit 5 (`,X`) adds X to the address. The operation is the first letter of the mnemonic XOR its last, low four bits, XOR 12:
 
-The assembly console beside the board drives the keypad, Run and In pins and shows the output pins. Click it, then type a mnemonic and optional hexadecimal digit or click the keys. Enter writes through the editor at the cursor. Left and right browse words, Home returns to zero and Backspace replaces the previous word with HLT. Turn on Run and use Step or Play to execute; the clock stops when the computer halts. Restart gives one tick with Run low. The checker starts each input from 0 to F from the saved state, gives one tick with Run low, then runs with Run high. It reads only Out and Halt, compares all emitted values in order and requires a halt within 512 clocks.
+| 0 HLT | 1 LDA | 2 LSR | 3 JZE | 4 ADI | 5 JPC | 6 JMP | 7 OUT |
+|---|---|---|---|---|---|---|---|
+| **8 LDX** | **9 ADD** | **10 ORI** | **11 EOR** | **12 ANA** | **13 SUB** | **14 STA** | **15 GET** |
+
+ADI adds to X. ADD, SUB, ADI and LSR set C: the carry, for SUB whether A ≥ B, and for LSR the bit shifted out. Every load of A or X sets Z. GET waits, with Wait on, for a key. OUT prints A. HLT stops with Halt on.
+
+Program levels have the MACHINE's pins and no special behaviour: place your machine, type a program into it with the loader, and the program is in the state of its Delay parts, saved with the design. Each test case starts from that saved state, holds Run off for one tick, then turns Run on and types the case's keys, each one while Wait shows, and compares the printed text. The course goes from HELLO and ECHO to HEXBIN, then ASM, where you write an assembler in hex that reads lines like `LDA #41`, `STA 40,X` or `JMP 02` and writes them from address 0. Later levels (COUNTDOWN, FIB, MUL, DIV, PRIMES, REVERSE, SORT) are typed in through it. The reference programs are in `programs/`.
 
 ## Building displays
 
@@ -102,7 +108,7 @@ Select a lamp and drag a corner of its rectangle to resize it. Choose **Lamp are
 
 Zoom out or turn on **Display view** to see solid rectangles. Overlapping areas light up whenever any covering lamp is on. For a seven-segment digit, give three lamps horizontal strips and four lamps vertical strips. For a screen, **Arrange lamps** gives each pixel a square matching the pitch and preserves manually drawn areas. Rectangles move, rotate and mirror with their lamps, including inside saved chips.
 
-The verifier reads the actual positions, from left to right and top to bottom. **Use chip lamps** replaces the level lamps with the visible output lamps of your placed chips. For example, line up four GLYPH chips to supply the 12 × 5 screen. Each row must align, and you can leave extra room between letters.
+The verifier reads the actual positions, from left to right and top to bottom. **Use chip lamps** replaces the level lamps with the visible output lamps of your placed chips. For example, line up character cells to supply the terminal. Each row must align, and you can leave extra room between letters.
 
 For debugging, place a **Lamp** from the dock at the end of a wire or beside an output. It takes input on every side and its gold rim distinguishes it from a level lamp. **Display view** fades the circuitry so you can see lamps inside nested chips.
 
@@ -114,7 +120,9 @@ A red path traces a combinational cycle, including the affected lanes of bridges
 
 The download button in the header saves the current level as a `.relay.json` file. It holds the draft, the input switch settings and every saved chip the draft uses, so the file shows the whole circuit on its own.
 
-The redesigned workbench starts fresh. It stores drafts, chip revisions, progress, programs, and settings in the browser’s IndexedDB under `workbench-v3`. Saves from earlier versions are not loaded, because wires used to run under parts.
+The game keeps one save, `relay-save` in the browser's IndexedDB, holding solutions, passing copies, the parts sidebar and settings. Saves of any other format are not loaded.
+
+Every level has a permanent id, and the save names levels only by id, never by their place in the course, so levels can be added, moved, renamed or removed without touching saves. Each passing copy records a signature of what its level asked for: its pins and its expected outputs. A level counts as complete only while one of its copies matches the level as it is now, but a changed level keeps its solutions. A solution opens on the level's current pins: a new pin goes where the level puts it, or on the nearest free tile, and a removed pin goes away, leaving any wire into it with an open end. Solutions and copies of a level taken out of the course stay in the save and are listed under **Retired levels** on the levels screen, where they can be copied to the sandbox. Chips made from them keep working.
 
 ## Rendering
 
@@ -128,9 +136,9 @@ The GPU keeps instances per chunk and rebuilds only the chunks an edit replaced,
 
 The compiler resolves port aliases and schedules operations in dependency order. Delays read from a snapshot before committing writes. The executor uses typed arrays, generated JavaScript blocks and a compact NOT and OR instruction stream for large networks. Only internal numeric slot indices go into generated code.
 
-Combinational levels check every input except ADD32, which uses directed carry cases and deterministic samples across 65 input bits. Pure exhaustive designs with up to ten inputs compile into exact lookup tables or a native inverter operation. Clocked levels compare pre-edge outputs to a reference model over 1,024 deterministic ticks. This is a sampled check. Clocked chips always run the player's implementation. Inspecting a folded chip evaluates the player's original circuit on demand. Circuit stats include nested tiles and the longest dependency chain in the compiled design.
+Combinational levels check every input, or deterministic samples for wide ones such as the 8-bit adders. Pure exhaustive designs with up to ten inputs compile into exact lookup tables or a native inverter operation. Clocked levels compare pre-edge outputs to a reference model over 1,024 deterministic ticks. This is a sampled check. Clocked chips always run the player's implementation. Inspecting a folded chip evaluates the player's original circuit on demand. Circuit stats include nested tiles and the longest dependency chain in the compiled design.
 
-The CPU has a 4-bit accumulator and a 4-bit program counter. An external instruction source supplies two opcode bits and a 4-bit operand on each tick. The memory challenge implements four 4-bit words. The display challenge drives four ASCII cells from a two-bit character set.
+Each level's reference solution is built and checked in `reference.test.mjs`, including the whole machine running HELLO typed in through its loader, and every reference program in `programs/` is run against a model of the machine in `computer.mjs`.
 
 Inter and Lucide assets are bundled with their licenses.
 
