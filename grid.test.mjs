@@ -670,3 +670,21 @@ test('every refused stroke carries its lanes and the tiles at fault', () => {
     assert.ok(e.paths?.length && e.cells?.length, String(e?.message))
   }
 })
+test('erasing every tile of a crossing leaves no tile behind', () => {
+  const s = levels[0],
+    d = wire(s, initial(s, true), p(0, 2), p(0, -4))
+  erase(d, [...d.tiles.keys()])
+  assert.equal(d.tiles.size, 0)
+})
+test('a lane taken off a wire may carry on past the end of a wire it meets head-on', () => {
+  const s = { ins: [], outs: [] }
+  let d = wire(s, empty(), p(0, 0), p(5, 0))
+  d = wire(s, d, p(10, -3), p(10, 3))
+  const board = layout(s, d, {})
+  const paths = stroke(board, p(10, 0), p(2, 0), 1)
+  assert.deepEqual(paths[0].at(-1), p(5, 0))
+  const e = paint(d, board, paths)
+  assert.equal(e.tiles.get('5,0'), 5)
+  assert.equal(e.tiles.get('10,0'), 14)
+  assert.equal(e.tiles.get('2,0'), 5)
+})

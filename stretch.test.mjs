@@ -167,3 +167,11 @@ test('wires touching a part stretch with it', () => {
   assert.equal(up.d.tiles.get('0,1'), undefined)
   assert.equal(up.d.tiles.get('0,0'), 1 << N)
 })
+test('dragging a selected wire end along its wire shortens it', () => {
+  const d = wire(initial(s, true), p(0, -6), p(0, -2))
+  const r = stretcher(s, d, {}, ['0,-6'])(S, 2)
+  assert.equal(r.reached, 2)
+  assert.equal(r.d.tiles.get('0,-6'), undefined)
+  assert.equal(r.d.tiles.get('0,-4'), 2)
+  assert.equal(r.d.tiles.get('0,-3'), 10)
+})

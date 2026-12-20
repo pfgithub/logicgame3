@@ -105,8 +105,9 @@ export function stretchJump(s, d, lib, board, group, i, k) {
         }
         removes.add(key(at(n, t)))
       }
-      // Its new end then touches the part, with no arm toward it.
-      if (!ended) arm(at(n, k), -(1 << opposite(i)))
+      // Its new end then touches the part, with no arm toward it. A
+      // carried wire keeps its arm, so the end keeps the arm that meets it.
+      if (!ended && touch) arm(at(n, k), -(1 << opposite(i)))
     } else if (j === opposite(i)) {
       grow(c, j, n)
       if (touch) arm(n, 1 << opposite(j))

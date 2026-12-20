@@ -1119,9 +1119,22 @@ function plan(board, f, pointer, n, spacing, vertical, reversed = false) {
   // facing it, carrying that wire on.
   const ends = [],
     passes = []
-  for (const lane of lanes) {
+  for (let j = 0; j < lanes.length; j++) {
+    let lane = lanes[j]
+    const i = dirs.findIndex((v) => v.x === Math.sign(lane[1].x - lane[0].x) && v.y === Math.sign(lane[1].y - lane[0].y))
+    // A lane dragged on past the end of a wire facing it, along that wire,
+    // meets it head-on there: the rest is wire already.
+    if (!meet) {
+      const plain = (w) => w?.kind === 'wire' && !w.inside
+      for (let t = 1; t < lane.length - 1; t++) {
+        const w = tiles(lane[t])
+        if (!plain(w) || w.mask & bridge || (w.mask & 15) !== 1 << i || trim.has(key(lane[t]))) continue
+        if (lane.slice(t + 1).every((q) => plain(tiles(q)) && tiles(q).mask & (1 << ((i + 2) % 4))))
+          lanes[j] = lane = lane.slice(0, t + 1)
+        break
+      }
+    }
     const last = tiles(lane.at(-1)),
-      i = dirs.findIndex((v) => v.x === Math.sign(lane[1].x - lane[0].x) && v.y === Math.sign(lane[1].y - lane[0].y)),
       headOn = last?.kind === 'wire' && !last.inside && !(last.mask & bridge) && (last.mask & 15) === 1 << i
     if (!meet && !headOn && last && !trim.has(key(last)) && last.kind === 'wire') ends.push(lane.at(-1))
     for (const p of lane.slice(1, meet || headOn ? -1 : undefined)) {
@@ -1205,9 +1218,12 @@ export function erase(d, keys, axes = new Map()) {
     for (let i = 0; i < 4; i++)
       if (removed & (1 << i)) {
         const q = key(step(p, i))
-        if (d.tiles.get(q) & bridge) pending.push([q, i % 2 ? 10 : 5])
+        const m = d.tiles.get(q)
+        // A neighbour erased already must not come back as a tile with no arms.
+        if (m === undefined) continue
+        if (m & bridge) pending.push([q, i % 2 ? 10 : 5])
         // A neighbour left with no arms stays: it still touches any part beside it.
-        else d.tiles.set(q, d.tiles.get(q) & (15 ^ (1 << ((i + 2) % 4))))
+        else d.tiles.set(q, m & (15 ^ (1 << ((i + 2) % 4))))
       }
     keep(d.tiles, k, 15 ^ bits)
   }
