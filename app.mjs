@@ -1365,22 +1365,25 @@ function inspectClick(p) {
 // In the Wire tool a right-drag erases with the same lanes a stroke would
 // draw, cutting only the links that run along them.
 function wipePreview(a, p) {
-  const next = cut(d, reach(a.f, p, width, spacing, strokeAngle, strokeEnd))
+  const lanes = reach(a.f, p, width, spacing, strokeAngle, strokeEnd)
+  const next = cut(d, lanes)
   const changed = changedTiles(d, next)
   a.next = changed.length ? next : null
-  if (!changed.length) {
-    preview = { cells: [], message: 'Nothing to erase here' }
-    return
-  }
-  const view = relayout(board, s, next, lib)
+  // Every tile the erase covers is boxed, whether or not it holds wire, and
+  // so is every tile beside it that loses an arm. The arms that go are
+  // drawn as lines across the result.
+  const boxed = new Map([...lanes.flat(), ...changed].map((q) => [key(q), q]))
+  const cuts = changed.map((q) => {
+    const k = key(q)
+    return { x: q.x, y: q.y, arms: (d.tiles.get(k) ?? 0) & 15 & ~((next.tiles.get(k) ?? 0) & 15) }
+  })
   preview = {
     cells: [],
-    view,
-    conflicts: changed,
+    view: changed.length ? relayout(board, s, next, lib) : null,
+    conflicts: [...boxed.values()],
+    cuts,
     message:
-      'Release to erase · ' +
-      changed.length +
-      ' wire tiles change' +
+      (changed.length ? 'Release to erase · ' + changed.length + ' wire tiles change' : 'Nothing to erase here') +
       (width > 1 ? ' · ending ' + (straight(strokeEnd) ? 'level' : angleName(strokeEnd)) + ' · R and Shift+R turn the end' : ''),
   }
 }
