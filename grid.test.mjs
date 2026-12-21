@@ -748,17 +748,18 @@ test('lifting a wire tile beside a bridge leaves no tile where it was', () => {
   assert.equal(rest.tiles.get('0,-2'), 31)
 })
 
-test('a lane drawn from beside one pin to beside another turns into both', () => {
-  // From a recording on HALF: drawn up from beside A to beside B, the lane
-  // went straight on at both ends and joined neither.
+test('a lane started beside a pin turns into it, and its far end goes straight on', () => {
+  // From recordings on HALF and FULL: started beside A and drawn up to
+  // beside B, the lane joins A, which it showed joining as it started, and
+  // not B.
   const s = byId.half
   const d = { ...empty(), ports: { A: p(-5, -1), B: p(-3, -3), Sum: p(5, -1), Cout: p(5, 0) } }
   const e = paint(d, layout(s, d, {}), lanes([p(-4, -1), p(-4, -3)], 1))
-  assert.deepEqual(e.tiles.toJSON(), { '-4,-3': 3, '-4,-2': 10, '-4,-1': 12 })
-  // Drawn the other way, from below, the top end still turns into A.
-  const up = paint(d, layout(s, d, {}), lanes([p(-4, 2), p(-4, -1)], 1))
-  assert.deepEqual(up.tiles.toJSON(), { '-4,2': 10, '-4,1': 10, '-4,0': 10, '-4,-1': 6 })
-  // An end with a pin straight ahead goes into it, and an end with nothing
+  assert.deepEqual(e.tiles.toJSON(), { '-4,-3': 10, '-4,-2': 10, '-4,-1': 12 })
+  // Drawn the other way, from beside B, it joins B and not A.
+  const down = paint(d, layout(s, d, {}), lanes([p(-4, -3), p(-4, -1)], 1))
+  assert.deepEqual(down.tiles.toJSON(), { '-4,-3': 3, '-4,-2': 10, '-4,-1': 10 })
+  // An end with a pin straight ahead goes into it, and a start with nothing
   // beside it goes straight on.
   const f = paint(d, layout(s, d, {}), lanes([p(1, -1), p(4, -1)], 1))
   assert.deepEqual(f.tiles.toJSON(), { '1,-1': 5, '2,-1': 5, '3,-1': 5, '4,-1': 5 })

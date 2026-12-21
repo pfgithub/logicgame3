@@ -1220,7 +1220,7 @@ export function paint(d, board, paths) {
         }
       const end = j === 0 || j === path.length - 1
       // A new end may go on into the tile past it, once the rest is laid.
-      if (end && !before.has(k)) outs.push([k, (j === 0 ? dirOf(p, path[1]) + 2 : dirOf(path[j - 1], p)) % 4])
+      if (end && !before.has(k)) outs.push([k, (j === 0 ? dirOf(p, path[1]) + 2 : dirOf(path[j - 1], p)) % 4, j === 0])
       const existing = tiles.get(k) || 0
       if ((mask === 5 && (existing & 15) === 10) || (mask === 10 && (existing & 15) === 5)) mask |= bridge
       else if (existing & bridge && mask !== 5 && mask !== 10 && j && j < path.length - 1)
@@ -1237,23 +1237,24 @@ export function paint(d, board, paths) {
     if (arms(m) > 2) tiles.set(k, m & ~(1 << i))
   }
   // A new end goes on into a wire or a part's input or output past it. If
-  // there is none, it turns into the one input or output beside it, so a
-  // lane drawn up from beside a pin to beside another joins both. Into empty
-  // space or a blank side it goes on only when it would otherwise have one
-  // arm, so a lane that meets a wire's open end from the side bends there
-  // without a stub.
+  // there is none, the end a lane starts from turns into the one input or
+  // output beside it, so a lane started beside a pin keeps the join it
+  // showed before it turned; the far end does not. Into empty space or a
+  // blank side an end goes on only when it would otherwise have one arm, so
+  // a lane that meets a wire's open end from the side bends there without a
+  // stub.
   const pinToward = (p, i) => {
     const c = board.cells.get(key(step(p, i)))
     return isPart(c) && !!side(c, (i + 2) % 4)
   }
-  for (const [k, o] of outs) {
+  for (const [k, o, start] of outs) {
     const p = unpack(k),
       m = tiles.get(k)
     let into = tiles.has(key(step(p, o))) || pinToward(p, o),
       count = arms(m)
     for (let i = 0; i < 4 && !into; i++)
       if (!(m & (1 << i)) && (tiles.get(key(step(p, i))) ?? 0) & (1 << ((i + 2) % 4))) count++
-    const beside = [(o + 1) % 4, (o + 3) % 4].filter((i) => !(m & (1 << i)) && pinToward(p, i))
+    const beside = !start ? [] : [(o + 1) % 4, (o + 3) % 4].filter((i) => !(m & (1 << i)) && pinToward(p, i))
     if (into) tiles.set(k, m | (1 << o))
     else if (beside.length === 1 && count < 2) tiles.set(k, m | (1 << beside[0]))
     else if (count < 2) tiles.set(k, m | (1 << o))
