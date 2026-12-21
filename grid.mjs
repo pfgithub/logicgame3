@@ -1236,20 +1236,27 @@ export function paint(d, board, paths) {
     const m = tiles.get(k)
     if (arms(m) > 2) tiles.set(k, m & ~(1 << i))
   }
-  // A new end goes on into a wire or a part's input or output past it. Into
-  // empty space or a blank side it goes on only when it would otherwise have
-  // one arm, so a lane that meets a wire's open end from the side bends there
+  // A new end goes on into a wire or a part's input or output past it. If
+  // there is none, it turns into the one input or output beside it, so a
+  // lane drawn up from beside a pin to beside another joins both. Into empty
+  // space or a blank side it goes on only when it would otherwise have one
+  // arm, so a lane that meets a wire's open end from the side bends there
   // without a stub.
+  const pinToward = (p, i) => {
+    const c = board.cells.get(key(step(p, i)))
+    return isPart(c) && !!side(c, (i + 2) % 4)
+  }
   for (const [k, o] of outs) {
     const p = unpack(k),
-      q = step(p, o),
-      c = board.cells.get(key(q)),
       m = tiles.get(k)
-    let into = tiles.has(key(q)) || (isPart(c) && !!side(c, (o + 2) % 4)),
+    let into = tiles.has(key(step(p, o))) || pinToward(p, o),
       count = arms(m)
     for (let i = 0; i < 4 && !into; i++)
       if (!(m & (1 << i)) && (tiles.get(key(step(p, i))) ?? 0) & (1 << ((i + 2) % 4))) count++
-    if (into || count < 2) tiles.set(k, m | (1 << o))
+    const beside = [(o + 1) % 4, (o + 3) % 4].filter((i) => !(m & (1 << i)) && pinToward(p, i))
+    if (into) tiles.set(k, m | (1 << o))
+    else if (beside.length === 1 && count < 2) tiles.set(k, m | (1 << beside[0]))
+    else if (count < 2) tiles.set(k, m | (1 << o))
   }
   // Arms that meet a wire join it, either way round.
   for (const k of painted) {
