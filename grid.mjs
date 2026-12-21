@@ -786,16 +786,6 @@ export function lanes(turns, width, spacing = 1) {
     return expand(path)
   })
 }
-// The paths of a straight stroke of parallel wires, from one tile toward
-// another along whichever axis is longer. Lanes are numbered from the top or
-// the left, and keep that order through splits and turns.
-//
-// Pressed on wires running across the stroke, it branches from them: lane j
-// leaves the j-th of those wires, counting from the pressed one toward the
-// bottom or the right, at the j-th column or row. The other lanes cross it on
-// bridges. A wire that ends short of its column is carried on to it, so a
-// branch from the end of a bundle is a clean, nested turn. Elsewhere the
-// lanes start side by side from the pressed tile.
 // Lane positions for n wires `spacing` apart, centred on a cursor coordinate.
 // When the lanes span an odd number of tiles their centre is a tile edge, so
 // the nearest edge is taken rather than the tile the cursor is in.
@@ -804,123 +794,61 @@ export function centred(f, n, spacing = 1) {
     mid = span % 2 ? Math.floor(f) + 0.5 : Math.round(f)
   return Array.from({ length: n }, (_, j) => mid - span / 2 + j * spacing)
 }
-// Where a stroke from cursor position f (in tiles, fractions allowed) starts.
-// In empty space n lanes start side by side across the stroke, which runs
-// vertically if `vertical`. On wires the stroke starts on a diagonal: up to
-// n tiles `spacing` apart, each down and right of the last, each on a wire,
-// framing the tile under the cursor and centred on it as nearly as they fit.
-// The wires there run along `bundle` ('x' or 'y'), or both ways at a corner,
-// where the drag decides. A stroke across them joins wire j at the j'th
-// tile, leftmost new wire to topmost wire. Where fewer wires fit on a
-// diagonal than run straight through the cursor, the wires are too short to
-// turn, and the stroke only carries those on.
-export function brush(board, f, n, spacing = 1, vertical = false) {
-  const h = point(Math.round(f.x), Math.round(f.y)),
-    v = board.cells.get(key(h))
-  // A wire tile with no arms is drawn on as if empty, so a stroke from it
-  // carries it on.
-  if (v?.kind !== 'wire' || v.inside || !(v.mask & 15)) {
-    const along = vertical ? h.y : h.x
-    const lanes = centred(vertical ? f.x : f.y, n, spacing)
-    return { vertical, starts: lanes.map((c) => (vertical ? point(c, along) : point(along, c))) }
-  }
-  // Which ways a tile's wire runs: 1 across x, 2 across y.
-  const ways = (x, y) => {
-    const w = board.cells.at(x, y)
-    return w?.kind === 'wire' && !w.inside ? (w.mask & 5 ? 1 : 0) | (w.mask & 10 ? 2 : 0) : 0
-  }
-  // A stroke across a bridge would join its other channel, a different
-  // wire, so a diagonal never lands on one.
-  const joins = (x, y) => (board.cells.at(x, y)?.mask & bridge ? 0 : ways(x, y))
-  // The wires running straight through the cursor, as many as fit around it.
-  const m = v.mask & 15
-  const horizontal = m & 5 && !(m & 10) ? true : m & 10 && !(m & 5) ? false : vertical
-  const way = horizontal ? 1 : 2,
-    along = horizontal ? h.x : h.y,
-    at = horizontal ? (a, c) => point(a, c) : (a, c) => point(c, a),
-    c = horizontal ? h.y : h.x,
-    fc = horizontal ? f.y : f.x
-  // A stroke draws as many wires as it was asked for whenever the wires are
-  // there: spacing sets how far apart the new wires run, and the wires taken
-  // are that far apart too where enough of them are, else side by side.
-  // Only wires too few for the brush give fewer.
-  const steps = spacing > 1 ? [spacing, 1] : [1]
-  let take = null
-  for (let k = n; k > 0 && !take; k--)
-    for (const gap of steps) {
-      const span = (k - 1) * gap
-      let best = Infinity
-      for (let o = c - span; o <= c; o++) {
-        if ((c - o) % gap) continue
-        const lanes = Array.from({ length: k }, (_, j) => o + j * gap)
-        if (!lanes.every((q) => ways(...xy(at(along, q))) & way)) continue
-        const far = Math.abs(o + span / 2 - fc)
-        if (far < best) (best = far), (take = lanes)
-      }
-      if (take) break
-    }
-  const stack = take.map((q) => at(along, q))
-  // The longest diagonal on wires that frames the cursor, nearest it. Its
-  // tiles are `spacing` apart along the wires, where the new wires leave
-  // them, and `spacing` or one apart across them, as the wires taken are.
-  let diag = null,
-    both = 0
-  const corner = ways(h.x, h.y) === 3
-  const shapes = [[spacing, spacing, 3]]
-  if (spacing > 1) shapes.push([spacing, 1, 1], [1, spacing, 2])
-  for (let k = Math.min(n, 64); k >= take.length && !diag; k--)
-    for (const [sx, sy, allow] of shapes) {
-      let best = Infinity
-      for (let x0 = h.x - (k - 1) * sx; x0 <= h.x; x0++)
-        for (let y0 = h.y - (k - 1) * sy; y0 <= h.y; y0++) {
-          let w = allow
-          let through = false
-          for (let j = 0; j < k && w; j++) {
-            w &= joins(x0 + j * sx, y0 + j * sy)
-            if (x0 + j * sx === h.x && y0 + j * sy === h.y) through = true
-          }
-          if (!w) continue
-          // Ties go down and right, as centred() rounds. On a corner, the
-          // diagonal through it comes first.
-          const far =
-            Math.hypot(x0 + ((k - 1) * sx) / 2 - f.x, y0 + ((k - 1) * sy) / 2 - f.y) + (corner && !through ? 1e6 : 0)
-          if (far <= best) {
-            best = far
-            both = w
-            diag = Array.from({ length: k }, (_, j) => point(x0 + j * sx, y0 + j * sy))
-          }
-        }
-      if (diag) break
-    }
-  const bundle = horizontal ? 'x' : 'y'
-  // Where the wires the brush asks for but cannot find would be, carrying
-  // on the pattern of those it found.
-  const more = (found, step) => Array.from({ length: n - found.length }, (_, j) => point(found.at(-1).x + (j + 1) * step.x, found.at(-1).y + (j + 1) * step.y))
-  const gap = take.length > 1 ? take[1] - take[0] : spacing
-  const stackMissing = more(stack, at(0, gap))
-  if (!diag) return { bundle, along: stack, starts: stack, vertical: !horizontal, missing: stackMissing }
-  const dstep = diag.length > 1 ? point(diag[1].x - diag[0].x, diag[1].y - diag[0].y) : point(spacing, spacing)
+// The angles of the brush, turning clockwise from upright. Each diagonal
+// comes steep (|), at 45° and shallow (-): with spacing s, each lane starts
+// one tile and s tiles on from the last, s and s, or s and one. At spacing 1
+// the three are one 45° line.
+export const angles = ['|', '/|', '/', '/-', '-', '\\-', '\\', '\\|']
+// How far each lane's start is from the last one's.
+export function stepOf(angle, spacing = 1) {
+  const s = spacing
   return {
-    missing: more(diag, dstep),
-    alongMissing: stackMissing,
-    // Running both ways, a corner, the drag decides which.
-    bundle: both === 3 ? null : both === 1 ? 'x' : 'y',
-    // Continuing along the wires starts each lane on its wire.
-    alongBundle: bundle,
-    along: stack,
-    starts: diag,
-    turns: true,
-    vertical: both === 3 ? vertical : both === 1,
-  }
+    '|': point(0, s),
+    '/|': point(1, -s),
+    '/': point(s, -s),
+    '/-': point(s, -1),
+    '-': point(s, 0),
+    '\\-': point(s, 1),
+    '\\': point(s, s),
+    '\\|': point(1, s),
+  }[angle]
 }
-const xy = (p) => [p.x, p.y]
-// The paths of a stroke from cursor position f to tile `to`: plain lanes in
-// empty space, and from wires either branches off them or their
-// continuation, whichever way the drag mostly goes. A branch must clear the
-// wires it leaves. Where it turns the end of the wires, the dead ends past
-// each join that lie under the brush are dropped.
-export function stroke(board, f, pointer, n, spacing = 1, vertical = false) {
-  const paths = plan(board, f, pointer, n, spacing, vertical)
+export const straight = (angle) => angle === '|' || angle === '-'
+// The angle R turns the brush to: the next one, or with by -1 the one
+// before, skipping the steep and shallow diagonals at spacing 1.
+export function turnBrush(angle, spacing = 1, by = 1) {
+  const list = spacing > 1 ? angles : ['|', '/', '-', '\\']
+  const at = list.indexOf(spacing > 1 ? angle : angle[0])
+  return list[(at + by + list.length) % list.length]
+}
+// The way a tile put down by a click lies: across the brush, or for a
+// diagonal across its longer side.
+export function axisOf(angle, spacing = 1) {
+  const { x, y } = stepOf(angle, spacing)
+  return Math.abs(y) > Math.abs(x) ? 5 : 10
+}
+// Where the lanes of a stroke from cursor position f (in tiles, fractions
+// allowed) start: n tiles, each a step of the brush's angle on from the
+// last, centred on the cursor. The brush is exactly what is shown: it
+// never moves or turns to fit the wires under it.
+export function brush(f, n, spacing = 1, angle = '|') {
+  const step = stepOf(angle, spacing)
+  const first = (c, d) => {
+    const span = (n - 1) * Math.abs(d),
+      mid = span % 2 ? Math.floor(c) + 0.5 : Math.round(c)
+    return mid - ((n - 1) * d) / 2
+  }
+  const x = first(f.x, step.x),
+    y = first(f.y, step.y)
+  return Array.from({ length: n }, (_, j) => point(x + j * step.x, y + j * step.y))
+}
+// The paths of a stroke from cursor position f to tile `to`. Each lane
+// starts on its brush tile and runs the way the drag mostly goes, all ending
+// on the pointer's row or column. A lane starting on a wire carries it on,
+// turns it or branches from it; where it turns a wire, the dead end past the
+// join that lies under the brush is dropped.
+export function stroke(board, f, pointer, n, spacing = 1, angle = '|') {
+  const paths = plan(board, f, pointer, n, spacing, angle)
   check(board, paths)
   return paths
 }
@@ -1025,15 +953,6 @@ function check(board, paths) {
   e.paths = paths
   throw e
 }
-// Ending on wires that run across it, a stroke joins them just as one
-// started there would, keeping to the lanes it started in.
-function ending(board, f, pointer, h, n, spacing, vertical, lanesVertical, count) {
-  const back = lanesVertical ? point(f.x, pointer.y) : point(pointer.x, f.y),
-    r = brush(board, back, n, spacing, vertical)
-  if (r.turns && r.starts.length === count && (r.bundle === null || r.bundle === (lanesVertical ? 'x' : 'y')))
-    return plan(board, back, h, n, spacing, vertical, true)
-  return null
-}
 // A refusal, with the lanes the stroke would draw and the tiles at fault, so
 // it can be shown in place.
 function fail(message, cells, paths) {
@@ -1042,98 +961,67 @@ function fail(message, cells, paths) {
   e.paths = paths
   return e
 }
-function plan(board, f, pointer, n, spacing, vertical, reversed = false) {
+function plan(board, f, pointer, n, spacing, angle) {
   const h = point(Math.round(f.x), Math.round(f.y)),
     to = point(Math.round(pointer.x), Math.round(pointer.y))
   // Which way a drag mostly goes, from the pointer's exact position.
   const dx = Math.abs(pointer.x - f.x),
-    dy = Math.abs(pointer.y - f.y)
-  let b = brush(board, f, n, spacing, vertical)
-  // In empty space the stroke runs whichever way the drag mostly goes; R
-  // only turns the brush shown before a drag.
-  if (!b.along && (to.x !== h.x || to.y !== h.y)) {
-    const v = dy === dx ? b.vertical : dy > dx
-    if (v !== b.vertical) b = brush(board, f, n, spacing, v)
+    dy = Math.abs(pointer.y - f.y),
+    moved = to.x !== h.x || to.y !== h.y
+  // A straight brush runs its lanes across itself, so dragged along its own
+  // line it turns to cross the drag. A diagonal never turns.
+  let a = angle
+  if (straight(a) && moved) a = (dy === dx ? a === '-' : dy > dx) ? '-' : '|'
+  const vertical = straight(a) ? a === '-' : moved ? (dy === dx ? axisOf(a, spacing) === 10 : dy > dx) : axisOf(a, spacing) === 10
+  const starts = brush(f, n, spacing, a),
+    C = (p) => (vertical ? p.y : p.x),
+    end = vertical ? to.y : to.x
+  // A click without a drag puts down the brush itself: one straight tile
+  // per lane.
+  if (!moved || end === C(h)) {
+    const click = starts.map((q) => [q])
+    click.axis = straight(a) ? (a === '-' ? 10 : 5) : axisOf(a, spacing)
+    return click
   }
-  if (!b.along) {
-    const end = b.vertical ? to.y : to.x
-    // A click without a drag puts down the brush itself: one straight tile
-    // per lane, running the way the stroke would.
-    if (end === (b.vertical ? h.y : h.x)) {
-      const click = b.starts.map((q) => [q])
-      click.axis = b.vertical ? 10 : 5
-      return click
-    }
-    const into = !reversed && ending(board, f, pointer, h, n, spacing, vertical, b.vertical, b.starts.length)
-    if (into) return into
-    return b.starts.map((s) => expand([s, b.vertical ? point(s.x, end) : point(end, s.y)]))
-  }
-  // Across wires along x the stroke runs in y, and the other way round.
-  const bundle = b.bundle ?? (dy === dx ? (vertical ? 'x' : 'y') : dy > dx ? 'x' : 'y')
-  const across = b.turns && (bundle === 'x' ? dy > dx : dx > dy)
-  const at = bundle === 'x' ? (along, c) => point(along, c) : (along, c) => point(c, along)
-  const A = (p) => (bundle === 'x' ? p.x : p.y),
-    C = (p) => (bundle === 'x' ? p.y : p.x)
-  if (!across) {
-    // Carrying wires on runs along the ones through the cursor.
-    const B = b.alongBundle ?? b.bundle,
-      end = B === 'x' ? to.x : to.y
-    if (end === (B === 'x' ? h.x : h.y)) return []
-    const into = !reversed && ending(board, f, pointer, h, n, spacing, vertical, B === 'y', b.along.length)
-    if (into) return into
-    const paths = b.along.map((s) => expand([s, B === 'x' ? point(end, s.y) : point(s.x, end)]))
-    paths.designed = true
-    // A stroke never draws fewer wires than asked for.
-    if (b.along.length < n) throw fail(few(b.along.length, n), b.alongMissing ?? b.missing, paths)
-    return paths
-  }
-  const end = C(to),
-    arms = bundle === 'x' ? 5 : 10,
-    rows = b.starts.map(C),
-    dir = Math.sign(end - C(h))
-  const tiles = (p) => board.cells.get(key(p))
-  // The rest of a wire past its join, if it is a dead end under the brush.
-  const lo = A(b.starts[0]),
-    hi = A(b.starts.at(-1)),
-    trim = new Set()
-  // Ending on wires running the same way, with a diagonal on the same
-  // rows, the lanes join those too, turning their end just the same.
-  const far = brush(board, at(A(f), C(pointer)), n, spacing, vertical)
-  const meet =
-    far.turns &&
-    far.starts.length === b.starts.length &&
-    (far.bundle === null || far.bundle === bundle) &&
-    far.starts.every((s, j) => A(s) === A(b.starts[j]) && (dir > 0 ? C(s) > Math.max(...rows) : C(s) < Math.min(...rows)))
-      ? far.starts
-      : null
-  for (const s of meet ? [...b.starts, ...meet] : b.starts)
+  const tiles = (p) => board.cells.get(key(p)),
+    plain = (w) => w?.kind === 'wire' && !w.inside
+  const lanes = starts.map((s) => expand([s, vertical ? point(s.x, end) : point(end, s.y)]))
+  const dir = Math.sign(end - C(h))
+  // Every lane runs the way of the drag, so a diagonal's lanes wait for the
+  // drag to pass its far end.
+  const short = starts.filter((s) => Math.sign(end - C(s)) !== dir)
+  if (short.length) throw fail('Drag past the end of the brush.', short, lanes)
+  const bridged = starts.filter((s) => plain(tiles(s)) && tiles(s).mask & bridge)
+  if (bridged.length) throw fail('A wire cannot start on a bridge.', bridged, lanes)
+  // Where a lane leaves a wire running across it, the rest of that wire
+  // past the join is dropped if it is a dead end lying under the brush.
+  const across = vertical ? 5 : 10,
+    A = (p) => (vertical ? p.x : p.y),
+    at = (q, c) => (vertical ? point(q, c) : point(c, q))
+  const lo = Math.min(...starts.map(A)),
+    hi = Math.max(...starts.map(A)),
+    trim = new Set(),
+    taken = new Set(starts.map(key))
+  for (const s of starts) {
+    if (!plain(tiles(s)) || !(tiles(s).mask & across)) continue
     for (const step of [-1, 1]) {
-      const stub = [],
-        runs = (t) => t?.kind === 'wire' && !t.inside && !!(t.mask & arms)
+      const stub = []
+      const runs = (t) => plain(t) && t.mask === across
       let q = A(s) + step
-      for (; q >= lo && q <= hi && runs(tiles(at(q, C(s)))); q += step) stub.push(tiles(at(q, C(s))))
-      // It must stop inside the brush, at an open end.
-      const last = stub.at(-1)
-      if (!last || runs(tiles(at(q, C(s)))) || tiles(at(q, C(s)))) continue
-      if (stub.some((t) => t.mask !== arms)) continue
-      for (const t of stub) trim.add(key(t))
+      for (; q >= lo && q <= hi && runs(tiles(at(q, C(s)))); q += step) stub.push(at(q, C(s)))
+      // It must stop inside the brush, at an open end, and hold no other
+      // lane's start.
+      if (!stub.length || tiles(at(q, C(s))) || stub.some((p) => taken.has(key(p)))) continue
+      for (const p of stub) trim.add(key(p))
     }
-  const lanes = b.starts.map((s, j) => expand([s, meet ? meet[j] : at(A(s), end)]))
+  }
   lanes.trim = trim
   lanes.designed = true
-  lanes.joined = !!meet
-  // A turn must clear all the wires it leaves, so a short drag never leaves
-  // half of one.
-  if (end === C(h) || (dir > 0 ? end <= Math.max(...rows) : end >= Math.min(...rows))) {
-    const short = lanes.filter((q) => q.length > 1 || end === C(h)).map((q) => q.at(-1))
-    throw fail('Drag past the wires to take them off.', short, lanes)
-  }
-  if (b.starts.length < n) throw fail(few(b.starts.length, n), b.missing, lanes)
-  // A lane may cross wires on bridges, but not end on one, which would
-  // join it. It may end head-on on the open end of a wire facing it,
-  // carrying that wire on.
+  // A lane may cross wires on bridges, run along a wire, or end where a
+  // wire runs straight across it, joining it. It may end head-on on the
+  // open end of a wire facing it, carrying that wire on. It may not end on
+  // a bridge, a corner or a junction.
   const ends = []
-  const plain = (w) => w?.kind === 'wire' && !w.inside
   for (let j = 0; j < lanes.length; j++) {
     let lane = lanes[j]
     const i = dirs.findIndex((v) => v.x === Math.sign(lane[1].x - lane[0].x) && v.y === Math.sign(lane[1].y - lane[0].y)),
@@ -1145,21 +1033,19 @@ function plan(board, f, pointer, n, spacing, vertical, reversed = false) {
     }
     // A lane dragged on past such an end, along that wire, meets it head-on
     // there: the rest is wire already.
-    if (!meet)
-      for (let t = 1; t < lane.length - 1; t++) {
-        if (!facing(t)) continue
-        if (lane.slice(t + 1).every((q) => plain(tiles(q)) && tiles(q).mask & (1 << ((i + 2) % 4))))
-          lanes[j] = lane = lane.slice(0, t + 1)
-        break
-      }
-    const last = tiles(lane.at(-1)),
-      headOn = facing(lane.length - 1)
-    if (!meet && !headOn && last && !trim.has(key(last)) && last.kind === 'wire') ends.push(lane.at(-1))
+    for (let t = 1; t < lane.length - 1; t++) {
+      if (!facing(t)) continue
+      if (lane.slice(t + 1).every((q) => plain(tiles(q)) && tiles(q).mask & (1 << ((i + 2) % 4))))
+        lanes[j] = lane = lane.slice(0, t + 1)
+      break
+    }
+    const last = tiles(lane.at(-1))
+    if (!last || trim.has(key(lane.at(-1))) || !plain(last) || facing(lane.length - 1)) continue
+    if (last.mask & bridge || (last.mask !== (15 ^ along) && last.mask !== along)) ends.push(lane.at(-1))
   }
-  if (ends.length) throw fail('The wires would end on another wire here.', ends, lanes)
+  if (ends.length) throw fail('The wires would end on a corner, junction or bridge here.', ends, lanes)
   return lanes
 }
-const few = (k, n) => (k === 1 ? 'Only 1 wire is' : 'Only ' + k + ' wires are') + ' here for a brush of ' + n + '.'
 // A stroke's tiles each get arms toward the tiles before and after them
 // along their lane, parts included. A lane's new end goes on one tile past
 // the stroke, into whatever is there, and a click puts down straight tiles

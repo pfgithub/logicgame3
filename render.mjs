@@ -580,23 +580,33 @@ export function render(
     if (brush.length > 1) {
       const a = brush[0],
         b = brush.at(-1)
-      const vertical = brush.stacked ?? a.x === b.x
-      for (const p of brush) {
-        const x = p.x,
-          y = p.y
-        rect(
-          g,
-          x - (vertical ? 0.19 : 0.035),
-          y - (vertical ? 0.035 : 0.19),
-          vertical ? 0.38 : 0.07,
-          vertical ? 0.07 : 0.38,
-          0.035,
-          blue,
-        )
+      if (a.x === b.x || a.y === b.y) {
+        // A straight brush: a tick across each lane, in one frame.
+        const vertical = a.x === b.x
+        for (const p of brush)
+          rect(
+            g,
+            p.x - (vertical ? 0.19 : 0.035),
+            p.y - (vertical ? 0.035 : 0.19),
+            vertical ? 0.38 : 0.07,
+            vertical ? 0.07 : 0.38,
+            0.035,
+            blue,
+          )
+        rect(g, Math.min(a.x, b.x) - 0.49, Math.min(a.y, b.y) - 0.49, Math.abs(b.x - a.x) + 0.98, Math.abs(b.y - a.y) + 0.98, 0.08, null, blue, 0.045)
+      } else {
+        // A diagonal: each tile framed, on a line along the brush.
+        for (const p of brush) rect(g, p.x - 0.45, p.y - 0.45, 0.9, 0.9, 0.08, null, blue, 0.045)
+        g.beginPath()
+        g.moveTo(a.x, a.y)
+        g.lineTo(b.x, b.y)
+        g.strokeStyle = blue
+        g.lineWidth = 0.05
+        g.stroke()
       }
-      rect(g, a.x - 0.49, a.y - 0.49, b.x - a.x + 0.98, b.y - a.y + 0.98, 0.08, null, blue, 0.045)
     }
-    for (const c of brush.missing || []) rect(g, c.x - 0.47, c.y - 0.47, 0.94, 0.94, 0.1, '#e3424233', '#e34242', 0.09)
+    // A tile on a wire starts its lane from that wire.
+    for (const p of brush.joins || []) dot(g, p.x, p.y, 0.13, blue)
   } else if (hover) tint(hover, blue)
 }
 // The minimap shows each tile as one pixel. A chunk of tiles is painted once

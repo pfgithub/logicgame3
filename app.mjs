@@ -24,6 +24,9 @@ import {
   footprint,
   stroke,
   brush as strokeBrush,
+  turnBrush,
+  straight,
+  axisOf,
   centred,
   paint,
   erase,
@@ -159,7 +162,8 @@ let s,
   tool = 'select',
   width = 1,
   spacing = 1,
-  strokeVertical = false,
+  // The brush's angle, which only R turns.
+  strokeAngle = '|',
   size = pitch,
   cx = 0,
   cy = 0
@@ -222,7 +226,7 @@ function load(id, open = {}) {
   undo = []
   redo = []
   width = spacing = 1
-  strokeVertical = false
+  strokeAngle = '|'
   $('lanes').value = $('spacing').value = 1
   hover = null
   dialog.close()
@@ -670,7 +674,7 @@ on(
       `
 <p>Click a switch to toggle it. Drag parts to move them, and right-drag to erase wires. Wires join inputs and outputs they touch.</p>
 <p>Box-select on empty space. Shift adds or removes items. Drag the blue + handle to repeat. Hold Shift to vary gaps or type a count. Alt-drag duplicates. Select a lamp and pull its corners to resize its area.</p>
-<p>Press W for the Wire tool. Drag any way to draw straight wires from the brush centred on the pointer: 1–9 set how many, Shift+1–9 how far apart, and R turns the brush before you drag. Drag across existing wires to take them off in order: the leftmost new wire joins the topmost one. Esc returns to Select. Right-click to probe a signal. Double-click to inspect a chip. Space-drag pans and scrolling zooms.</p>
+<p>Press W for the Wire tool. Drag any way to draw straight wires from the brush centred on the pointer: 1–9 set how many, Shift+1–9 how far apart, and R and Shift+R turn the brush through upright, diagonal and flat. Each lane starts on its brush tile: on a wire's end it carries the wire on or turns it, and on the middle of a wire it branches off. A diagonal brush turns a bundle with its lanes nested. Esc returns to Select. Right-click to probe a signal. Double-click to inspect a chip. Space-drag pans and scrolling zooms.</p>
 <p>Found something wrong? Press the record button at the top, show the problem, and press it again to save a file to attach to your report.</p>
 <p>The timeline follows your edits. Run tests to save a passing design. Open Settings to change keys and themes.</p><button id="showSettings" class="primary">Keyboard settings</button>`,
     ) || on('showSettings', settings),
@@ -975,7 +979,7 @@ function redraw() {
   }
   if (recording) {
     // What the player saw: the settings, the brush, and any preview.
-    record({ e: 'state', tool, width, spacing, vertical: strokeVertical })
+    record({ e: 'state', tool, width, spacing, angle: strokeAngle })
     record({ e: 'brush', cells: brush ? brush.map((q) => [q.x, q.y]) : null })
     record({
       e: 'preview',
@@ -1210,14 +1214,14 @@ function finishPlacement(repeat, select = false) {
   if (!repeat && !select) palette()
   draw()
 }
-// The Wire tool draws straight strokes of parallel wires, centred on the
-// pointer. Off a wire they start side by side across the way R sets; across
-// wires they split them off in order.
+// The Wire tool draws straight strokes of parallel wires from a brush
+// centred on the pointer, at the angle R sets. A lane starting on a wire
+// carries it on, turns it or branches from it.
 function strokePreview(a, p) {
   preview = { cells: [] }
   let paths = null
   try {
-    paths = stroke(board, a.f, p, width, spacing, strokeVertical)
+    paths = stroke(board, a.f, p, width, spacing, strokeAngle)
     if (!paths.length) {
       preview = null
       return
@@ -1277,15 +1281,14 @@ const isWireAt = (q) => {
   return v?.kind === 'wire' && !v.inside
 }
 function brushCells() {
-  const b = strokeBrush(board, cursor, width, spacing, strokeVertical)
-  const cells = b.starts
-  cells.stacked = !b.vertical
-  // Where wires the brush asks for are missing, it shows them in red.
-  cells.missing = b.missing
-  // A single tile on empty ground shows the way it will lie, which R turns.
+  const cells = strokeBrush(cursor, width, spacing, strokeAngle)
+  cells.angle = strokeAngle
+  // Tiles that land on a wire are marked: their lanes start from it.
+  cells.joins = cells.filter(isWireAt)
+  // A single tile on empty ground shows the way a click puts it down.
   const [c] = cells
   if (cells.length === 1 && !board.cells.has(key(c))) {
-    const mask = b.vertical ? 10 : 5
+    const mask = straight(strokeAngle) ? (strokeAngle === '-' ? 10 : 5) : axisOf(strokeAngle, spacing)
     let open = 0
     for (let i = 0; i < 4; i++)
       if (mask & (1 << i) && !board.cells.has(key(point(c.x + dirs[i].x, c.y + dirs[i].y)))) open |= 1 << i
@@ -1298,19 +1301,24 @@ function brushCells() {
 function brushKey(f) {
   return f ? Math.round(f.x * 10) + ',' + Math.round(f.y * 10) : ''
 }
+const angleNames = {
+  '|': 'upright',
+  '/|': 'steep /',
+  '/': '/',
+  '/-': 'shallow /',
+  '-': 'flat',
+  '\\-': 'shallow \\',
+  '\\': '\\',
+  '\\|': 'steep \\',
+}
 function wireGuide() {
-  const b = cursor && strokeBrush(board, cursor, width, spacing, strokeVertical),
-    n = plural(b?.along ? b.starts.length : width) + (spacing > 1 ? ' ' + spacing + ' apart' : '')
-  if (b?.along && b.missing?.length)
-    return 'Only ' + plural(b.starts.length) + ' here for a brush of ' + width + ' · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
-  if (b?.along && !b.turns) return 'Drag along to carry ' + n + ' on · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
-  if (b?.along)
-    return 'Drag across to take ' + n + ' off here, in order, or along to carry them on · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
+  const n = plural(width) + (spacing > 1 ? ' ' + spacing + ' apart' : ''),
+    angle = width > 1 ? ' · brush ' + angleNames[spacing > 1 ? strokeAngle : strokeAngle[0]] : ''
   return (
     'Drag to draw ' +
     n +
-    (width > 1 ? (strokeVertical ? ' side by side' : ' stacked') : '') +
-    ' · drag any way, or click to put down the brush · R turns it · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
+    angle +
+    ' · drag any way, or click to put down the brush · R and Shift+R turn it · 1–9 width · Shift+1–9 spacing · Esc returns to Select'
   )
 }
 function selectionAt(p) {
@@ -1337,15 +1345,15 @@ function inspectClick(p) {
     commit(next)
   }
 }
-// In the Wire tool a right-drag erases as many lanes as a stroke draws: the
-// wires under the pointer where it starts, or lanes centred on it. Rows
-// serve a drag along x, columns one along y.
+// In the Wire tool a right-drag erases as many lanes as a stroke draws:
+// the rows or columns the brush covers, or lanes centred on the pointer
+// across a straight brush's own line. Rows serve a drag along x, columns
+// one along y.
 function eraseLanes(f) {
+  const b = strokeBrush(f, width, spacing, strokeAngle)
   const lanes = (vertical) => {
-    const b = strokeBrush(board, f, width, spacing, !vertical)
-    const axis = b.alongBundle ?? b.bundle
-    if (b.along && axis === (vertical ? 'y' : 'x')) return b.along.map((q) => (vertical ? q.x : q.y))
-    return centred(vertical ? f.x : f.y, width, spacing)
+    const list = [...new Set(b.map((q) => (vertical ? q.x : q.y)))]
+    return list.length === width ? list.sort((u, v) => u - v) : centred(vertical ? f.x : f.y, width, spacing)
   }
   return { rows: lanes(false), cols: lanes(true) }
 }
@@ -2195,11 +2203,7 @@ canvas.onpointerup = (e) => {
       const f = exact(e)
       strokePreview(a, f)
       if (preview?.error) notice(preview.error)
-      else if (preview?.next) {
-        // The brush shown next follows the way a stroke from empty space went.
-        if (!isWireAt(a.p) && !equal(a.p, p)) strokeVertical = Math.abs(f.y - a.f.y) > Math.abs(f.x - a.f.x)
-        commit(preview.next)
-      }
+      else if (preview?.next) commit(preview.next)
     }
   }
   marquee = preview = null
@@ -2447,10 +2451,10 @@ window.onkeydown = (e) => {
     return
   }
   // In the Wire tool the digits set how many wires a stroke draws, with
-  // Shift how far apart, and R which way it runs.
+  // Shift how far apart, and R and Shift+R turn the brush.
   if (tool === 'wire' && (/^Digit[1-9]$/.test(e.code) || k === 'r') && !ctrl && !e.altKey) {
     e.preventDefault()
-    if (k === 'r') strokeVertical = !strokeVertical
+    if (k === 'r') strokeAngle = turnBrush(strokeAngle, spacing, e.shiftKey ? -1 : 1)
     else if (e.shiftKey) $('spacing').value = spacing = +e.code.slice(5)
     else $('lanes').value = width = +e.code.slice(5)
     if (drag?.stroke && cursor) strokePreview(drag, cursor)

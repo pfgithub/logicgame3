@@ -157,7 +157,7 @@ test('wires touching a part stretch with it', () => {
   // From the recording mux.relay-recording.json: inputs touching their
   // wires' ends moved away together, and the wires had to grow.
   let d = initial(s)
-  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(0, 1), p(0, -2), 1, 1, true))
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(0, 1), p(0, -2), 1, 1, '-'))
   d.wires = layout(s, d, {}).wires
   assert.equal(d.tiles.get('0,1'), (1 << N) | (1 << S))
   assert.ok(isAttached(layout(s, d, {}), d, 'B'))

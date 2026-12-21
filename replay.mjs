@@ -46,7 +46,7 @@ const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].s
 
 console.log('Recording of', file.level?.title || file.level?.name || 'a level', 'from', file.started)
 if (file.note) console.log('Note:', file.note)
-let state = { tool: 'select', width: 1, spacing: 1, vertical: false },
+let state = { tool: 'select', width: 1, spacing: 1, angle: '|' },
   press = null,
   expect = null,
   shown = ''
@@ -58,7 +58,7 @@ for (const e of file.events) {
   }
   if (e.e === 'state') {
     state = e
-    console.log(t + 'tool ' + e.tool + ' · width ' + e.width + ' · spacing ' + e.spacing + (e.vertical ? ' · vertical' : ''))
+    console.log(t + 'tool ' + e.tool + ' · width ' + e.width + ' · spacing ' + e.spacing + (e.angle ? ' · brush ' + e.angle : ''))
   } else if (e.e === 'key') console.log(t + 'key ' + (e.ctrl ? 'Ctrl+' : '') + (e.shift ? 'Shift+' : '') + e.key)
   else if (e.e === 'down') {
     console.log(t + 'press ' + ['left', 'middle', 'right'][e.button] + ' at ' + e.at.join(', '))
@@ -69,9 +69,9 @@ for (const e of file.events) {
       // Redraw the stroke from the same pointer positions and settings.
       const f = point(...press.at),
         to = point(...e.at)
-      const args = `stroke(board, point(${f.x}, ${f.y}), point(${to.x}, ${to.y}), ${state.width}, ${state.spacing}, ${state.vertical})`
+      const args = `stroke(board, point(${f.x}, ${f.y}), point(${to.x}, ${to.y}), ${state.width}, ${state.spacing}, ${JSON.stringify(state.angle)})`
       try {
-        const paths = stroke(layout(spec, d, lib), f, to, state.width, state.spacing, state.vertical)
+        const paths = stroke(layout(spec, d, lib), f, to, state.width, state.spacing, state.angle)
         expect = paths.length ? paint(d, layout(spec, d, lib), paths) : null
         console.log('           ' + args + ' → ' + paths.length + ' lanes')
       } catch (err) {
