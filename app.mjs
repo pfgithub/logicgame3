@@ -1370,8 +1370,8 @@ function wipePreview(a, p) {
   const changed = changedTiles(d, next)
   a.next = changed.length ? next : null
   // Every tile the erase covers is boxed, whether or not it holds wire, and
-  // so is every tile beside it that loses an arm. The arms that go are
-  // drawn as lines across the result.
+  // so is every tile beside it that loses an arm. Each lane is a line
+  // through its squares, and the other arms that go are drawn too.
   const boxed = new Map([...lanes.flat(), ...changed].map((q) => [key(q), q]))
   const cuts = changed.map((q) => {
     const k = key(q)
@@ -1382,6 +1382,8 @@ function wipePreview(a, p) {
     view: changed.length ? relayout(board, s, next, lib) : null,
     conflicts: [...boxed.values()],
     cuts,
+    // Each lane is drawn as a line through all its squares, erased or not.
+    lines: lanes.click ? [] : lanes.map((q) => [q[0], q.at(-1)]),
     message:
       (changed.length ? 'Release to erase · ' + changed.length + ' wire tiles change' : 'Nothing to erase here') +
       (width > 1 ? ' · ending ' + (straight(strokeEnd) ? 'level' : angleName(strokeEnd)) + ' · R and Shift+R turn the end' : ''),

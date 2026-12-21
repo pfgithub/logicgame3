@@ -836,13 +836,13 @@ test('erasing takes off one part of a T and leaves the rest', () => {
   d = paint(d, layout(s, d, {}), [expand([p(0, 0), p(8, 0)])])
   d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(4, 5), p(4, 0), 1))
   assert.equal(d.tiles.get('4,0'), 7)
-  // Up the branch onto the junction: the branch goes, the row is whole.
-  const up = wipe(d, p(4, 5), p(4, 0), 1)
+  // Up the branch to just below the junction: the branch goes, the row is whole.
+  const up = wipe(d, p(4, 5), p(4, 1), 1)
   assert.equal(up.tiles.get('4,0'), 5)
   for (let y = 1; y <= 5; y++) assert.equal(up.tiles.get('4,' + y), undefined)
   valid(up)
-  // Along the row from the left onto the junction: it turns the corner.
-  const left = wipe(d, p(0, 0), p(4, 0), 1)
+  // Along the row from the left to just before the junction: it turns the corner.
+  const left = wipe(d, p(0, 0), p(3, 0), 1)
   assert.equal(left.tiles.get('4,0'), 3)
   for (let x = 0; x < 4; x++) assert.equal(left.tiles.get(x + ',0'), undefined)
   valid(left)
@@ -851,6 +851,55 @@ test('erasing takes off one part of a T and leaves the rest', () => {
   for (let x = 2; x <= 6; x++) assert.equal(across.tiles.get(x + ',0'), undefined)
   assert.equal(across.tiles.get('4,1'), 10)
   valid(across)
+})
+test('erasing with the stroke that drew a wire takes it away and restores what it joined', () => {
+  // From the recording add4.relay-recording7.json: a wire drawn from beside
+  // the ends of two columns, joining both, then erased the same way back.
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  d = paint(d, layout(s, d, {}), [expand([p(13, 15), p(13, 21)]), expand([p(14, 15), p(14, 20)])])
+  const before = masks(d)
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(13.82, 21.06), p(15.72, 20.98), 1))
+  assert.notDeepEqual(masks(d), before)
+  assert.deepEqual(masks(wipe(d, p(15.82, 20.98), p(14.14, 20.94), 1)), before)
+  // And the same drag as drawn, from its start.
+  assert.deepEqual(masks(wipe(d, p(13.82, 21.06), p(15.72, 20.98), 1)), before)
+})
+test('random strokes erased with the same drag leave the board as it was', () => {
+  let seed = 11
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+  const ri = (a, b) => a + Math.floor(rand() * (b - a + 1))
+  const s = { ins: [], outs: [] }
+  let checked = 0
+  for (let round = 0; round < 40; round++) {
+    let d = empty()
+    for (let k = 0; k < 16; k++) {
+      const args = [p(ri(0, 20) + rand(), ri(0, 20) + rand()), p(ri(0, 20) + rand(), ri(0, 20) + rand()), ri(1, 4), ri(1, 2), angles[ri(0, 7)]]
+      let paths
+      try {
+        paths = stroke(layout(s, d, {}), ...args)
+      } catch {
+        continue
+      }
+      if (paths.click) continue
+      const next = paint(d, layout(s, d, {}), paths)
+      // Only strokes that drew new wire: each lane's ends were empty, and
+      // each tile between empty or a straight wire the lane bridges.
+      const fresh =
+        !paths.trim?.size &&
+        paths.every((q) => {
+          const across = q[0].y === q[1].y ? 10 : 5
+          const at = (t) => d.tiles.get(key(t))
+          return at(q[0]) === undefined && at(q.at(-1)) === undefined && q.every((t) => [undefined, across].includes(at(t)))
+        })
+      if (fresh) {
+        assert.deepEqual(masks(cut(next, reach(...args))), masks(d), JSON.stringify(args))
+        checked++
+      }
+      d = next
+    }
+  }
+  assert.ok(checked > 100, 'enough strokes checked: ' + checked)
 })
 test('erasing leaves wires crossing the lanes, and cuts one channel of a bridge', () => {
   const s = { ins: [], outs: [] }

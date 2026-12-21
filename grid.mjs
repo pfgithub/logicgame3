@@ -1205,7 +1205,8 @@ export function erase(d, keys, axes = new Map()) {
   while (queue.length) {
     const [k, bits] = queue.pop(),
       m = t.get(k)
-    if (m === undefined) continue
+    // A tile reached twice may have nothing left to lose.
+    if (m === undefined || !(m & 15 & bits)) continue
     const left = m & 15 & ~bits
     const whole = !(bits !== 15 && m & bridge && arms(left) >= 2)
     if (whole) t.delete(k)
@@ -1223,12 +1224,12 @@ export function erase(d, keys, axes = new Map()) {
     }
   }
 }
-// Erase along lanes: each arm of a lane's tile that points to the next or
-// last tile of the lane is cut, whether it meets a wire there or is an open
-// end, so wires crossing a lane are left as
-// they are. A bridge loses the whole channel a lane cuts into. A tile left
-// with fewer than two arms goes, as erase takes it, so a lane from the end
-// of a wire to the middle of a T takes that leg off and leaves the rest.
+// Erase along lanes: every tile of a lane with an arm along the lane goes,
+// and a bridge loses only its channel along the lane, so wires crossing a
+// lane are left as they are. A wire beside an erased tile keeps an open end,
+// or loses that arm if it has more than two, so erasing with the stroke that
+// drew a wire takes it away and leaves what it joined as it was. To take one
+// leg off a T, stop on the tile before the junction.
 // A click, with no lanes to run along, erases the tiles under the brush.
 export function cut(d, paths) {
   const tiles = d.tiles.copy(),
@@ -1237,48 +1238,19 @@ export function cut(d, paths) {
     erase(next, new Set(paths.flat().map(key)))
     return next
   }
-  const lost = new Map()
-  const drop = (k, bit) => lost.set(k, (lost.get(k) || 0) | bit)
-  for (const path of paths)
-    for (let t = 1; t < path.length; t++) {
-      const p = path[t - 1],
-        q = path[t],
-        i = dirs.findIndex((v) => v.x === q.x - p.x && v.y === q.y - p.y),
-        o = (i + 2) % 4,
-        m = tiles.get(key(p)),
-        n = tiles.get(key(q))
-      // An open end pointing along the lane goes with it too.
-      if (m !== undefined && m & (1 << i)) drop(key(p), 1 << i)
-      if (n !== undefined && n & (1 << o)) drop(key(q), 1 << o)
+  const keys = new Set(),
+    axes = new Map()
+  for (const path of paths) {
+    const along = paths.vertical ? 10 : 5
+    for (const p of path) {
+      const k = key(p),
+        m = tiles.get(k)
+      if (m === undefined || !(m & along)) continue
+      keys.add(k)
+      if (m & bridge) axes.set(k, along)
     }
-  const gone = new Set(),
-    todo = [...lost.keys()]
-  while (todo.length) {
-    const k = todo.pop(),
-      m = tiles.get(k),
-      bits = lost.get(k)
-    if (m === undefined || gone.has(k)) continue
-    let left = m & 15 & ~bits
-    // A bridge's channels are separate wires: cutting one arm takes both,
-    // and the wire beyond the other one loses its arm back.
-    if (m & bridge)
-      for (const ch of [5, 10])
-        if (bits & ch && left & ch) {
-          const p = unpack(k)
-          for (let i = 0; i < 4; i++)
-            if (left & ch & (1 << i)) {
-              const q = key(step(p, i))
-              if (tiles.has(q)) {
-                drop(q, 1 << ((i + 2) % 4))
-                todo.push(q)
-              }
-            }
-          left &= ~ch
-        }
-    tiles.set(k, left | (m & bridge && arms(left) === 4 ? bridge : 0))
-    if (arms(left) < 2) gone.add(k)
   }
-  if (gone.size) erase(next, gone)
+  erase(next, keys, axes)
   return next
 }
 // The tiles of one port or part, read from the record its layout keeps.

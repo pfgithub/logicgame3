@@ -574,13 +574,19 @@ export function render(
     }
     if (preview.error) for (const b of frames) if (b.depth === 1) frameRect(b, color + '18')
     for (const c of preview.conflicts || []) rect(g, c.x - 0.47, c.y - 0.47, 0.94, 0.94, 0.1, '#e3424233', '#e34242', 0.09)
-    // An erase draws the arms it takes off as red lines.
-    if (preview.cuts?.length) {
+    // An erase draws its lanes, and the arms it takes off, as red lines.
+    if (preview.cuts?.length || preview.lines?.length) {
       g.save()
       g.strokeStyle = '#e34242'
       g.lineWidth = 0.14
       g.lineCap = 'round'
-      for (const c of preview.cuts) {
+      g.beginPath()
+      for (const [a, b] of preview.lines || []) {
+        g.moveTo(a.x, a.y)
+        g.lineTo(b.x, b.y)
+      }
+      g.stroke()
+      for (const c of preview.cuts || []) {
         if (!c.arms) continue
         g.beginPath()
         for (let i = 0; i < 4; i++)
