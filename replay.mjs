@@ -58,7 +58,7 @@ for (const e of file.events) {
   }
   if (e.e === 'state') {
     state = e
-    console.log(t + 'tool ' + e.tool + ' · width ' + e.width + ' · spacing ' + e.spacing + (e.angle ? ' · brush ' + e.angle : ''))
+    console.log(t + 'tool ' + e.tool + ' · width ' + e.width + ' · spacing ' + e.spacing + (e.angle ? ' · brush ' + e.angle : '') + (e.end && e.end !== e.angle ? ' · ending ' + e.end : ''))
   } else if (e.e === 'key') console.log(t + 'key ' + (e.ctrl ? 'Ctrl+' : '') + (e.shift ? 'Shift+' : '') + e.key)
   else if (e.e === 'down') {
     console.log(t + 'press ' + ['left', 'middle', 'right'][e.button] + ' at ' + e.at.join(', '))
@@ -69,9 +69,9 @@ for (const e of file.events) {
       // Redraw the stroke from the same pointer positions and settings.
       const f = point(...press.at),
         to = point(...e.at)
-      const args = `stroke(board, point(${f.x}, ${f.y}), point(${to.x}, ${to.y}), ${state.width}, ${state.spacing}, ${JSON.stringify(state.angle)})`
+      const args = `stroke(board, point(${f.x}, ${f.y}), point(${to.x}, ${to.y}), ${state.width}, ${state.spacing}, ${JSON.stringify(state.angle)}${state.end && state.end !== state.angle ? ', ' + JSON.stringify(state.end) : ''})`
       try {
-        const paths = stroke(layout(spec, d, lib), f, to, state.width, state.spacing, state.angle)
+        const paths = stroke(layout(spec, d, lib), f, to, state.width, state.spacing, state.angle, state.end ?? state.angle)
         expect = paths.length ? paint(d, layout(spec, d, lib), paths) : null
         console.log('           ' + args + ' → ' + paths.length + ' lanes')
       } catch (err) {

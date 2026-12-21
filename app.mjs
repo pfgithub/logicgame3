@@ -162,8 +162,10 @@ let s,
   tool = 'select',
   width = 1,
   spacing = 1,
-  // The brush's angle, which only R turns.
+  // The brush's angle, which only R turns, and while drawing, the angle the
+  // stroke ends at, which R turns then.
   strokeAngle = '|',
+  strokeEnd = '|',
   size = pitch,
   cx = 0,
   cy = 0
@@ -979,7 +981,7 @@ function redraw() {
   }
   if (recording) {
     // What the player saw: the settings, the brush, and any preview.
-    record({ e: 'state', tool, width, spacing, angle: strokeAngle })
+    record({ e: 'state', tool, width, spacing, angle: strokeAngle, ...(drag?.stroke ? { end: strokeEnd } : {}) })
     record({ e: 'brush', cells: brush ? brush.map((q) => [q.x, q.y]) : null })
     record({
       e: 'preview',
@@ -1221,14 +1223,18 @@ function strokePreview(a, p) {
   preview = { cells: [] }
   let paths = null
   try {
-    paths = stroke(board, a.f, p, width, spacing, strokeAngle)
+    paths = stroke(board, a.f, p, width, spacing, strokeAngle, strokeEnd)
     if (!paths.length) {
       preview = null
       return
     }
     const n = paths.length - paths.filter((q) => q.extends).length
     preview.cells = paths.flat()
-    preview.message = 'Release to draw ' + plural(n) + ' · 1–9 width · Shift+1–9 spacing'
+    preview.message =
+      'Release to draw ' +
+      plural(n) +
+      (n > 1 ? ' · ending ' + (straight(strokeEnd) ? 'level' : angleName(strokeEnd)) + ' · R and Shift+R turn the end' : '') +
+      ' · 1–9 width · Shift+1–9 spacing'
     const next = paint(d, board, paths)
     const candidate = relayout(board, s, next, lib)
     preview.next = next
@@ -1301,6 +1307,13 @@ function brushCells() {
 function brushKey(f) {
   return f ? Math.round(f.x * 10) + ',' + Math.round(f.y * 10) : ''
 }
+// While drawing, R turns the angle the stroke ends at. Either straight angle
+// ends the lanes level, so the one along the lanes is passed over.
+function turnEnd(a, by) {
+  const along = cursor && Math.abs(cursor.y - drag.f.y) > Math.abs(cursor.x - drag.f.x) ? '|' : '-'
+  const next = turnBrush(a, spacing, by)
+  return next === along ? turnBrush(next, spacing, by) : next
+}
 const angleNames = {
   '|': 'upright',
   '/|': 'steep /',
@@ -1311,9 +1324,10 @@ const angleNames = {
   '\\': '\\',
   '\\|': 'steep \\',
 }
+const angleName = (a) => angleNames[spacing > 1 ? a : a[0]]
 function wireGuide() {
   const n = plural(width) + (spacing > 1 ? ' ' + spacing + ' apart' : ''),
-    angle = width > 1 ? ' · brush ' + angleNames[spacing > 1 ? strokeAngle : strokeAngle[0]] : ''
+    angle = width > 1 ? ' · brush ' + angleName(strokeAngle) : ''
   return (
     'Drag to draw ' +
     n +
@@ -1928,6 +1942,7 @@ canvas.onpointerdown = (e) => {
     return
   } else if (tool === 'wire') {
     drag = { p, f: (cursor = exact(e)), stroke: true }
+    strokeEnd = strokeAngle
   } else {
     const pos = mouse(e)
     const hs = handles(),
@@ -2043,7 +2058,7 @@ function controls() {
     html =
       item(['Shift'], drag.cut ? 'Hold to stretch wires' : 'Stretching wires', !drag.cut) +
       item(['Esc'], 'Cancel')
-  else if (drag?.stroke) html = item(['1–9'], 'Width') + item(['Shift', '1–9'], 'Spacing') + item(['R'], 'Turn') + item(['Esc'], 'Cancel')
+  else if (drag?.stroke) html = item(['1–9'], 'Width') + item(['Shift', '1–9'], 'Spacing') + item(['R'], 'Turn end') + item(['Esc'], 'Cancel')
   el.hidden = !html
   if (el.innerHTML !== html) el.innerHTML = html
 }
@@ -2454,7 +2469,8 @@ window.onkeydown = (e) => {
   // Shift how far apart, and R and Shift+R turn the brush.
   if (tool === 'wire' && (/^Digit[1-9]$/.test(e.code) || k === 'r') && !ctrl && !e.altKey) {
     e.preventDefault()
-    if (k === 'r') strokeAngle = turnBrush(strokeAngle, spacing, e.shiftKey ? -1 : 1)
+    if (k === 'r' && drag?.stroke) strokeEnd = turnEnd(strokeEnd, e.shiftKey ? -1 : 1)
+    else if (k === 'r') strokeAngle = turnBrush(strokeAngle, spacing, e.shiftKey ? -1 : 1)
     else if (e.shiftKey) $('spacing').value = spacing = +e.code.slice(5)
     else $('lanes').value = width = +e.code.slice(5)
     if (drag?.stroke && cursor) strokePreview(drag, cursor)
