@@ -888,6 +888,17 @@ test('erasing follows the brush angle and the end angle', () => {
   for (let y = 0; y < 4; y++) assert.equal(click.tiles.get('5,' + y), undefined)
   valid(click)
 })
+test('erasing takes short wires whose open ends point along the lanes', () => {
+  // From the recording add4.relay-recording4.json: four one-tile stubs at
+  // 22 and four at 27, with nothing between, erased in one drag.
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(22, 20.5), p(22, 20.5), 4))
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(27, 20.5), p(27, 20.5), 4))
+  assert.equal([...d.tiles.cells()].length, 8)
+  const e = wipe(d, p(27.07, 20.52), p(21.85, 20.6), 4)
+  assert.equal([...e.tiles.cells()].length, 0)
+})
 test('random erase strokes always leave valid wires', () => {
   let seed = 7
   const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)

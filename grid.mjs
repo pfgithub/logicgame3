@@ -1223,8 +1223,9 @@ export function erase(d, keys, axes = new Map()) {
     }
   }
 }
-// Erase along lanes: each link between neighbouring tiles of a lane that
-// runs the way the lane goes is cut, so wires crossing a lane are left as
+// Erase along lanes: each arm of a lane's tile that points to the next or
+// last tile of the lane is cut, whether it meets a wire there or is an open
+// end, so wires crossing a lane are left as
 // they are. A bridge loses the whole channel a lane cuts into. A tile left
 // with fewer than two arms goes, as erase takes it, so a lane from the end
 // of a wire to the middle of a T takes that leg off and leaves the rest.
@@ -1246,9 +1247,9 @@ export function cut(d, paths) {
         o = (i + 2) % 4,
         m = tiles.get(key(p)),
         n = tiles.get(key(q))
-      if (m === undefined || n === undefined || !(m & (1 << i)) || !(n & (1 << o))) continue
-      drop(key(p), 1 << i)
-      drop(key(q), 1 << o)
+      // An open end pointing along the lane goes with it too.
+      if (m !== undefined && m & (1 << i)) drop(key(p), 1 << i)
+      if (n !== undefined && n & (1 << o)) drop(key(q), 1 << o)
     }
   const gone = new Set(),
     todo = [...lost.keys()]
