@@ -890,7 +890,13 @@ function check(board, paths) {
     reach.get(id).push({ j, p, designed })
   }
   const dirOf = (p, q) => dirs.findIndex((v) => v.x === q.x - p.x && v.y === q.y - p.y)
-  const tips = new Set(paths.filter((q) => q.length > 1).flatMap((q) => [key(q[0]), key(q.at(-1))]))
+  const tips = new Set(
+    paths
+      .filter((q) => q.length > 1)
+      .flatMap((q) => [q[0], q.at(-1)])
+      .filter((p) => isWire(board.cells.get(key(p))) && !(board.cells.get(key(p)).mask & bridge))
+      .map(key),
+  )
   // A new tile joins any wire whose open end points at it, and the arms of
   // a new end or a clicked tile join a wire they go on into. Lanes join
   // other wires only at their ends, so an open end pointing at the middle of
@@ -901,8 +907,9 @@ function check(board, paths) {
         n = board.cells.get(key(q)),
         o = (k + 2) % 4
       if (!isWire(n) || trim.has(key(q)) || own.some((r) => equal(r, q))) continue
-      // A wire a lane starts or ends on drops its arms into trimmed tiles.
-      if (trim.has(key(p)) && tips.has(key(q)) && !(out & (1 << k))) continue
+      // A wire a lane starts or ends on drops its other arms into empty
+      // tiles, so a lane passing its open end does not join it.
+      if (tips.has(key(q)) && !(out & (1 << k))) continue
       if (!(n.mask & (1 << o) || out & (1 << k))) continue
       if (mid) conflicts.set(key(p), p)
       else touch(net(q, o), j, p, false)

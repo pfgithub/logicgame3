@@ -700,6 +700,23 @@ test('a lane ending on a tile the stroke trims reaches past it, and is refused i
   // 16,11 ends on.
   assert.throws(() => stroke(board, p(16.5, 11.7), p(16.5, 9.7), 4, 1, '\\'), /join each other/)
 })
+test('a diagonal brush on the staggered ends of a bundle turns it, passing the ends beside each lane', () => {
+  // From the recording add4.relay-recording1.json: four wires running right
+  // and ending along a /, turned down from those ends with the same brush.
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(14, 31.5), p(29.5, 31.5), 4, 1, '|', '/'))
+  assert.deepEqual([30, 31, 32, 33].map((y) => d.tiles.get(31 - (y - 30) + ',' + y)), [5, 5, 5, 5])
+  const board = layout(s, d, {})
+  const paths = stroke(board, p(29.44, 31.92), p(29.12, 36.28), 4, 1, '/')
+  const next = paint(d, board, paths)
+  // Each wire turns down at its end, nested, with no bridges.
+  assert.deepEqual([30, 31, 32, 33].map((y) => next.tiles.get(31 - (y - 30) + ',' + y)), [6, 6, 6, 6])
+  assert.equal([...next.tiles.cells()].filter(([, , m]) => m & 16).length, 0)
+  const nets = tileNets(next.tiles)
+  for (let j = 0; j < 4; j++) assert.equal(nets(14, 30 + j, 0), nets(31 - j, 34, 1))
+  assert.equal(new Set([0, 1, 2, 3].map((j) => nets(14, 30 + j, 0))).size, 4)
+})
 test('R turns the brush through every angle, and the diagonals are one at spacing 1', () => {
   let a = '|'
   const seen = []
