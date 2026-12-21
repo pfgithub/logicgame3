@@ -972,7 +972,10 @@ function fail(message, cells, paths) {
   e.paths = paths
   return e
 }
-function plan(board, f, pointer, n, spacing, angle, ending = angle) {
+// The lanes of a stroke, drawn or erased: from each brush tile straight the
+// way the drag mostly goes, to a second brush at the pointer. A click gives
+// the brush tiles alone, with the axis a lone tile lies along.
+export function reach(f, pointer, n, spacing = 1, angle = '|', ending = angle) {
   const h = point(Math.round(f.x), Math.round(f.y)),
     to = point(Math.round(pointer.x), Math.round(pointer.y))
   // Which way a drag mostly goes, from the pointer's exact position.
@@ -987,15 +990,12 @@ function plan(board, f, pointer, n, spacing, angle, ending = angle) {
   const starts = brush(f, n, spacing, a),
     C = (p) => (vertical ? p.y : p.x),
     end = vertical ? to.y : to.x
-  // A click without a drag puts down the brush itself: one straight tile
-  // per lane.
   if (!moved || end === C(h)) {
     const click = starts.map((q) => [q])
     click.axis = straight(a) ? (a === '-' ? 10 : 5) : axisOf(a, spacing)
+    click.click = true
     return click
   }
-  const tiles = (p) => board.cells.get(key(p)),
-    plain = (w) => w?.kind === 'wire' && !w.inside
   // The lanes end on a second brush at the pointer, at the angle the stroke
   // ends at: straight ends them level, a diagonal staggers them, so a
   // stroke ending at the angle it started at draws lanes of equal length.
@@ -1014,8 +1014,18 @@ function plan(board, f, pointer, n, spacing, angle, ending = angle) {
   const dir = Math.sign(end - C(h)) || Math.sign(ends[0] - C(starts[0]))
   // Every lane runs the way of the drag, so a lane waits for the drag to
   // pass its end of the brush.
-  const short = starts.filter((s, j) => Math.sign(ends[j] - C(s)) !== dir)
-  if (short.length) throw fail('Drag past the end of the brush.', short, lanes)
+  lanes.short = starts.filter((s, j) => Math.sign(ends[j] - C(s)) !== dir)
+  Object.assign(lanes, { starts, vertical, across })
+  return lanes
+}
+function plan(board, f, pointer, n, spacing, angle, ending = angle) {
+  const lanes = reach(f, pointer, n, spacing, angle, ending)
+  if (lanes.click) return lanes
+  const { starts, vertical, across } = lanes
+  const C = (p) => (vertical ? p.y : p.x)
+  const tiles = (p) => board.cells.get(key(p)),
+    plain = (w) => w?.kind === 'wire' && !w.inside
+  if (lanes.short.length) throw fail('Drag past the end of the brush.', lanes.short, lanes)
   const bridged = starts.filter((s) => plain(tiles(s)) && tiles(s).mask & bridge)
   if (bridged.length) throw fail('A wire cannot start on a bridge.', bridged, lanes)
   // Where a lane leaves a wire running across it, the rest of that wire
@@ -1212,6 +1222,63 @@ export function erase(d, keys, axes = new Map()) {
       else if (!whole) queue.push([q, n & bridge ? (i % 2 ? 10 : 5) : 15])
     }
   }
+}
+// Erase along lanes: each link between neighbouring tiles of a lane that
+// runs the way the lane goes is cut, so wires crossing a lane are left as
+// they are. A bridge loses the whole channel a lane cuts into. A tile left
+// with fewer than two arms goes, as erase takes it, so a lane from the end
+// of a wire to the middle of a T takes that leg off and leaves the rest.
+// A click, with no lanes to run along, erases the tiles under the brush.
+export function cut(d, paths) {
+  const tiles = d.tiles.copy(),
+    next = { ...d, tiles }
+  if (paths.click) {
+    erase(next, new Set(paths.flat().map(key)))
+    return next
+  }
+  const lost = new Map()
+  const drop = (k, bit) => lost.set(k, (lost.get(k) || 0) | bit)
+  for (const path of paths)
+    for (let t = 1; t < path.length; t++) {
+      const p = path[t - 1],
+        q = path[t],
+        i = dirs.findIndex((v) => v.x === q.x - p.x && v.y === q.y - p.y),
+        o = (i + 2) % 4,
+        m = tiles.get(key(p)),
+        n = tiles.get(key(q))
+      if (m === undefined || n === undefined || !(m & (1 << i)) || !(n & (1 << o))) continue
+      drop(key(p), 1 << i)
+      drop(key(q), 1 << o)
+    }
+  const gone = new Set(),
+    todo = [...lost.keys()]
+  while (todo.length) {
+    const k = todo.pop(),
+      m = tiles.get(k),
+      bits = lost.get(k)
+    if (m === undefined || gone.has(k)) continue
+    let left = m & 15 & ~bits
+    // A bridge's channels are separate wires: cutting one arm takes both,
+    // and the wire beyond the other one loses its arm back.
+    if (m & bridge)
+      for (const ch of [5, 10])
+        if (bits & ch && left & ch) {
+          const p = unpack(k)
+          for (let i = 0; i < 4; i++)
+            if (left & ch & (1 << i)) {
+              const q = key(step(p, i))
+              if (tiles.has(q)) {
+                drop(q, 1 << ((i + 2) % 4))
+                todo.push(q)
+              }
+            }
+          left &= ~ch
+        }
+    tiles.set(k, left | (m & bridge && arms(left) === 4 ? bridge : 0))
+    if (arms(left) < 2) gone.add(k)
+  }
+  if (gone.size) erase(next, gone)
+  return next
 }
 // The tiles of one port or part, read from the record its layout keeps.
 export function ownedBy(board, owner) {

@@ -27,9 +27,9 @@ import {
   turnBrush,
   straight,
   axisOf,
-  centred,
+  reach,
   paint,
-  erase,
+  cut,
   patch,
   place,
   side,
@@ -674,9 +674,9 @@ on(
     modal(
       'Workbench controls',
       `
-<p>Click a switch to toggle it. Drag parts to move them, and right-drag to erase wires. Wires join inputs and outputs they touch.</p>
+<p>Click a switch to toggle it. Drag parts to move them; press W for the Wire tool to draw and erase wires. Wires join inputs and outputs they touch.</p>
 <p>Box-select on empty space. Shift adds or removes items. Drag the blue + handle to repeat. Hold Shift to vary gaps or type a count. Alt-drag duplicates. Select a lamp and pull its corners to resize its area.</p>
-<p>Press W for the Wire tool. Drag any way to draw straight wires from the brush centred on the pointer: 1–9 set how many, Shift+1–9 how far apart, and R and Shift+R turn the brush through upright, diagonal and flat. Each lane starts on its brush tile: on a wire's end it carries the wire on or turns it, and on the middle of a wire it branches off. A diagonal brush turns a bundle with its lanes nested. Esc returns to Select. Right-click to probe a signal. Double-click to inspect a chip. Space-drag pans and scrolling zooms.</p>
+<p>Press W for the Wire tool. Drag any way to draw straight wires from the brush centred on the pointer: 1–9 set how many, Shift+1–9 how far apart, and R and Shift+R turn the brush through upright, diagonal and flat. Each lane starts on its brush tile: on a wire's end it carries the wire on or turns it, and on the middle of a wire it branches off. A diagonal brush turns a bundle with its lanes nested. Right-drag erases along the same lanes, cutting only links that run along them, so it can take one leg off a T; a right-click erases the tiles under the brush. Esc returns to Select, where right-click probes a signal. Double-click to inspect a chip. Space-drag pans and scrolling zooms.</p>
 <p>Found something wrong? Press the record button at the top, show the problem, and press it again to save a file to attach to your report.</p>
 <p>The timeline follows your edits. Run tests to save a passing design. Open Settings to change keys and themes.</p><button id="showSettings" class="primary">Keyboard settings</button>`,
     ) || on('showSettings', settings),
@@ -981,7 +981,7 @@ function redraw() {
   }
   if (recording) {
     // What the player saw: the settings, the brush, and any preview.
-    record({ e: 'state', tool, width, spacing, angle: strokeAngle, ...(drag?.stroke ? { end: strokeEnd } : {}) })
+    record({ e: 'state', tool, width, spacing, angle: strokeAngle, ...(drag?.stroke || drag?.wipe ? { end: strokeEnd } : {}) })
     record({ e: 'brush', cells: brush ? brush.map((q) => [q.x, q.y]) : null })
     record({
       e: 'preview',
@@ -993,7 +993,7 @@ function redraw() {
   }
   $('record').classList.toggle('recording', !!recording)
   render(canvas, {
-    board: (stretching && drag.view) || (drag?.stroke && preview?.view) || lifted || board,
+    board: (stretching && drag.view) || ((drag?.stroke || drag?.wipe) && preview?.view) || lifted || board,
     gpu,
     stamp: bits + ':' + time,
     vm,
@@ -1083,7 +1083,7 @@ function redraw() {
       ? selection.size + ' tiles selected · Drag to move'
       : {
           pan: 'Drag to pan',
-          select: 'Drag to move · Click a switch to flip it · Right-drag to erase · W draws wires',
+          select: 'Drag to move · Click a switch to flip it · W draws and erases wires',
           wire: wireGuide(),
           place: stamp?.sticky
             ? 'Click to place · Esc to stop · R rotate · X mirror'
@@ -1239,9 +1239,12 @@ function strokePreview(a, p) {
     const candidate = relayout(board, s, next, lib)
     preview.next = next
     preview.ghost = true
-    // A turn that drops wires shows the board without them.
-    if (paths.trim?.size) preview.view = candidate
-    preview.cells = preview.cells.map((q) => candidate.cells.get(key(q))).filter(Boolean)
+    // The board shows the stroke's whole result, with every tile it changes
+    // drawn over it, on the lanes or beside them.
+    preview.view = candidate
+    preview.cells = changedTiles(d, next)
+      .map((q) => candidate.cells.get(key(q)))
+      .filter(Boolean)
   } catch (e) {
     preview.error = e.message
     // A refused stroke still shows its lanes, drawn as if it went ahead, with
@@ -1359,44 +1362,32 @@ function inspectClick(p) {
     commit(next)
   }
 }
-// In the Wire tool a right-drag erases as many lanes as a stroke draws:
-// the rows or columns the brush covers, or lanes centred on the pointer
-// across a straight brush's own line. Rows serve a drag along x, columns
-// one along y.
-function eraseLanes(f) {
-  const b = strokeBrush(f, width, spacing, strokeAngle)
-  const lanes = (vertical) => {
-    const list = [...new Set(b.map((q) => (vertical ? q.x : q.y)))]
-    return list.length === width ? list.sort((u, v) => u - v) : centred(vertical ? f.x : f.y, width, spacing)
+// In the Wire tool a right-drag erases with the same lanes a stroke would
+// draw, cutting only the links that run along them.
+function wipePreview(a, p) {
+  const next = cut(d, reach(a.f, p, width, spacing, strokeAngle, strokeEnd))
+  const changed = changedTiles(d, next)
+  a.next = changed.length ? next : null
+  if (!changed.length) {
+    preview = { cells: [], message: 'Nothing to erase here' }
+    return
   }
-  return { rows: lanes(false), cols: lanes(true) }
-}
-function sweep(p) {
-  const a = drag.last
-  const steps = Math.max(Math.abs(a.x - p.x), Math.abs(a.y - p.y)),
-    across = Math.abs(p.x - a.x) >= Math.abs(p.y - a.y)
-  // Lanes wait for the drag to show which way it goes.
-  for (let i = drag.lanes && !steps ? 1 : 0; i <= steps; i++) {
-    const f = steps ? i / steps : 0
-    const q = point(Math.round(a.x + (p.x - a.x) * f), Math.round(a.y + (p.y - a.y) * f))
-    // With lanes, each step erases one tile on every lane.
-    const cells = !drag.lanes
-      ? [q]
-      : across
-        ? drag.lanes.rows.map((y) => point(q.x, y))
-        : drag.lanes.cols.map((x) => point(x, q.y))
-    for (const c of cells) {
-      const k = key(c)
-      if (!d.tiles.has(k)) continue
-      drag.keys.add(k)
-      if (d.tiles.get(k) & bridge && steps) drag.axes.set(k, across ? 5 : 10)
-    }
-  }
-  drag.last = p
+  const view = relayout(board, s, next, lib)
   preview = {
-    cells: [...drag.keys].map(unpack),
-    error: drag.keys.size ? 'Erase ' + drag.keys.size + ' wire tiles' : '',
+    cells: [],
+    view,
+    conflicts: changed,
+    message:
+      'Release to erase · ' +
+      changed.length +
+      ' wire tiles change' +
+      (width > 1 ? ' · ending ' + (straight(strokeEnd) ? 'level' : angleName(strokeEnd)) + ' · R and Shift+R turn the end' : ''),
   }
+}
+// The tiles whose wire differs between two designs.
+function changedTiles(a, b) {
+  const keys = new Set([...a.tiles.cells(), ...b.tiles.cells()].map(([x, y]) => x + ',' + y))
+  return [...keys].filter((k) => a.tiles.get(k) !== b.tiles.get(k)).map(unpack)
 }
 canvas.ondragover = (e) => {
   e.preventDefault()
@@ -1907,17 +1898,15 @@ canvas.onpointerdown = (e) => {
   notice()
   if (e.button === 3) return back()
   if (e.button === 2) {
-    // Right-drag erases wire tiles. A right-click without moving opens the menu.
+    // In Wire a right-drag or right-click erases; elsewhere a right-click
+    // opens the menu.
     if (stamp || tool === 'zone') choose('select')
-    else
-      drag = {
-        erase: true,
-        right: mouse(e),
-        last: p,
-        keys: new Set(),
-        axes: new Map(),
-        lanes: tool === 'wire' && (width > 1 || spacing > 1) ? eraseLanes(exact(e)) : null,
-      }
+    else if (tool === 'wire') {
+      drag = { p, f: (cursor = exact(e)), wipe: true }
+      strokeEnd = strokeAngle
+      wipePreview(drag, cursor)
+      draw()
+    } else drag = { menu: true }
     return
   }
   if (e.button === 1 || tool === 'pan' || spaceHeld) {
@@ -2020,23 +2009,18 @@ canvas.onpointermove = (e) => {
     if (!equal(p, drag.p)) drag.moved = true
     setCut(!e.shiftKey)
   }
-  if (drag?.right && !drag.moved) {
-    const a = mouse(e)
-    if (Math.hypot(a.x - drag.right.x, a.y - drag.right.y) < 5) return
-    drag.moved = true
-    sweep(drag.last)
-  }
   const was = cursor
   cursor = exact(e)
-  if (tool === 'wire' && (!drag || drag.stroke) && brushKey(was) !== brushKey(cursor)) {
+  if (tool === 'wire' && (!drag || drag.stroke || drag.wipe) && brushKey(was) !== brushKey(cursor)) {
     hover = p
-    if (drag) strokePreview(drag, cursor)
+    if (drag?.wipe) wipePreview(drag, cursor)
+    else if (drag) strokePreview(drag, cursor)
     return draw()
   }
   if (hover && equal(hover, p) && !e.shiftKey) return
   hover = p
   if (drag?.zone) return draw()
-  if (drag?.erase) sweep(p)
+  if (drag?.wipe) wipePreview(drag, cursor)
   else if (drag?.repeat) repeatPreview(drag, p, e.shiftKey)
   else if (drag?.stretch && !drag.cut) stretchPreview(drag, p)
   else if (stamp || drag?.part) placement(p)
@@ -2185,14 +2169,14 @@ canvas.onpointerup = (e) => {
     }
     return assignArea(bounds([a.zone, p]))
   }
-  if (a.erase && !a.moved) {
+  if (a.menu) {
     preview = null
     return menu(e)
   }
-  if (a.erase && a.keys.size) {
-    const next = { ...d, tiles: d.tiles.copy() }
-    erase(next, a.keys, a.axes)
-    commit(next)
+  if (a.wipe) {
+    wipePreview(a, cursor || exact(e))
+    preview = null
+    if (a.next) commit(a.next)
   } else if (a.box && marquee) {
     const keys = new Set([...board.cells.within(marquee)].map(key))
     selection = new Set([...(a.add ? selection : []), ...layerPatch(keys).chosen])
@@ -2469,11 +2453,12 @@ window.onkeydown = (e) => {
   // Shift how far apart, and R and Shift+R turn the brush.
   if (tool === 'wire' && (/^Digit[1-9]$/.test(e.code) || k === 'r') && !ctrl && !e.altKey) {
     e.preventDefault()
-    if (k === 'r' && drag?.stroke) strokeEnd = turnEnd(strokeEnd, e.shiftKey ? -1 : 1)
+    if (k === 'r' && (drag?.stroke || drag?.wipe)) strokeEnd = turnEnd(strokeEnd, e.shiftKey ? -1 : 1)
     else if (k === 'r') strokeAngle = turnBrush(strokeAngle, spacing, e.shiftKey ? -1 : 1)
     else if (e.shiftKey) $('spacing').value = spacing = +e.code.slice(5)
     else $('lanes').value = width = +e.code.slice(5)
     if (drag?.stroke && cursor) strokePreview(drag, cursor)
+    if (drag?.wipe && cursor) wipePreview(drag, cursor)
     return draw()
   }
   if (drag) return

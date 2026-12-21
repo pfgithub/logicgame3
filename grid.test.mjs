@@ -21,6 +21,8 @@ import {
   expand,
   angles,
   turnBrush,
+  cut,
+  reach,
 } from './grid.mjs'
 import { compile, verify } from './engine.mjs'
 import { byId } from './levels.mjs'
@@ -801,4 +803,106 @@ test('a lane started beside a pin turns into it, and its far end goes straight o
   assert.deepEqual(f.tiles.toJSON(), { '1,-1': 5, '2,-1': 5, '3,-1': 5, '4,-1': 5 })
   const g = paint(d, layout(s, d, {}), lanes([p(0, 2), p(0, 4)], 1))
   assert.deepEqual(g.tiles.toJSON(), { '0,2': 10, '0,3': 10, '0,4': 10 })
+})
+
+// An erase stroke: the lanes a stroke would draw, cut instead.
+const wipe = (d, ...a) => cut(d, reach(...a))
+const masks = (d) => Object.fromEntries([...d.tiles.cells()].map(([x, y, m]) => [x + ',' + y, m]))
+// Every arm goes into a tile that arms back, or into empty space.
+function valid(d) {
+  for (const [x, y, m] of d.tiles.cells()) {
+    assert.ok([0, 1, 2, 3].filter((i) => m & (1 << i)).length >= 2, x + ',' + y + ' has two arms')
+    for (let i = 0; i < 4; i++) {
+      if (!(m & (1 << i))) continue
+      const n = d.tiles.get(x + [1, 0, -1, 0][i] + ',' + (y + [0, 1, 0, -1][i]))
+      if (n !== undefined) assert.ok(n & (1 << ((i + 2) % 4)), x + ',' + y + ' arm ' + i + ' is met')
+    }
+  }
+}
+test('erasing along a wire takes the tiles from where the drag starts to where it ends', () => {
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  d = paint(d, layout(s, d, {}), [expand([p(0, 0), p(9, 0)])])
+  const e = wipe(d, p(3, 0), p(6, 0), 1)
+  assert.deepEqual(Object.keys(masks(e)).sort(), ['0,0', '1,0', '2,0', '7,0', '8,0', '9,0'].sort())
+  assert.equal(e.tiles.get('2,0'), 5)
+  assert.equal(e.tiles.get('7,0'), 5)
+  valid(e)
+})
+test('erasing takes off one part of a T and leaves the rest', () => {
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  // A row from 0 to 8 with a branch down from 4,0 to 4,5.
+  d = paint(d, layout(s, d, {}), [expand([p(0, 0), p(8, 0)])])
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(4, 5), p(4, 0), 1))
+  assert.equal(d.tiles.get('4,0'), 7)
+  // Up the branch onto the junction: the branch goes, the row is whole.
+  const up = wipe(d, p(4, 5), p(4, 0), 1)
+  assert.equal(up.tiles.get('4,0'), 5)
+  for (let y = 1; y <= 5; y++) assert.equal(up.tiles.get('4,' + y), undefined)
+  valid(up)
+  // Along the row from the left onto the junction: it turns the corner.
+  const left = wipe(d, p(0, 0), p(4, 0), 1)
+  assert.equal(left.tiles.get('4,0'), 3)
+  for (let x = 0; x < 4; x++) assert.equal(left.tiles.get(x + ',0'), undefined)
+  valid(left)
+  // Across the junction: the row goes, and the branch keeps an open end.
+  const across = wipe(d, p(2, 0), p(6, 0), 1)
+  for (let x = 2; x <= 6; x++) assert.equal(across.tiles.get(x + ',0'), undefined)
+  assert.equal(across.tiles.get('4,1'), 10)
+  valid(across)
+})
+test('erasing leaves wires crossing the lanes, and cuts one channel of a bridge', () => {
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  d = paint(d, layout(s, d, {}), [expand([p(0, 0), p(8, 0)]), expand([p(0, 1), p(8, 1)])])
+  d = paint(d, layout(s, d, {}), [expand([p(4, -3), p(4, 4)])])
+  assert.equal(d.tiles.get('4,0'), 31)
+  // Two lanes along the rows: the column across them stays whole.
+  const rows = wipe(d, p(1, 0.5), p(7, 0.5), 2)
+  for (let y = -3; y <= 4; y++) assert.equal(rows.tiles.get('4,' + y), 10, 'column at ' + y)
+  for (let x = 1; x <= 7; x++) if (x !== 4) assert.equal(rows.tiles.get(x + ',0'), undefined)
+  valid(rows)
+  // Up the column, ending on the bridge of row 0: row 1's bridge goes on
+  // the way, and row 0's bridge loses its vertical channel, beyond too.
+  const col = wipe(d, p(4, 4), p(4, 0), 1)
+  assert.equal(col.tiles.get('4,0'), 5)
+  assert.equal(col.tiles.get('4,1'), 5)
+  assert.equal(col.tiles.get('4,-1'), undefined)
+  assert.equal(col.tiles.get('4,-2'), 10)
+  valid(col)
+})
+test('erasing follows the brush angle and the end angle', () => {
+  const s = { ins: [], outs: [] }
+  let d = empty()
+  d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(0, 1.5), p(12, 1.5), 4))
+  // A \\ brush dragged right takes each row off from its own brush tile.
+  const e = wipe(d, p(5.5, 1.5), p(12, 1.5), 4, 1, '\\', '|')
+  for (let j = 0; j < 4; j++) {
+    assert.equal(e.tiles.get(3 + j + ',' + j), 5, 'row ' + j + ' kept up to its brush tile')
+    assert.equal(e.tiles.get(4 + j + ',' + j), undefined, 'row ' + j + ' cut from its brush tile')
+  }
+  valid(e)
+  // A click erases the tiles under the brush.
+  const click = wipe(d, p(5, 1.5), p(5, 1.5), 4)
+  for (let y = 0; y < 4; y++) assert.equal(click.tiles.get('5,' + y), undefined)
+  valid(click)
+})
+test('random erase strokes always leave valid wires', () => {
+  let seed = 7
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+  const ri = (a, b) => a + Math.floor(rand() * (b - a + 1))
+  const s = { ins: [], outs: [] }
+  for (let round = 0; round < 20; round++) {
+    let d = empty()
+    for (let k = 0; k < 12; k++) {
+      try {
+        d = paint(d, layout(s, d, {}), stroke(layout(s, d, {}), p(ri(0, 20) + rand(), ri(0, 20) + rand()), p(ri(0, 20) + rand(), ri(0, 20) + rand()), ri(1, 4), ri(1, 2), angles[ri(0, 7)]))
+      } catch {}
+    }
+    for (let k = 0; k < 10; k++) {
+      d = wipe(d, p(ri(0, 20) + rand(), ri(0, 20) + rand()), p(ri(0, 20) + rand(), ri(0, 20) + rand()), ri(1, 4), ri(1, 2), angles[ri(0, 7)], angles[ri(0, 7)])
+      valid(d)
+    }
+  }
 })

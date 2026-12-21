@@ -4,7 +4,7 @@
 // before and after, and redraws each Wire stroke from the recorded pointer
 // to check that it gives the same edit as the game did.
 import { readFileSync } from 'node:fs'
-import { layout, paint, stroke, revive, point } from './grid.mjs'
+import { layout, paint, stroke, cut, reach, revive, point } from './grid.mjs'
 import { byId } from './levels.mjs'
 
 const [path, ...flags] = process.argv.slice(2)
@@ -62,10 +62,16 @@ for (const e of file.events) {
   } else if (e.e === 'key') console.log(t + 'key ' + (e.ctrl ? 'Ctrl+' : '') + (e.shift ? 'Shift+' : '') + e.key)
   else if (e.e === 'down') {
     console.log(t + 'press ' + ['left', 'middle', 'right'][e.button] + ' at ' + e.at.join(', '))
-    press = e.button === 0 && state.tool === 'wire' ? e : null
+    press = (e.button === 0 || e.button === 2) && state.tool === 'wire' ? e : null
   } else if (e.e === 'up') {
     console.log(t + 'release at ' + e.at.join(', '))
-    if (press) {
+    if (press?.button === 2) {
+      // Redo the erase from the same pointer positions and settings.
+      const f = point(...press.at),
+        to = point(...e.at)
+      expect = cut(d, reach(f, to, state.width, state.spacing, state.angle, state.end ?? state.angle))
+      console.log(`           cut(d, reach(point(${f.x}, ${f.y}), point(${to.x}, ${to.y}), ${state.width}, ${state.spacing}, ${JSON.stringify(state.angle)}, ${JSON.stringify(state.end ?? state.angle)}))`)
+    } else if (press) {
       // Redraw the stroke from the same pointer positions and settings.
       const f = point(...press.at),
         to = point(...e.at)
